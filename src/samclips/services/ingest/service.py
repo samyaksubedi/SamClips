@@ -1,0 +1,155 @@
+"""
+ingest/service.py — get a source video onto the disk.
+
+Supported inputs (what campaign briefs usually link):
+    * local file path            → copied into the source folder
+    * Google Drive file link     → gdown
+    * direct .mp4/.mov/... link  → plain HTTP download (httpx)
+    * anything else (YouTube, Twitch/Kick VODs, TikTok, X, ...) → yt-dlp
+"""
+
+import json
+import logging
+import re
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlparse
+
+import httpx
+
+from samclips import paths
+from samclips.config import get_settings
+
+log = logging.getLogger(__name__)
+
+# File endings that mean "this URL is the video file itself"
+_DIRECT_EXTENSIONS = (".mp4", ".mov", ".mkv", ".webm", ".m4v")
+
+
+@dataclass
+class IngestResult:
+    """What the download produced."""
+
+    kind: str  # local | drive | direct | ytdlp
+    video_path: Path
+    title: str | None
+
+
+def detect_kind(url: str) -> str:
+    """Decide which downloader to use for a link or path."""
+    # A path that exists on this PC
+    if Path(url).expanduser().exists():
+        return "local"
+    host = urlparse(url).netloc.lower()
+    # Google Drive share links
+    if "drive.google.com" in host or "docs.google.com" in host:
+        return "drive"
+    # URLs that end in a video file extension
+    if urlparse(url).path.lower().endswith(_DIRECT_EXTENSIONS):
+        return "direct"
+    # Everything else: yt-dlp supports 1000+ sites
+    return "ytdlp"
+
+
+def download(url: str, source_id: int) -> IngestResult:
+    """Download/copy `url` into C:\\SamClipsData\\sources\\<source_id>\\ and return the file path."""
+    out_dir = paths.source_dir(source_id)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    kind = detect_kind(url)
+    log.info("Ingest #%d via %s: %s", source_id, kind, url)
+
+    # Dispatch to the right downloader
+    if kind == "local":
+        return _copy_local(Path(url).expanduser(), out_dir)
+    if kind == "drive":
+        return _download_drive(url, out_dir)
+    if kind == "direct":
+        return _download_direct(url, out_dir)
+    return _download_ytdlp(url, out_dir)
+
+
+def _copy_local(path: Path, out_dir: Path) -> IngestResult:
+    """Copy a file that's already on disk (keeps the original untouched)."""
+    target = out_dir / f"source{path.suffix.lower()}"
+    shutil.copy2(path, target)
+    return IngestResult("local", target, path.stem)
+
+
+def _download_drive(url: str, out_dir: Path) -> IngestResult:
+    """Download a single Google Drive file (folders come in a later phase)."""
+    import gdown
+
+    target = out_dir / "source.mp4"
+    # fuzzy=True lets gdown understand normal "share" links, not only direct ids
+    result = gdown.download(url, str(target), quiet=True, fuzzy=True)
+    if not result:
+        raise RuntimeError("Google Drive download failed (is the file shared publicly?)")
+    return IngestResult("drive", target, None)
+
+
+def _download_direct(url: str, out_dir: Path) -> IngestResult:
+    """Stream a direct video URL to disk in chunks (works for multi-GB files)."""
+    suffix = Path(urlparse(url).path).suffix.lower() or ".mp4"
+    target = out_dir / f"source{suffix}"
+    # follow_redirects: many CDNs redirect to the real file
+    with httpx.stream("GET", url, follow_redirects=True, timeout=60) as resp:
+        resp.raise_for_status()
+        with target.open("wb") as fh:
+            for chunk in resp.iter_bytes(chunk_size=1024 * 1024):
+                fh.write(chunk)
+    return IngestResult("direct", target, Path(urlparse(url).path).stem)
+
+
+def _download_ytdlp(url: str, out_dir: Path) -> IngestResult:
+    """Download with yt-dlp (max height from settings, default 1440p), merged into one MP4."""
+    from yt_dlp import YoutubeDL
+
+    max_h = get_settings().download_max_height
+    options = {
+        # Best video ≤ max height + best audio, fall back to the best single file ≤ max height
+        "format": f"bv*[height<={max_h}]+ba/b[height<={max_h}]/b",
+        "merge_output_format": "mp4",
+        "outtmpl": str(out_dir / "source.%(ext)s"),
+        "noplaylist": True,  # a playlist link downloads only the linked video (playlists: later phase)
+        "quiet": True,
+        "no_warnings": True,
+        # YouTube now needs a JavaScript runtime; Node is installed on this PC
+        "js_runtimes": {"node": {}, "deno": {}},
+    }
+    with YoutubeDL(options) as ydl:
+        info = ydl.extract_info(url, download=True)
+
+    # yt-dlp tells us the final file name after merging
+    target = Path(ydl.prepare_filename(info)).with_suffix(".mp4")
+    if not target.exists():
+        # Fallback: find whatever "source.*" file was produced
+        candidates = sorted(out_dir.glob("source.*"), key=lambda p: p.stat().st_size, reverse=True)
+        if not candidates:
+            raise RuntimeError("yt-dlp finished but no file was found")
+        target = candidates[0]
+    title = re.sub(r"\s+", " ", info.get("title") or "").strip() or None
+
+    # Remember which channel this came from (used to reuse that streamer's facecam layout)
+    channel_id = info.get("channel_id") or info.get("uploader_id")
+    site = (info.get("extractor_key") or "web").lower()
+    write_meta(
+        out_dir,
+        {
+            "channel_key": f"{site}:{channel_id}" if channel_id else None,
+            "channel_name": info.get("channel") or info.get("uploader"),
+            "webpage_url": info.get("webpage_url"),
+        },
+    )
+    return IngestResult("ytdlp", target, title)
+
+
+def write_meta(out_dir: Path, meta: dict) -> None:
+    """Save extra facts about a source (channel, page url) as meta.json next to the video."""
+    (out_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+
+
+def read_meta(source_id: int) -> dict:
+    """Read meta.json for a source ({} if it doesn't exist)."""
+    path = paths.source_dir(source_id) / "meta.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}

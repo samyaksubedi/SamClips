@@ -1,0 +1,319 @@
+"""
+cli.py — the `samclips` terminal command.
+
+    samclips init                 create data folders + database
+    samclips doctor               check ffmpeg, NVENC, GPU, Claude
+    samclips clip <url|file>      make clips now (or --queue to hand it to the worker)
+    samclips style <id>           set a video's niche/creator style (--niche gta --creator ishowspeed)
+    samclips templates            list style layers / show a merged template
+    samclips index                Viral Indexer: learn a creator/niche style from viral Shorts
+    samclips retranscribe <id>    transcribe again (e.g. --lang hi), re-pick moments, re-render
+    samclips rerender <ids...>    render clips again after a style/code change
+    samclips facecam <source>     show / detect / set the webcam box of a gaming video
+    samclips worker               run background jobs forever
+    samclips api                  start the web UI at http://127.0.0.1:8000
+    samclips clips                list clips and their status
+"""
+
+import shutil
+import subprocess
+
+import typer
+from rich.console import Console
+from rich.table import Table
+from sqlalchemy import select
+
+from samclips import __version__, paths
+from samclips.config import get_settings
+from samclips.core.db import init_db, session_scope
+from samclips.core.logging import setup_logging
+
+# Typer app = the command group; Console = pretty printing
+app = typer.Typer(help="SamClips — local clipping automation", no_args_is_help=True)
+console = Console()
+
+
+@app.callback()
+def _startup() -> None:
+    """Runs before every command: logging + folders + database tables."""
+    setup_logging()
+    paths.ensure_dirs()
+    init_db()
+
+
+@app.command()
+def init() -> None:
+    """Create the data folders and database (also happens automatically)."""
+    console.print(f"[green]Ready.[/] Data folder: {paths.data_dir()}")
+    console.print(f"Database: {paths.db_path()}")
+
+
+@app.command()
+def doctor() -> None:
+    """Check that every tool SamClips needs is installed and working."""
+    from samclips.core import ffmpeg
+    from samclips.core.gpu import cuda_device_count
+
+    settings = get_settings()
+    table = Table(title=f"SamClips {__version__} — system check")
+    table.add_column("Check")
+    table.add_column("Result")
+
+    # ffmpeg / ffprobe on PATH
+    table.add_row("ffmpeg", "OK" if shutil.which("ffmpeg") else "[red]missing[/]")
+    table.add_row("ffprobe", "OK" if shutil.which("ffprobe") else "[red]missing[/]")
+
+    # NVIDIA hardware encoder
+    table.add_row("NVENC (GPU encoding)", "OK" if ffmpeg.nvenc_available() else "[yellow]not available → CPU x264[/]")
+
+    # CUDA for Whisper
+    gpus = cuda_device_count()
+    table.add_row("CUDA GPUs for Whisper", str(gpus) if gpus else "[yellow]0 → CPU (slower)[/]")
+
+    # Claude CLI
+    claude_path = shutil.which(settings.claude_bin)
+    if claude_path:
+        version = subprocess.run([claude_path, "--version"], capture_output=True, text=True).stdout.strip()
+        table.add_row("Claude CLI", f"OK ({version}, model: {settings.claude_model})")
+    else:
+        table.add_row("Claude CLI", "[red]missing[/]")
+
+    # Data folder + free disk space
+    usage = shutil.disk_usage(paths.data_dir())
+    table.add_row("Data folder", f"{paths.data_dir()} ({usage.free / 1e9:.0f} GB free)")
+    console.print(table)
+
+
+@app.command()
+def clip(
+    url: str = typer.Argument(..., help="YouTube/Twitch/Kick/Drive/direct link or a local file path"),
+    count: int = typer.Option(None, "--count", "-n", help="How many clips to make"),
+    queue: bool = typer.Option(False, "--queue", help="Hand to the background worker instead of running now"),
+    lang: str = typer.Option(None, "--lang", help="Force speech language, e.g. hi, en (default: auto-detect)"),
+    niche: str = typer.Option(None, "--niche", help="Style layer for the niche, e.g. gta"),
+    creator: str = typer.Option(None, "--creator", help="Style layer for the creator, e.g. ishowspeed"),
+) -> None:
+    """Make vertical, captioned clips from a long video."""
+    from samclips.services import pipeline
+
+    # Per-video options (saved with the source, reused by re-renders)
+    options = {"language": lang, "niche": niche, "creator": creator}
+
+    # Background mode: just add a job; `samclips worker` will pick it up
+    if queue:
+        source_id, job_id = pipeline.queue_source(url, count, options)
+        console.print(f"Queued source #{source_id} as job #{job_id}. Run [bold]samclips worker[/] to process.")
+        return
+
+    # Foreground mode: run the whole pipeline now and show the results
+    source_id = pipeline.create_source(url, count, options)
+    console.print(f"Processing source #{source_id} ...")
+    clip_ids = pipeline.process_source(source_id)
+    review_url = f"http://127.0.0.1:{get_settings().api_port}"
+    console.print(f"[green]Done:[/] {len(clip_ids)} clips. Review them with [bold]samclips api[/] → {review_url}")
+    _print_clips(source_id=source_id)
+
+
+@app.command()
+def style(
+    source_id: int = typer.Argument(..., help="Source id"),
+    niche: str = typer.Option(None, "--niche", help="Niche layer, e.g. gta"),
+    creator: str = typer.Option(None, "--creator", help="Creator layer, e.g. ishowspeed"),
+) -> None:
+    """Set the niche/creator style of a video (then `samclips rerender` its clips)."""
+    from samclips.services import pipeline
+
+    pipeline.save_options(source_id, {k: v for k, v in {"niche": niche, "creator": creator}.items() if v})
+    template = pipeline.template_for(source_id)
+    console.print(f"Source #{source_id} now uses template [bold]{template.name}[/]")
+
+
+@app.command()
+def templates(
+    niche: str = typer.Option(None, "--niche", help="Show the merged template for this niche"),
+    creator: str = typer.Option(None, "--creator", help="...and this creator"),
+) -> None:
+    """List template layers, or print the final merged template for a niche/creator."""
+    import json as _json
+
+    from samclips.services.styles import store
+
+    # With a niche/creator: show the merged result; otherwise list what exists
+    if niche or creator:
+        console.print_json(_json.dumps(store.get_template(niche, creator).model_dump()))
+        return
+    for kind, names in store.list_layers().items():
+        console.print(f"[bold]{kind}[/]: {', '.join(names) or '(none)'}")
+    console.print(f"Your layers folder: {store.user_dir()}")
+
+
+@app.command()
+def index(
+    creator: str = typer.Option(None, "--creator", help="Learn a creator's style, e.g. ishowspeed"),
+    niche: str = typer.Option(None, "--niche", help="...or a niche's style, e.g. gta"),
+    channel: str = typer.Option(None, "--channel", help="The creator's YouTube handle, e.g. @IShowSpeed"),
+    query: str = typer.Option(None, "--query", help="YouTube search, e.g. 'ishowspeed gta 6'"),
+    days: int = typer.Option(60, help="Only Shorts uploaded in the last N days"),
+    viral: int = typer.Option(15, help="How many viral Shorts to analyse"),
+    normal: int = typer.Option(15, help="How many normal Shorts to compare with"),
+    keep_videos: bool = typer.Option(False, help="Keep the downloaded Shorts (default: delete after)"),
+) -> None:
+    """Viral Indexer: learn the style + playbook of a creator or niche from real viral Shorts."""
+    from samclips.services.indexer.service import run_index
+
+    # Exactly one of --creator / --niche says what the result is saved as
+    if bool(creator) == bool(niche):
+        raise typer.BadParameter("Give exactly one of --creator or --niche")
+    kind, name = ("creator", creator) if creator else ("niche", niche)
+
+    summary = run_index(
+        kind, name, channel=channel, query=query, days=days, viral_n=viral, normal_n=normal, keep_videos=keep_videos
+    )
+    console.print(
+        f"[green]Indexed {summary['analysed']} Shorts[/] ({summary['viral']} viral, {summary['normal']} normal)"
+    )
+    console.print(f"Template layer: {summary['layer_file']}")
+    console.print(f"Playbook:       {summary['playbook_file']}\n")
+    console.print(summary["playbook"])
+
+
+@app.command()
+def retranscribe(
+    source_id: int = typer.Argument(..., help="Source id"),
+    lang: str = typer.Option(None, "--lang", help="Language code, e.g. hi (default: auto-detect)"),
+) -> None:
+    """Transcribe a video again (e.g. wrong language detected), then re-pick moments and re-render."""
+    from samclips.services import pipeline
+
+    clip_ids = pipeline.redo_transcript(source_id, lang)
+    console.print(f"[green]Done:[/] {len(clip_ids)} new clips for source #{source_id}")
+    _print_clips(source_id=source_id)
+
+
+@app.command()
+def rerender(clip_ids: list[int] = typer.Argument(..., help="One or more clip ids")) -> None:
+    """Render clips again with the current code/style (no re-download, no Claude)."""
+    from samclips.services import pipeline
+
+    # Re-render each clip; one failure doesn't stop the others
+    for clip_id in clip_ids:
+        try:
+            pipeline.rerender_clip(clip_id)
+            console.print(f"[green]Clip #{clip_id} re-rendered[/]")
+        except Exception as exc:
+            console.print(f"[red]Clip #{clip_id} failed:[/] {exc}")
+
+
+@app.command()
+def facecam(
+    source_id: int = typer.Argument(..., help="Source id (see `samclips clips`)"),
+    detect: bool = typer.Option(False, "--detect", help="Run detection again (ignore saved results)"),
+    box: str = typer.Option(None, "--set", help="Set the box manually as x,y,w,h in source pixels"),
+    none: bool = typer.Option(False, "--none", help="Mark this video/channel as having no facecam"),
+    preview: bool = typer.Option(True, help="Save a preview image with the box drawn on it"),
+) -> None:
+    """Show, detect, or manually set the facecam box of a gaming video."""
+    from pathlib import Path
+
+    from samclips.core import ffmpeg
+    from samclips.core.models import Source
+    from samclips.services.vision import profiles
+    from samclips.services.vision.facecam import Facecam
+
+    # Load the source's video file
+    with session_scope() as s:
+        src = s.get(Source, source_id)
+        if src is None or not src.video_path:
+            raise typer.BadParameter(f"Source #{source_id} has no downloaded video")
+        video = Path(src.video_path)
+    info = ffmpeg.probe(video)
+
+    # Manual override (box or "no facecam") is saved for this video and its channel
+    if box or none:
+        cam = None
+        if box:
+            x, y, w, h = (int(v) for v in box.split(","))
+            cam = Facecam(x=x, y=y, w=w, h=h, confidence=1.0, method="manual")
+        profiles.set_facecam(source_id, cam, info)
+    else:
+        cam = profiles.get_facecam(source_id, video, info, redetect=detect)
+
+    console.print(f"Facecam for source #{source_id}: {cam if cam else 'none'}")
+
+    # Draw the box on a frame so it's easy to check by eye
+    if preview and cam:
+        out = paths.source_dir(source_id) / "facecam_preview.jpg"
+        t = info.duration / 2
+        ffmpeg.run_ffmpeg(
+            [
+                "-ss",
+                f"{t:.2f}",
+                "-i",
+                str(video),
+                "-frames:v",
+                "1",
+                "-vf",
+                f"drawbox=x={cam.x}:y={cam.y}:w={cam.w}:h={cam.h}:color=red:t=6,scale=960:-2",
+                str(out),
+            ]
+        )
+        console.print(f"Preview: {out}")
+
+
+@app.command()
+def worker(once: bool = typer.Option(False, help="Exit when the queue is empty")) -> None:
+    """Run the background job worker (Ctrl+C to stop)."""
+    from samclips.core.jobs import run_worker
+
+    run_worker(once=once)
+
+
+@app.command()
+def api(
+    host: str = typer.Option(None, help="Bind address (default from settings)"),
+    port: int = typer.Option(None, help="Port (default from settings)"),
+) -> None:
+    """Start the local web UI (Review page)."""
+    import uvicorn
+
+    settings = get_settings()
+    # factory=True → uvicorn calls create_app() to build the app
+    uvicorn.run(
+        "samclips.api.app:create_app",
+        factory=True,
+        host=host or settings.api_host,
+        port=port or settings.api_port,
+    )
+
+
+@app.command(name="clips")
+def list_clips(source: int = typer.Option(None, help="Only clips from this source id")) -> None:
+    """List clips with their status."""
+    _print_clips(source_id=source)
+
+
+def _print_clips(source_id: int | None = None) -> None:
+    """Print a table of clips (optionally only for one source)."""
+    from samclips.core.models import Clip, Moment
+
+    with session_scope() as s:
+        # Join clips with their moments so we can show hook/score
+        query = select(Clip, Moment).join(Moment, Clip.moment_id == Moment.id).order_by(Clip.id.desc())
+        if source_id is not None:
+            query = query.where(Moment.source_id == source_id)
+        rows = s.execute(query.limit(50)).all()
+
+        table = Table(title="Clips")
+        for col in ("Clip", "Source", "Status", "Length", "Score", "Hook", "File"):
+            table.add_column(col)
+        for c, m in rows:
+            table.add_row(
+                str(c.id),
+                str(m.source_id),
+                c.status,
+                f"{c.duration_sec or 0:.0f}s",
+                f"{m.score:.0f}",
+                (m.hook or "")[:40],
+                c.file_path or (c.error or "")[:40],
+            )
+        console.print(table)

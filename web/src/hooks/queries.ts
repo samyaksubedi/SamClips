@@ -1,0 +1,70 @@
+// hooks/queries.ts — TanStack Query hooks: caching, auto-refresh and refetch-after-change.
+// Pages call these instead of fetch() so data stays fresh and loading/error states are handled.
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { api, type NewSource } from '@/lib/api'
+
+// How often live data refreshes (the worker changes things in the background)
+const LIVE = 5_000
+const SLOW = 30_000
+
+export const useOverview = () => useQuery({ queryKey: ['overview'], queryFn: api.overview, refetchInterval: LIVE })
+export const useDaily = (days = 14) =>
+  useQuery({ queryKey: ['daily', days], queryFn: () => api.daily(days), refetchInterval: SLOW })
+export const useLayouts = () => useQuery({ queryKey: ['layouts'], queryFn: api.layouts, refetchInterval: SLOW })
+export const useSources = () => useQuery({ queryKey: ['sources'], queryFn: api.sources, refetchInterval: LIVE })
+export const useClips = (status: string) =>
+  useQuery({ queryKey: ['clips', status], queryFn: () => api.clips(status), refetchInterval: LIVE })
+export const useJobs = () => useQuery({ queryKey: ['jobs'], queryFn: api.jobs, refetchInterval: LIVE })
+export const useTemplates = () => useQuery({ queryKey: ['templates'], queryFn: api.templates })
+
+/** After any change, refresh the lists that may have changed. */
+function useInvalidate() {
+  const qc = useQueryClient()
+  return () => {
+    for (const key of ['clips', 'overview', 'sources', 'jobs']) qc.invalidateQueries({ queryKey: [key] })
+  }
+}
+
+export function useApprove() {
+  const invalidate = useInvalidate()
+  return useMutation({ mutationFn: (id: number) => api.approve(id), onSuccess: invalidate })
+}
+
+export function useReject() {
+  const invalidate = useInvalidate()
+  return useMutation({
+    mutationFn: ({ id, reason }: { id: number; reason: string }) => api.reject(id, reason),
+    onSuccess: invalidate,
+  })
+}
+
+export function useRerender() {
+  const invalidate = useInvalidate()
+  return useMutation({ mutationFn: (id: number) => api.rerender(id), onSuccess: invalidate })
+}
+
+/** All moments of one video (rendered + saved candidates); only fetched while the panel is open */
+export const useCandidates = (sourceId: number | null) =>
+  useQuery({
+    queryKey: ['candidates', sourceId],
+    queryFn: () => api.candidates(sourceId as number),
+    enabled: sourceId !== null,
+    refetchInterval: LIVE,
+  })
+
+export function useRenderMoment() {
+  const qc = useQueryClient()
+  const invalidate = useInvalidate()
+  return useMutation({
+    mutationFn: (momentId: number) => api.renderMoment(momentId),
+    onSuccess: () => {
+      invalidate()
+      qc.invalidateQueries({ queryKey: ['candidates'] })
+    },
+  })
+}
+
+export function useAddSource() {
+  const invalidate = useInvalidate()
+  return useMutation({ mutationFn: (body: NewSource) => api.addSource(body), onSuccess: invalidate })
+}

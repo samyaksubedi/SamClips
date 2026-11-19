@@ -1,0 +1,373 @@
+"""
+api/routes/dashboard.py — JSON API for the React dashboard (web/).
+
+    GET  /api/overview            numbers for the stat tiles
+    GET  /api/stats/daily         clips + Claude calls per day (charts)
+    GET  /api/stats/layouts       seconds per layout across rendered clips (segmented bar)
+    GET  /api/sources             recent videos and their pipeline status
+    POST /api/sources             add a video (queued for the worker)
+    GET  /api/clips               clips for the review queue (filter by status)
+    POST /api/clips/{id}/approve  approve
+    POST /api/clips/{id}/reject   reject with a reason
+    POST /api/clips/{id}/rerender queue a re-render (worker)
+    GET  /api/jobs                job queue
+    GET  /api/templates           style layers + playbooks
+
+Routes stay thin: they read the DB / files and call services; no business logic here.
+"""
+
+import json
+import shutil
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+
+from samclips import paths
+from samclips.core import ffmpeg
+from samclips.core.db import session_scope
+from samclips.core.models import ClaudeCall, Clip, Job, Moment, Source
+from samclips.services.styles import store
+
+router = APIRouter(prefix="/api")
+
+# Pipeline states that mean "still working on it"
+_ACTIVE = ("queued", "downloading", "transcribing", "finding_moments", "rendering")
+
+
+def _media_url(file_path: str | None) -> str | None:
+    """C:\\SamClipsData\\clips\\12\\clip.mp4 → /media/12/clip.mp4 (served by the app)."""
+    if not file_path:
+        return None
+    try:
+        rel = Path(file_path).resolve().relative_to(paths.clips_dir().resolve())
+    except ValueError:
+        return None
+    return "/media/" + rel.as_posix()
+
+
+def _thumb_url(clip_id: int, file_path: str | None) -> str | None:
+    """
+    Poster image for a clip card: a small JPG of the frame at 1.5 s, made once and cached
+    next to the clip (the renderer deletes it on re-render, so it never goes stale).
+    """
+    if not file_path or not Path(file_path).exists():
+        return None
+    thumb = paths.clip_dir(clip_id) / "thumb.jpg"
+    if not thumb.exists():
+        try:
+            ffmpeg.run_ffmpeg(
+                ["-ss", "1.5", "-i", file_path, "-frames:v", "1", "-vf", "scale=360:-2", "-q:v", "4", str(thumb)]
+            )
+        except ffmpeg.FFmpegError:
+            return None
+    # ?v=<mtime> makes the browser fetch the new picture after a re-render
+    return f"/media/{clip_id}/thumb.jpg?v={int(thumb.stat().st_mtime)}"
+
+
+def _clip_layout(clip_id: int) -> dict:
+    """layout.json written by the renderer (layouts used, facecam, cold open), or {}."""
+    path = paths.clip_dir(clip_id) / "layout.json"
+    if not path.exists():
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return {"layouts": data.get("layouts", {}), "cold_open": data.get("cold_open") is not None}
+
+
+# ---------------------------------------------------------------- overview + stats
+
+
+@router.get("/overview")
+def overview() -> dict:
+    """Counts for the dashboard header tiles."""
+    today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    with session_scope() as s:
+        # Clip counts by review status
+        by_status = dict(s.execute(select(Clip.status, func.count()).group_by(Clip.status)).all())
+        active = s.scalar(select(func.count()).select_from(Source).where(Source.status.in_(_ACTIVE))) or 0
+        queued_jobs = s.scalar(select(func.count()).select_from(Job).where(Job.status.in_(("queued", "running")))) or 0
+        # Claude usage today (calls + equivalent API cost reported by Claude Code)
+        calls_today = s.scalar(select(func.count()).select_from(ClaudeCall).where(ClaudeCall.created_at >= today)) or 0
+        cost_today = s.scalar(select(func.sum(ClaudeCall.cost_usd)).where(ClaudeCall.created_at >= today)) or 0.0
+    disk = shutil.disk_usage(paths.data_dir())
+    return {
+        "pending_review": by_status.get("pending_review", 0),
+        "approved": by_status.get("approved", 0),
+        "rejected": by_status.get("rejected", 0),
+        "failed": by_status.get("failed", 0),
+        "rendering": by_status.get("rendering", 0),
+        "videos_processing": active,
+        "jobs_waiting": queued_jobs,
+        "claude_calls_today": calls_today,
+        "claude_cost_today": round(float(cost_today), 2),
+        "disk_free_gb": round(disk.free / 1e9, 1),
+        "disk_total_gb": round(disk.total / 1e9, 1),
+    }
+
+
+@router.get("/stats/daily")
+def stats_daily(days: int = 14) -> list[dict]:
+    """One row per day (oldest first): clips created and Claude calls."""
+    days = max(1, min(days, 90))
+    start = (datetime.now(UTC) - timedelta(days=days - 1)).date()
+    rows = {(start + timedelta(days=i)).isoformat(): {"clips": 0, "claude_calls": 0} for i in range(days)}
+    with session_scope() as s:
+        # SQLite date() turns the stored timestamp into YYYY-MM-DD
+        for day, n in s.execute(
+            select(func.date(Clip.created_at), func.count())
+            .where(func.date(Clip.created_at) >= start.isoformat())
+            .group_by(func.date(Clip.created_at))
+        ).all():
+            if day in rows:
+                rows[day]["clips"] = n
+        for day, n in s.execute(
+            select(func.date(ClaudeCall.created_at), func.count())
+            .where(func.date(ClaudeCall.created_at) >= start.isoformat())
+            .group_by(func.date(ClaudeCall.created_at))
+        ).all():
+            if day in rows:
+                rows[day]["claude_calls"] = n
+    return [{"day": day, **values} for day, values in rows.items()]
+
+
+@router.get("/stats/layouts")
+def stats_layouts() -> list[dict]:
+    """Total seconds per layout over all rendered clips (biggest first)."""
+    totals: dict[str, float] = {}
+    with session_scope() as s:
+        clip_ids = s.scalars(select(Clip.id).where(Clip.file_path.is_not(None))).all()
+    for clip_id in clip_ids:
+        for layout, seconds in _clip_layout(clip_id).get("layouts", {}).items():
+            totals[layout] = totals.get(layout, 0.0) + float(seconds)
+    return [{"layout": k, "seconds": round(v, 1)} for k, v in sorted(totals.items(), key=lambda kv: -kv[1])]
+
+
+# ---------------------------------------------------------------- sources
+
+
+class NewSource(BaseModel):
+    """Body of POST /api/sources."""
+
+    url: str = Field(min_length=3)
+    # None = automatic (1 clip per ~6 min of video, 2–25, only clips scoring ≥ the cutoff)
+    count: int | None = Field(default=None, ge=1, le=50)
+    language: str | None = None
+    niche: str | None = None
+    creator: str | None = None
+
+
+@router.get("/sources")
+def list_sources(limit: int = 50) -> list[dict]:
+    """Recent videos with status and clip counts."""
+    from samclips.services.pipeline import load_options
+
+    with session_scope() as s:
+        rows = s.scalars(select(Source).order_by(Source.id.desc()).limit(limit)).all()
+        result = []
+        for r in rows:
+            clip_count = s.scalar(
+                select(func.count())
+                .select_from(Clip)
+                .join(Moment, Clip.moment_id == Moment.id)
+                .where(Moment.source_id == r.id)
+            )
+            result.append(
+                {
+                    "id": r.id,
+                    "title": r.title or r.url,
+                    "url": r.url,
+                    "kind": r.kind,
+                    "status": r.status,
+                    "error": r.error,
+                    "duration_sec": r.duration_sec,
+                    "clips": clip_count or 0,
+                    "options": load_options(r.id),
+                    "created_at": r.created_at.isoformat(),
+                }
+            )
+    return result
+
+
+@router.post("/sources")
+def add_source(body: NewSource) -> dict:
+    """Queue a new video for the worker (`samclips worker` must be running)."""
+    from samclips.services.pipeline import queue_source
+
+    source_id, job_id = queue_source(
+        body.url.strip(), body.count, {"language": body.language, "niche": body.niche, "creator": body.creator}
+    )
+    return {"source_id": source_id, "job_id": job_id}
+
+
+@router.get("/sources/{source_id}/candidates")
+def candidates(source_id: int) -> list[dict]:
+    """
+    Every moment Claude found in a video, best first — rendered ones show their clip,
+    the rest are saved candidates that can be rendered with one click.
+    """
+    with session_scope() as s:
+        if s.get(Source, source_id) is None:
+            raise HTTPException(404, f"Source {source_id} not found")
+        moments = s.scalars(select(Moment).where(Moment.source_id == source_id).order_by(Moment.score.desc())).all()
+        return [
+            {
+                "id": m.id,
+                "start": m.start_sec,
+                "end": m.end_sec,
+                "hook": m.hook,
+                "title": m.title,
+                "reason": m.reason,
+                "score": m.score,
+                "cold_open": m.teaser_start is not None,
+                # The newest clip made from this moment (None = still just a candidate)
+                "clip": ({"id": m.clips[-1].id, "status": m.clips[-1].status} if m.clips else None),
+            }
+            for m in moments
+        ]
+
+
+@router.post("/moments/{moment_id}/render")
+def render_moment(moment_id: int) -> dict:
+    """Turn a saved candidate into a clip (queued for the worker)."""
+    from samclips.core.jobs import enqueue
+
+    with session_scope() as s:
+        if s.get(Moment, moment_id) is None:
+            raise HTTPException(404, f"Moment {moment_id} not found")
+    return {"job_id": enqueue("render_moment", {"moment_id": moment_id}, priority=15)}
+
+
+# ---------------------------------------------------------------- clips
+
+
+class RejectBody(BaseModel):
+    """Body of POST /api/clips/{id}/reject."""
+
+    reason: str = ""
+
+
+@router.get("/clips")
+def list_clips(status: str = "pending_review", limit: int = 200) -> list[dict]:
+    """Clips with everything the review card shows."""
+    with session_scope() as s:
+        query = (
+            select(Clip, Moment, Source)
+            .join(Moment, Clip.moment_id == Moment.id)
+            .join(Source, Moment.source_id == Source.id)
+            .order_by(Clip.id.desc())
+        )
+        if status != "all":
+            query = query.where(Clip.status == status)
+        rows = s.execute(query.limit(limit)).all()
+        clips = [
+            {
+                "id": c.id,
+                "status": c.status,
+                "duration": c.duration_sec,
+                "error": c.error,
+                "reject_reason": c.reject_reason,
+                "url": _media_url(c.file_path),
+                "file_path": c.file_path,
+                "template": c.template_name,
+                "hook": m.hook,
+                "title": m.title,
+                "caption": m.caption,
+                "hashtags": m.hashtags or [],
+                "reason": m.reason,
+                "score": m.score,
+                "start": m.start_sec,
+                "end": m.end_sec,
+                "source_id": src.id,
+                "source_title": src.title or src.url,
+                "created_at": c.created_at.isoformat(),
+            }
+            for c, m, src in rows
+        ]
+    # Add renderer details (layout.json) + poster thumbnail, outside the DB session
+    for clip in clips:
+        clip.update(_clip_layout(clip["id"]))
+        clip["thumb"] = _thumb_url(clip["id"], clip.pop("file_path"))
+    return clips
+
+
+def _set_status(clip_id: int, status: str, reason: str | None = None) -> None:
+    """Update one clip's review status (404 if it doesn't exist)."""
+    with session_scope() as s:
+        clip = s.get(Clip, clip_id)
+        if clip is None:
+            raise HTTPException(404, f"Clip {clip_id} not found")
+        clip.status, clip.reject_reason = status, reason
+
+
+@router.post("/clips/{clip_id}/approve")
+def approve(clip_id: int) -> dict:
+    """Approve a clip (Phase 6: this will also schedule posting)."""
+    _set_status(clip_id, "approved")
+    return {"ok": True}
+
+
+@router.post("/clips/{clip_id}/reject")
+def reject(clip_id: int, body: RejectBody) -> dict:
+    """Reject a clip; the reason will feed the learning loop later."""
+    _set_status(clip_id, "rejected", body.reason.strip() or None)
+    return {"ok": True}
+
+
+@router.post("/clips/{clip_id}/rerender")
+def rerender(clip_id: int) -> dict:
+    """Queue a re-render with the current style (done by the worker)."""
+    from samclips.core.jobs import enqueue
+
+    with session_scope() as s:
+        if s.get(Clip, clip_id) is None:
+            raise HTTPException(404, f"Clip {clip_id} not found")
+    return {"job_id": enqueue("rerender_clip", {"clip_id": clip_id}, priority=20)}
+
+
+# ---------------------------------------------------------------- jobs + templates
+
+
+@router.get("/jobs")
+def list_jobs(limit: int = 50) -> list[dict]:
+    """Latest jobs, newest first."""
+    with session_scope() as s:
+        rows = s.scalars(select(Job).order_by(Job.id.desc()).limit(limit)).all()
+        return [
+            {
+                "id": j.id,
+                "type": j.type,
+                "payload": j.payload,
+                "status": j.status,
+                "attempts": j.attempts,
+                "max_attempts": j.max_attempts,
+                # Only the last line of a traceback is useful in a table
+                "error": (j.error or "").strip().splitlines()[-1] if j.error else None,
+                "created_at": j.created_at.isoformat(),
+                "run_after": j.run_after.isoformat(),
+            }
+            for j in rows
+        ]
+
+
+@router.get("/templates")
+def templates() -> dict:
+    """Available style layers (built-in + yours) and which have a Viral Index playbook."""
+    from samclips.services.indexer.service import playbook_path
+
+    layers = store.list_layers()
+    result = {}
+    for kind, names in layers.items():
+        result[kind] = [
+            {
+                "name": n,
+                "file": str(store.layer_path(kind, n) or ""),
+                "learned": str(store.user_dir()) in str(store.layer_path(kind, n) or ""),
+                "playbook": playbook_path(kind, n).read_text(encoding="utf-8")
+                if playbook_path(kind, n).exists()
+                else None,
+            }
+            for n in names
+        ]
+    return result

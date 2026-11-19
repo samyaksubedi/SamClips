@@ -1,0 +1,59 @@
+# =============================================================================
+# .gitignore — keep secrets, heavy data and generated files out of git
+# =============================================================================
+
+# --- Secrets: never commit real keys/tokens (copy .env.example → .env locally) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+cookies*.txt
+
+# --- Python: virtual env, caches, builds ---
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# --- Dashboard (web/): dependencies + build output (rebuild with `npm run build`) ---
+web/node_modules/
+web/dist/
+*.tsbuildinfo
+
+# --- Heavy data lives in C:\SamClipsData (SAMCLIPS_DATA_DIR); never commit media/models ---
+data/
+*.mp4
+*.mkv
+*.webm
+*.mov
+*.flv
+*.wav
+*.m4a
+*.mp3
+*.onnx
+*.bin
+*.param
+*.db
+*.sqlite*
+
+# --- Logs ---
+logs/
+*.log
+
+# --- Editors / OS junk ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Claude Code local settings (machine-specific) ---
+.claude/settings.local.json

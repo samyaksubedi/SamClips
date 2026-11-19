@@ -1,0 +1,12 @@
+{
+  "name": "creator:ishowspeed",
+  "captions": {
+    "highlight": "#FFE600"
+  },
+  "punch": {
+    "zoom": 1.16,
+    "loud_db": 5.0,
+    "min_gap_sec": 2.5,
+    "max_per_minute": 14
+  }
+}

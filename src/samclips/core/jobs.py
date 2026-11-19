@@ -1,0 +1,136 @@
+"""
+core/jobs.py — a tiny job queue stored in SQLite.
+
+    enqueue("process_source", {"source_id": 3})   → adds a row to the jobs table
+    @job_handler("process_source")                → registers the function that does the work
+    run_worker()                                  → loop: take next job, run it, mark done/failed
+
+Features: priorities, retries with back-off, and a long pause (not a failure) when the
+Claude plan limit is hit, so work continues automatically after the limit resets.
+"""
+
+import logging
+import time
+import traceback
+from collections.abc import Callable
+from datetime import timedelta
+from typing import Any
+
+from sqlalchemy import select
+
+from samclips.core.claude import ClaudeLimitError
+from samclips.core.db import session_scope
+from samclips.core.models import Job, utcnow
+
+log = logging.getLogger(__name__)
+
+# Registry: job type name → function(payload) that performs the work
+_HANDLERS: dict[str, Callable[[dict[str, Any]], None]] = {}
+
+# How long to wait before retrying after a Claude usage-limit error
+CLAUDE_LIMIT_PAUSE = timedelta(minutes=30)
+
+
+def job_handler(job_type: str) -> Callable[[Callable[[dict[str, Any]], None]], Callable[[dict[str, Any]], None]]:
+    """Decorator that registers a function as the handler for `job_type`."""
+
+    def decorator(func: Callable[[dict[str, Any]], None]) -> Callable[[dict[str, Any]], None]:
+        _HANDLERS[job_type] = func
+        return func
+
+    return decorator
+
+
+def enqueue(job_type: str, payload: dict[str, Any], priority: int = 0, max_attempts: int = 3) -> int:
+    """Add a job to the queue and return its id."""
+    with session_scope() as s:
+        job = Job(type=job_type, payload=payload, priority=priority, max_attempts=max_attempts)
+        s.add(job)
+        s.flush()  # flush so the database assigns the id
+        return job.id
+
+
+def _claim_next_job() -> Job | None:
+    """Pick the most important job that is ready to run and mark it as running."""
+    with session_scope() as s:
+        # Highest priority first, then oldest first; only jobs whose run_after has passed
+        job = s.scalars(
+            select(Job)
+            .where(Job.status == "queued", Job.run_after <= utcnow())
+            .order_by(Job.priority.desc(), Job.id.asc())
+            .limit(1)
+        ).first()
+        if job is None:
+            return None
+        job.status = "running"
+        job.attempts += 1
+        return job
+
+
+def _finish(
+    job_id: int, *, error: str | None = None, retry_in: timedelta | None = None, count_attempt: bool = True
+) -> None:
+    """Mark a job done, failed, or queued again for a retry."""
+    with session_scope() as s:
+        job = s.get(Job, job_id)
+        if job is None:
+            return
+        # Success → done
+        if error is None:
+            job.status, job.error = "done", None
+            return
+        job.error = error[-4000:]
+        # Usage-limit pause doesn't use up one of the retry attempts
+        if not count_attempt:
+            job.attempts -= 1
+        # Retry if attempts are left, otherwise give up
+        if retry_in is not None and job.attempts < job.max_attempts:
+            job.status = "queued"
+            job.run_after = utcnow() + retry_in
+        else:
+            job.status = "failed"
+
+
+def run_job(job: Job) -> None:
+    """Execute one claimed job with error handling + retry rules."""
+    handler = _HANDLERS.get(job.type)
+    if handler is None:
+        _finish(job.id, error=f"No handler registered for job type '{job.type}'")
+        return
+
+    log.info("Job #%d %s started (attempt %d)", job.id, job.type, job.attempts)
+    try:
+        handler(job.payload)
+        _finish(job.id)
+        log.info("Job #%d %s done", job.id, job.type)
+    except ClaudeLimitError as exc:
+        # Plan limit: wait and retry, don't burn an attempt
+        log.warning("Job #%d paused: Claude limit (%s). Retrying in %s", job.id, exc, CLAUDE_LIMIT_PAUSE)
+        _finish(job.id, error=str(exc), retry_in=CLAUDE_LIMIT_PAUSE, count_attempt=False)
+    except Exception:
+        # Any other error: retry with growing back-off (2, 4, 8 ... minutes)
+        tb = traceback.format_exc()
+        log.error("Job #%d %s failed:\n%s", job.id, job.type, tb)
+        _finish(job.id, error=tb, retry_in=timedelta(minutes=2**job.attempts))
+
+
+def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
+    """
+    Main worker loop: keep taking jobs until stopped (Ctrl+C).
+
+    Args:
+        poll_seconds: how long to sleep when the queue is empty
+        once:         stop when the queue is empty (useful for testing)
+    """
+    # Import handlers so their @job_handler decorators register them
+    from samclips.services import pipeline  # noqa: F401
+
+    log.info("Worker started. Handlers: %s", ", ".join(sorted(_HANDLERS)))
+    while True:
+        job = _claim_next_job()
+        if job is None:
+            if once:
+                return
+            time.sleep(poll_seconds)
+            continue
+        run_job(job)

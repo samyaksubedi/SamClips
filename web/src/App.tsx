@@ -1,0 +1,24 @@
+// App.tsx — routes: which page shows for which URL, all inside the app shell (sidebar + top bar).
+import { Route, Routes } from 'react-router'
+import { AppShell } from '@/components/layout/AppShell'
+import { JobsPage } from '@/pages/Jobs'
+import { OverviewPage } from '@/pages/Overview'
+import { ReviewPage } from '@/pages/Review'
+import { StylesPage } from '@/pages/Styles'
+import { VideosPage } from '@/pages/Videos'
+
+export default function App() {
+  return (
+    <AppShell>
+      <Routes>
+        <Route path="/" element={<OverviewPage />} />
+        <Route path="/review" element={<ReviewPage />} />
+        <Route path="/videos" element={<VideosPage />} />
+        <Route path="/jobs" element={<JobsPage />} />
+        <Route path="/styles" element={<StylesPage />} />
+        {/* Unknown URL → overview */}
+        <Route path="*" element={<OverviewPage />} />
+      </Routes>
+    </AppShell>
+  )
+}

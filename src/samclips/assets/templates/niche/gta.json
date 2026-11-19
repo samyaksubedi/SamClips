@@ -1,0 +1,15 @@
+{
+  "name": "niche:gta",
+  "captions": {
+    "font": "Luckiest Guy",
+    "size": 92,
+    "highlight": "#7CFF4F",
+    "outline": 8,
+    "max_words": 2
+  },
+  "punch": {
+    "zoom": 1.14,
+    "loud_db": 6.0,
+    "max_per_minute": 12
+  }
+}

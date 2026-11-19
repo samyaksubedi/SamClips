@@ -1,0 +1,400 @@
+"""
+services/pipeline.py — the Clip Factory: run every step for one source, in order.
+
+    download → transcribe → find moments → render clips → (clips wait in the Review page)
+
+Each step saves its result, so if something fails halfway, a retry skips the steps
+that are already done (e.g. it won't download or transcribe the same video twice).
+"""
+
+import json
+import logging
+from pathlib import Path
+
+from sqlalchemy import select
+
+from samclips import paths
+from samclips.config import get_settings
+from samclips.core import ffmpeg
+from samclips.core.db import session_scope
+from samclips.core.jobs import enqueue, job_handler
+from samclips.core.models import Clip, Moment, Source
+from samclips.services.ingest import service as ingest
+from samclips.services.moments import service as moments
+from samclips.services.render import service as render
+from samclips.services.styles.default import get_template
+from samclips.services.transcribe import service as transcribe
+from samclips.services.transcribe.schemas import Transcript
+from samclips.services.vision import profiles
+
+log = logging.getLogger(__name__)
+
+
+def create_source(url: str, clips_wanted: int | None = None, options: dict | None = None) -> int:
+    """
+    Register a source (link or file path) and return its id.
+
+    If the same link was added before and didn't finish, that source is reused, so a
+    re-run resumes where it stopped (no second download / transcription).
+    `options` are per-video settings saved in options.json, e.g.
+    {"language": "en", "niche": "gta", "creator": "ishowspeed"} (None values are ignored).
+    """
+    with session_scope() as s:
+        # Look for an unfinished source with the same link
+        existing = s.scalars(
+            select(Source).where(Source.url == url, Source.status != "done").order_by(Source.id.desc())
+        ).first()
+        if existing is not None:
+            if clips_wanted:
+                existing.clips_wanted = clips_wanted
+            existing.status, existing.error = "queued", None
+            log.info("Resuming existing source #%d for %s", existing.id, url)
+            source_id = existing.id
+        else:
+            # Otherwise create a brand-new source row
+            src = Source(
+                url=url,
+                kind=ingest.detect_kind(url),
+                clips_wanted=clips_wanted or get_settings().clips_per_source,
+            )
+            s.add(src)
+            s.flush()
+            source_id = src.id
+
+    # Per-source options live in a small JSON file next to the video
+    given = {k: v for k, v in (options or {}).items() if v}
+    if given:
+        save_options(source_id, given)
+    return source_id
+
+
+def _hype_for(source_id: int, video: Path):  # noqa: ANN202 - returns Hype | None
+    """Audio-energy curve of a source (measured once, cached as energy.json). None if it fails."""
+    from samclips.services.audio.energy import Hype, load_or_measure
+
+    try:
+        return Hype(load_or_measure(video, paths.source_dir(source_id) / "energy.json"))
+    except Exception:
+        # Energy tags are a bonus — never fail the pipeline because of them
+        log.exception("Audio energy measurement failed for source #%d — continuing without", source_id)
+        return None
+
+
+def _playbook_for(source_id: int) -> str | None:
+    """Combined Viral Index playbooks (niche + creator) for a source, if any exist."""
+    from samclips.services.indexer.service import load_playbook
+
+    opts = load_options(source_id)
+    parts = []
+    # Niche notes first (general), then creator notes (more specific)
+    for kind in ("niche", "creator"):
+        text = load_playbook(kind, opts.get(kind))
+        if text:
+            parts.append(f"## {kind}: {opts[kind]}\n{text}")
+    return "\n\n".join(parts) or None
+
+
+def template_for(source_id: int):  # noqa: ANN201 - returns StyleTemplate
+    """The Style Template for a source: defaults ← its niche layer ← its creator layer."""
+    opts = load_options(source_id)
+    return get_template(opts.get("niche"), opts.get("creator"))
+
+
+def save_options(source_id: int, updates: dict) -> None:
+    """Merge `updates` into sources/<id>/options.json (per-video settings like language)."""
+    path = paths.source_dir(source_id) / "options.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    current = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    current.update(updates)
+    path.write_text(json.dumps(current, indent=2), encoding="utf-8")
+
+
+def load_options(source_id: int) -> dict:
+    """Read sources/<id>/options.json ({} if missing)."""
+    path = paths.source_dir(source_id) / "options.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def redo_transcript(source_id: int, language: str | None) -> list[int]:
+    """
+    Transcribe a source again (e.g. with the right language), then pick moments and render again.
+    Old moments/clips of this source are replaced.
+    """
+    save_options(source_id, {"language": language})
+    with session_scope() as s:
+        src = s.get(Source, source_id)
+        if src is None:
+            raise ValueError(f"Source #{source_id} not found")
+        # Forget the old transcript so process_source makes a new one
+        if src.transcript_path:
+            Path(src.transcript_path).unlink(missing_ok=True)
+        src.transcript_path = None
+    return process_source(source_id)
+
+
+def queue_source(url: str, clips_wanted: int | None = None, options: dict | None = None) -> tuple[int, int]:
+    """Create a source and put a `process_source` job in the queue. Returns (source_id, job_id)."""
+    source_id = create_source(url, clips_wanted, options)
+    job_id = enqueue("process_source", {"source_id": source_id}, priority=10)
+    return source_id, job_id
+
+
+def _set_status(source_id: int, status: str, error: str | None = None) -> None:
+    """Update a source's pipeline status (shown in the UI)."""
+    with session_scope() as s:
+        src = s.get(Source, source_id)
+        if src:
+            src.status, src.error = status, error
+
+
+@job_handler("process_source")
+def process_source_job(payload: dict) -> None:
+    """Job-queue entry point: payload = {"source_id": int}."""
+    process_source(int(payload["source_id"]))
+
+
+def process_source(source_id: int) -> list[int]:
+    """
+    Run the whole Clip Factory for one source. Returns the ids of the clips created.
+
+    Any exception marks the source as failed and is re-raised (so the job queue can retry).
+    """
+    settings = get_settings()
+    try:
+        # --- Load the source row ---
+        with session_scope() as s:
+            src = s.get(Source, source_id)
+            if src is None:
+                raise ValueError(f"Source #{source_id} not found")
+            url, video_path, transcript_path = src.url, src.video_path, src.transcript_path
+            title, clips_wanted = src.title, src.clips_wanted
+
+        # --- Step 1: download (skipped if the file is already there) ---
+        if not video_path or not Path(video_path).exists():
+            _set_status(source_id, "downloading")
+            result = ingest.download(url, source_id)
+            info = ffmpeg.probe(result.video_path)
+            with session_scope() as s:
+                src = s.get(Source, source_id)
+                src.kind, src.video_path = result.kind, str(result.video_path)
+                src.title = result.title or src.title
+                src.duration_sec, src.width, src.height = info.duration, info.width, info.height
+                video_path, title = src.video_path, src.title
+        video = Path(video_path)
+        info = ffmpeg.probe(video)
+
+        # --- Step 2: transcribe (skipped if transcript.json exists) ---
+        if transcript_path and Path(transcript_path).exists():
+            transcript = Transcript.load(Path(transcript_path))
+        else:
+            _set_status(source_id, "transcribing")
+            out = paths.source_dir(source_id) / "transcript.json"
+            transcript = transcribe.transcribe(video, out, language=load_options(source_id).get("language"))
+            with session_scope() as s:
+                s.get(Source, source_id).transcript_path = str(out)
+
+        # --- Step 3: find moments (Claude) — remove old picks first so retries don't duplicate ---
+        _set_status(source_id, "finding_moments")
+        # The template (niche/creator layers) can set the clip length; playbooks from the Viral
+        # Indexer tell Claude what kind of moments/hooks go viral for this creator and niche
+        template = template_for(source_id)
+        # How many to render: the number you typed, or automatic by video length (1 per 6 min, 2–25)
+        target = clips_wanted or moments.auto_clip_count(
+            info.duration, settings.clips_every_min, settings.clips_min, settings.clips_max
+        )
+        log.info("Source #%d: %.0f min video → rendering up to %d clips", source_id, info.duration / 60, target)
+        picks = moments.find_moments(
+            transcript,
+            title=title or video.stem,
+            count=target,
+            min_sec=template.clip_min_sec or settings.clip_min_sec,
+            max_sec=template.clip_max_sec or settings.clip_max_sec,
+            playbook=_playbook_for(source_id),
+            judge_model=settings.claude_judge_model,
+            hype=_hype_for(source_id, video),
+        )
+        if not picks:
+            raise RuntimeError("No usable moments found in this video")
+
+        # Render the best ones above the quality cutoff; if none pass, still render the single best
+        render_picks = [p for p in picks if p.score >= settings.min_clip_score][:target] or picks[:1]
+        render_set = {id(p) for p in render_picks}
+        log.info(
+            "Source #%d: %d candidates, %d pass score ≥%d → rendering %d, saving %d for later",
+            source_id,
+            len(picks),
+            sum(p.score >= settings.min_clip_score for p in picks),
+            settings.min_clip_score,
+            len(render_picks),
+            len(picks) - len(render_picks),
+        )
+
+        with session_scope() as s:
+            src = s.get(Source, source_id)
+            src.moments.clear()
+            s.flush()
+            # Every candidate is saved (moments without a clip = "render later" candidates)
+            moment_ids = []
+            for p in picks:
+                m = Moment(
+                    source_id=source_id,
+                    start_sec=p.start,
+                    end_sec=p.end,
+                    hook=p.hook,
+                    title=p.title,
+                    caption=p.caption,
+                    hashtags=p.hashtags,
+                    reason=p.reason,
+                    teaser_start=p.teaser_start,
+                    teaser_end=p.teaser_end,
+                    score=p.score,
+                    picked_by=p.picked_by,
+                )
+                s.add(m)
+                s.flush()
+                if id(p) in render_set:
+                    moment_ids.append(m.id)
+
+        # --- Step 4: render the chosen moments into clips ---
+        _set_status(source_id, "rendering")
+        # Facecam is looked up once per source (cached per video + per channel)
+        facecam = _facecam_for(source_id, video, info, template)
+        clip_ids = []
+        for moment_id in moment_ids:
+            clip_ids.append(_render_moment(moment_id, video, info, transcript, template, facecam))
+
+        # --- Done: clips are now waiting in the Review page ---
+        _set_status(source_id, "done")
+        log.info("Source #%d done: %d clips ready for review", source_id, len(clip_ids))
+        return clip_ids
+
+    except Exception as exc:
+        _set_status(source_id, "failed", str(exc)[:2000])
+        raise
+
+
+@job_handler("render_moment")
+def render_moment_job(payload: dict) -> None:
+    """
+    Job for the dashboard's "Render" button on a saved candidate: payload = {"moment_id": int}.
+    Uses the same style, facecam and video as the original run.
+    """
+    moment_id = int(payload["moment_id"])
+    with session_scope() as s:
+        m = s.get(Moment, moment_id)
+        if m is None:
+            raise ValueError(f"Moment #{moment_id} not found")
+        source_id = m.source_id
+        video, transcript_path = Path(m.source.video_path), Path(m.source.transcript_path)
+    info = ffmpeg.probe(video)
+    template = template_for(source_id)
+    _render_moment(
+        moment_id,
+        video,
+        info,
+        Transcript.load(transcript_path),
+        template,
+        _facecam_for(source_id, video, info, template),
+    )
+
+
+@job_handler("rerender_clip")
+def rerender_clip_job(payload: dict) -> None:
+    """Job-queue entry point for the dashboard's Re-render button: payload = {"clip_id": int}."""
+    rerender_clip(int(payload["clip_id"]))
+
+
+def rerender_clip(clip_id: int) -> None:
+    """
+    Render an existing clip again (e.g. after a caption/style fix) without
+    downloading, transcribing or asking Claude again. Overwrites the clip file.
+    """
+    # Look up everything we need: the moment + the source's video and transcript
+    with session_scope() as s:
+        clip = s.get(Clip, clip_id)
+        if clip is None:
+            raise ValueError(f"Clip #{clip_id} not found")
+        m = clip.moment
+        src = m.source
+        source_id = src.id
+        video, transcript_path = Path(src.video_path), Path(src.transcript_path)
+        start, end, hook = m.start_sec, m.end_sec, m.hook
+        teaser = (m.teaser_start, m.teaser_end) if m.teaser_start is not None else None
+        clip.status = "rendering"
+
+    template = template_for(source_id)
+    info = ffmpeg.probe(video)
+    try:
+        result = render.render_clip(
+            video_path=video,
+            video_info=info,
+            words=Transcript.load(transcript_path).words,
+            start=start,
+            end=end,
+            hook_text=hook,
+            template=template,
+            out_dir=paths.clip_dir(clip_id),
+            facecam=_facecam_for(source_id, video, info, template),
+            teaser=teaser,
+        )
+        # Back to the review queue with the fresh file
+        with session_scope() as s:
+            c = s.get(Clip, clip_id)
+            c.file_path, c.duration_sec = str(result.path), result.duration
+            c.status, c.error, c.template_name = "pending_review", None, template.name
+    except Exception as exc:
+        with session_scope() as s:
+            c = s.get(Clip, clip_id)
+            c.status, c.error = "failed", str(exc)[:2000]
+        raise
+
+
+def _facecam_for(source_id: int, video: Path, info: ffmpeg.VideoInfo, template):  # noqa: ANN001, ANN202
+    """Facecam box for a source, only when the template's layout can use it."""
+    if template.layout not in ("auto", "facecam_split"):
+        return None
+    try:
+        return profiles.get_facecam(source_id, video, info)
+    except Exception:
+        # Facecam detection is a bonus; never fail the whole render because of it
+        log.exception("Facecam detection failed for source #%d — continuing without", source_id)
+        return None
+
+
+def _render_moment(  # noqa: ANN001 - template/facecam types are imported lazily elsewhere
+    moment_id: int, video: Path, info: ffmpeg.VideoInfo, transcript: Transcript, template, facecam=None
+) -> int:
+    """Render one moment; a single failed clip doesn't stop the others."""
+    # Create the clip row first so we have an id for its folder
+    with session_scope() as s:
+        m = s.get(Moment, moment_id)
+        clip = Clip(moment_id=moment_id, template_name=template.name, status="rendering")
+        s.add(clip)
+        s.flush()
+        clip_id, start, end, hook = clip.id, m.start_sec, m.end_sec, m.hook
+        teaser = (m.teaser_start, m.teaser_end) if m.teaser_start is not None else None
+
+    try:
+        result = render.render_clip(
+            video_path=video,
+            video_info=info,
+            words=transcript.words,
+            start=start,
+            end=end,
+            hook_text=hook,
+            template=template,
+            out_dir=paths.clip_dir(clip_id),
+            facecam=facecam,
+            teaser=teaser,
+        )
+        # Rendered OK → ready for review
+        with session_scope() as s:
+            c = s.get(Clip, clip_id)
+            c.file_path, c.duration_sec, c.status = str(result.path), result.duration, "pending_review"
+    except Exception as exc:
+        # Keep the error on the clip so the UI can show what went wrong
+        log.exception("Clip #%d failed to render", clip_id)
+        with session_scope() as s:
+            c = s.get(Clip, clip_id)
+            c.status, c.error = "failed", str(exc)[:2000]
+    return clip_id

@@ -1,0 +1,127 @@
+<!doctype html>
+<!--
+  review.html — Phase 1 Review page.
+  Sections: header + "new video" form, source progress list, filter tabs, clip cards.
+  Plain HTML/CSS (no build step); the full Next.js dashboard comes in Phase 3.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SamClips Review</title>
+  <!-- Auto-refresh every 15s while something is still processing, so progress shows up by itself -->
+  {% if sources and sources | selectattr("status", "in", ["queued","downloading","transcribing","finding_moments","rendering"]) | list %}
+  <meta http-equiv="refresh" content="15">
+  {% endif %}
+  <style>
+    /* --- Colour tokens (light default, dark when the OS is in dark mode) --- */
+    :root { --bg:#f6f6f7; --card:#fff; --text:#16161a; --muted:#6b6b76; --line:#e3e3e8;
+            --accent:#6d4aff; --ok:#16a34a; --bad:#dc2626; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#0f0f12; --card:#1a1a20; --text:#ececf1; --muted:#9a9aa6; --line:#2a2a33; }
+    }
+    /* --- Base layout --- */
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); color:var(--text);
+           font:15px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; }
+    main { max-width:1200px; margin:0 auto; padding:20px 16px 60px; }
+    h1 { font-size:22px; margin:0 0 16px; }
+    a { color:var(--accent); }
+    /* --- Generic card + form controls --- */
+    .panel { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:16px; }
+    input, button, textarea { font:inherit; }
+    input[type=text], input[type=number], textarea { padding:8px 10px; border:1px solid var(--line);
+      border-radius:8px; background:var(--bg); color:var(--text); }
+    button { padding:8px 14px; border:0; border-radius:8px; cursor:pointer; background:var(--accent); color:#fff; }
+    button.ok { background:var(--ok); } button.bad { background:var(--bad); }
+    .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+    .grow { flex:1 1 280px; }
+    /* --- Source progress list --- */
+    .src { display:flex; justify-content:space-between; gap:8px; padding:4px 0; border-bottom:1px solid var(--line); }
+    .src:last-child { border-bottom:0; }
+    .badge { font-size:12px; padding:2px 8px; border-radius:99px; background:var(--line); white-space:nowrap; }
+    .badge.done { background:#16a34a22; color:var(--ok); } .badge.failed { background:#dc262622; color:var(--bad); }
+    /* --- Filter tabs --- */
+    .tabs a { margin-right:12px; text-decoration:none; color:var(--muted); }
+    .tabs a.on { color:var(--text); font-weight:600; border-bottom:2px solid var(--accent); }
+    /* --- Clip cards grid --- */
+    .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:16px; margin-top:12px; }
+    .clip video { width:100%; aspect-ratio:9/16; background:#000; border-radius:8px; }
+    .clip h3 { font-size:15px; margin:8px 0 4px; }
+    .muted { color:var(--muted); font-size:13px; }
+    .tags { color:var(--accent); font-size:13px; }
+    .err { color:var(--bad); font-size:13px; white-space:pre-wrap; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>SamClips · Review</h1>
+
+  <!-- New video form: queues a job for `samclips worker` -->
+  <form class="panel row" method="post" action="/legacy/sources">
+    <input class="grow" type="text" name="url" placeholder="YouTube / Twitch / Kick / Drive / direct link" required>
+    <input type="number" name="count" value="5" min="1" max="20" title="Clips to make" style="width:80px">
+    <button type="submit">Make clips</button>
+  </form>
+
+  <!-- Latest sources and where they are in the pipeline -->
+  {% if sources %}
+  <div class="panel">
+    <strong>Recent videos</strong>
+    {% for s in sources %}
+    <div class="src">
+      <span>#{{ s.id }} · {{ s.title[:80] }}</span>
+      <span class="badge {{ s.status }}" title="{{ s.error or '' }}">{{ s.status.replace('_',' ') }}</span>
+    </div>
+    {% endfor %}
+    <div class="muted">Queued videos are processed by <code>samclips worker</code>. This page refreshes while work is running.</div>
+  </div>
+  {% endif %}
+
+  <!-- Filter tabs by clip status -->
+  <nav class="tabs">
+    {% for f in filters %}
+    <a href="/legacy/?status={{ f }}" class="{{ 'on' if f == status else '' }}">{{ f.replace('_',' ') }}</a>
+    {% endfor %}
+  </nav>
+
+  <!-- Clip cards -->
+  {% if not clips %}
+  <p class="muted">No clips here yet.</p>
+  {% endif %}
+  <div class="grid">
+    {% for c in clips %}
+    <div class="panel clip">
+      <!-- Video preview (or the error if rendering failed) -->
+      {% if c.url %}
+      <video src="{{ c.url }}" controls preload="metadata" playsinline></video>
+      {% else %}
+      <div class="err">{{ c.error or 'No file' }}</div>
+      {% endif %}
+
+      <!-- Text Claude wrote for this clip -->
+      <h3>{{ c.hook }}</h3>
+      <div class="muted">Score {{ c.score | round | int }} · {{ (c.duration or 0) | round(1) }}s · {{ c.picked_by }} · source #{{ c.source_id }} @ {{ c.start | round | int }}s{% if c.cold_open %} · <strong>cold open</strong>{% endif %}</div>
+      <p>{{ c.caption }}</p>
+      <div class="tags">{% for h in c.hashtags %}#{{ h }} {% endfor %}</div>
+      <p class="muted">{{ c.reason }}</p>
+      {% if c.reject_reason %}<p class="err">Rejected: {{ c.reject_reason }}</p>{% endif %}
+
+      <!-- Review actions -->
+      {% if c.status == 'pending_review' %}
+      <div class="row">
+        <form method="post" action="/legacy/clips/{{ c.id }}/approve"><button class="ok">Approve</button></form>
+        <form method="post" action="/legacy/clips/{{ c.id }}/reject" class="row">
+          <input type="text" name="reason" placeholder="Reason (optional)" style="width:130px">
+          <button class="bad">Reject</button>
+        </form>
+      </div>
+      {% else %}
+      <span class="badge {{ c.status }}">{{ c.status.replace('_',' ') }}</span>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</main>
+</body>
+</html>

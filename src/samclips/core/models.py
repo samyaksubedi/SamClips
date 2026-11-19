@@ -1,0 +1,169 @@
+"""
+core/models.py — database tables for Phase 1.
+
+    Source      one downloaded long video (podcast, VOD, ...)
+    Moment      a time range inside a Source that Claude picked as clip-worthy
+    Clip        a rendered 9:16 video made from a Moment, waiting for review
+    Job         a unit of background work for the worker (job queue)
+    ClaudeCall  log of every `claude -p` call (to watch Pro-plan usage)
+
+More tables (campaigns, channels, accounts, posts, ...) arrive in later phases (PLAN.md §8).
+"""
+
+from datetime import UTC, datetime
+
+from sqlalchemy import JSON, Float, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from samclips.core.db import Base
+
+
+def utcnow() -> datetime:
+    """Current time in UTC (used as the default for created/updated columns)."""
+    return datetime.now(UTC)
+
+
+class Source(Base):
+    """A long video we cut clips from."""
+
+    __tablename__ = "sources"
+
+    # --- Identity + where it came from ---
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    url: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(String(20), default="unknown")  # youtube | drive | direct | local
+    title: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # --- Files on disk (inside C:\SamClipsData\sources\<id>\) ---
+    video_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    transcript_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # --- Video facts filled in after download ---
+    duration_sec: Mapped[float | None] = mapped_column(Float, nullable=True)
+    width: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    height: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    # --- Pipeline progress: queued → downloading → transcribing → finding_moments → rendering → done | failed
+    status: Mapped[str] = mapped_column(String(30), default="queued")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    clips_wanted: Mapped[int] = mapped_column(Integer, default=5)
+
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+
+    # --- One source has many moments ---
+    moments: Mapped[list["Moment"]] = relationship(back_populates="source", cascade="all, delete-orphan")
+
+
+class Moment(Base):
+    """A clip-worthy time range inside a Source, plus the text Claude wrote for it."""
+
+    __tablename__ = "moments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"))
+
+    # --- Time range in the source video (seconds) ---
+    start_sec: Mapped[float] = mapped_column(Float)
+    end_sec: Mapped[float] = mapped_column(Float)
+
+    # --- Creative text: on-screen hook, post title, caption + hashtags ---
+    hook: Mapped[str] = mapped_column(Text, default="")
+    title: Mapped[str] = mapped_column(Text, default="")
+    caption: Mapped[str] = mapped_column(Text, default="")
+    hashtags: Mapped[list] = mapped_column(JSON, default=list)
+
+    # --- Cold open: the payoff (punchline / big reaction) shown FIRST, then the clip plays from the start
+    teaser_start: Mapped[float | None] = mapped_column(Float, nullable=True)
+    teaser_end: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    # --- Why it was picked + how good it looks (0–100) + who picked it (claude | heuristic)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    score: Mapped[float] = mapped_column(Float, default=0.0)
+    picked_by: Mapped[str] = mapped_column(String(20), default="claude")
+
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    source: Mapped[Source] = relationship(back_populates="moments")
+    clips: Mapped[list["Clip"]] = relationship(back_populates="moment", cascade="all, delete-orphan")
+
+
+class Clip(Base):
+    """A rendered vertical video made from a Moment."""
+
+    __tablename__ = "clips"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    moment_id: Mapped[int] = mapped_column(ForeignKey("moments.id", ondelete="CASCADE"))
+
+    # --- Output file + facts ---
+    file_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    duration_sec: Mapped[float | None] = mapped_column(Float, nullable=True)
+    template_name: Mapped[str] = mapped_column(String(100), default="default")
+
+    # --- Review status: rendering → pending_review → approved | rejected  (or failed)
+    status: Mapped[str] = mapped_column(String(30), default="rendering")
+    reject_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+
+    moment: Mapped[Moment] = relationship(back_populates="clips")
+
+
+class Job(Base):
+    """One piece of background work, picked up by `samclips worker`."""
+
+    __tablename__ = "jobs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    type: Mapped[str] = mapped_column(String(50))  # e.g. "process_source"
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+
+    # --- Scheduling: higher priority runs first; run_after delays retries ---
+    priority: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(20), default="queued")  # queued | running | done | failed
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=3)
+    run_after: Mapped[datetime] = mapped_column(default=utcnow)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+
+
+class LayoutProfile(Base):
+    """
+    Remembered screen layout of a channel (e.g. where a streamer's facecam sits).
+
+    Streamers almost never move their webcam, so it's detected once and reused for every VOD.
+    """
+
+    __tablename__ = "layout_profiles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    channel_key: Mapped[str] = mapped_column(String(200), unique=True)  # e.g. "youtube:UCxxxx"
+    channel_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Facecam box {"x","y","w","h","confidence","method"} or None = channel has no facecam
+    facecam: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    source_width: Mapped[int] = mapped_column(Integer, default=0)  # resolution the box was measured at
+    source_height: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+
+
+class ClaudeCall(Base):
+    """Log of each headless Claude call, so we can see how much of the plan we use."""
+
+    __tablename__ = "claude_calls"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    purpose: Mapped[str] = mapped_column(String(100))  # e.g. "find_moments"
+    model: Mapped[str] = mapped_column(String(50))
+    ok: Mapped[bool] = mapped_column(default=True)
+    duration_sec: Mapped[float] = mapped_column(Float, default=0.0)
+    input_chars: Mapped[int] = mapped_column(Integer, default=0)
+    # Claude reports an equivalent API cost even on a subscription — useful as a "usage" number
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)

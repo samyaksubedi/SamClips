@@ -1,0 +1,269 @@
+"""
+render/service.py — render one finished clip with a single ffmpeg command.
+
+What happens, in order:
+    1. decide which parts to keep (silences removed)
+    2. analyse the picture: camera cuts, faces, facecam → a layout per segment
+       (face tracking / two people stacked / facecam + gameplay / full frame on blur)
+    3. cold open (optional): the payoff segments play FIRST, then a white flash, then the
+       whole moment from the start — viewers stay to see how it happened
+    3b. zoom punches on the loudest words + sound effects (boom on punches, rewind on the jump)
+    4. build an ffmpeg filter graph: every segment is trimmed and framed on its own,
+       then all segments are joined, captions burned in, loudness normalised
+    5. encode with NVENC on the GPU (or x264 fallback) → clip.mp4
+A layout.json is written next to the clip so you can see what was decided and why.
+"""
+
+import json
+import logging
+import os
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from samclips.config import get_settings
+from samclips.core import ffmpeg
+from samclips.services.render import assets, captions, cutter, emphasis, layouts
+from samclips.services.styles.schemas import StyleTemplate
+from samclips.services.transcribe.schemas import Word
+from samclips.services.vision.analyzer import Segment, plan_segments
+from samclips.services.vision.facecam import Facecam
+
+log = logging.getLogger(__name__)
+
+# Final output format for TikTok / Shorts / Reels
+OUT_W, OUT_H, OUT_FPS = 1080, 1920, 30
+
+
+@dataclass
+class RenderResult:
+    """The finished clip."""
+
+    path: Path
+    duration: float
+    layouts: dict[str, float]  # layout name → seconds used
+    cold_open: bool = False
+
+
+@dataclass
+class _Piece:
+    """One segment placed on the output timeline, read from a given ffmpeg input."""
+
+    seg: Segment
+    input_index: int  # 0 = the moment, 1 = the teaser
+    input_start: float  # source time where that input was seeked to
+
+
+def render_clip(
+    *,
+    video_path: Path,
+    video_info: ffmpeg.VideoInfo,
+    words: list[Word],
+    start: float,
+    end: float,
+    hook_text: str,
+    template: StyleTemplate,
+    out_dir: Path,
+    facecam: Facecam | None = None,
+    teaser: tuple[float, float] | None = None,
+) -> RenderResult:
+    """
+    Render the moment [start, end] of `video_path` into `out_dir/clip.mp4`.
+
+    Args:
+        words:     all transcript words of the source (source timeline)
+        hook_text: text for the hook box
+        template:  Style Template controlling the look
+        facecam:   webcam box for gaming videos (None = no facecam)
+        teaser:    (start, end) of the payoff to show first as a cold open (None = no cold open)
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    settings = get_settings()
+    # The dashboard's poster image belongs to the old render → remove it (it's recreated on demand)
+    (out_dir / "thumb.jpg").unlink(missing_ok=True)
+
+    # --- 1. Which parts to keep (speaking parts only, if silence cutting is on) ---
+    if template.editing.cut_silence:
+        gap = template.editing.max_gap_sec or settings.silence_max_gap
+        keep = cutter.build_keep_ranges(words, start, end, max_gap=gap)
+    else:
+        keep = [(start, end)]
+
+    # --- 2. Layout per segment (segments = kept ranges split at camera cuts) ---
+    segments = plan_segments(video_path, video_info, keep, layout=template.layout, facecam=facecam)
+
+    # --- 3. Timeline: [teaser segments] + [all moment segments] ---
+    pieces = [_Piece(seg, 0, start) for seg in segments]
+    teaser_pieces = _teaser_pieces(segments, teaser) if (teaser and template.cold_open.enabled) else []
+    timeline = teaser_pieces + pieces
+    clip_duration = sum(p.seg.duration for p in timeline)
+
+    # --- Captions on the output timeline (payoff words appear twice: in the teaser and in context) ---
+    moment_words = [w for w in words if start <= w.start < end]
+    clip_words = cutter.remap_words_ordered(moment_words, [(p.seg.a, p.seg.b) for p in timeline])
+    ass_text = captions.build_ass(
+        clip_words,
+        template.captions,
+        template.hook,
+        hook_text,
+        clip_duration,
+        caption_y=layouts.caption_y_for(segments),
+    )
+    (out_dir / "captions.ass").write_text(ass_text, encoding="utf-8")
+
+    # --- 4. Filter graph ---
+    lines: list[str] = []
+    concat_inputs = ""
+    first_main = len(teaser_pieces)  # index of the first moment segment (where the "rewind" happens)
+    for i, piece in enumerate(timeline):
+        seg, inp = piece.seg, piece.input_index
+        # Times relative to where this input was seeked
+        a, b = seg.a - piece.input_start, seg.b - piece.input_start
+        lines.append(f"[{inp}:v]trim=start={a:.3f}:end={b:.3f},setpts=PTS-STARTPTS[s{i}]")
+        # The layout recipe turns [s{i}] into a 1080x1920 frame
+        lines += layouts.build(seg, video_info, f"s{i}", f"f{i}")
+        # Rewind point after a teaser: short white flash; everything else passes through unchanged
+        if teaser_pieces and i == first_main and template.cold_open.flash:
+            lines.append(f"[f{i}]fade=t=in:st=0:d=0.3:color=white[v{i}]")
+        else:
+            lines.append(f"[f{i}]null[v{i}]")
+        if video_info.has_audio:
+            lines.append(f"[{inp}:a]atrim=start={a:.3f}:end={b:.3f},asetpts=PTS-STARTPTS[a{i}]")
+            concat_inputs += f"[v{i}][a{i}]"
+        else:
+            concat_inputs += f"[v{i}]"
+    audio_flag = 1 if video_info.has_audio else 0
+    lines.append(f"{concat_inputs}concat=n={len(timeline)}:v=1:a={audio_flag}[vcat]" + ("[acat]" if audio_flag else ""))
+
+    # --- Zoom punches on the loudest words (output timeline) ---
+    play_order = [(p.seg.a, p.seg.b) for p in timeline]
+    punch_times = _punch_times(video_path, moment_words, start, end, play_order, template) if audio_flag else []
+
+    # Constant 30 fps → zoom punches (zoompan keeps the 1080x1920 size; `it` = time in seconds)
+    video_chain = f"[vcat]fps={OUT_FPS}"
+    if punch_times:
+        z = emphasis.zoom_expression(punch_times, template.punch.zoom, var="it")
+        video_chain += f",zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={OUT_W}x{OUT_H}:fps={OUT_FPS}"
+    # Burn subtitles; fonts come from our assets folder (relative path, because ffmpeg runs inside out_dir)
+    fonts_rel = os.path.relpath(assets.ensure_fonts(), out_dir).replace("\\", "/")
+    lines.append(f"{video_chain},subtitles=captions.ass:fontsdir='{fonts_rel}'[vout]")
+
+    # --- Audio: normalise speech loudness, then mix in sound effects at their times ---
+    sfx_events = _sfx_events(punch_times, teaser_pieces, template)
+    extra_inputs: list[str] = []
+    if audio_flag:
+        lines.append(f"[acat]loudnorm=I={template.audio.loudness_lufs}:TP=-1.5:LRA=11,aresample=48000[anorm]")
+        if sfx_events:
+            sfx_files = assets.ensure_sfx()
+            first_sfx_input = 2 if teaser_pieces else 1  # inputs 0 (+1) are the video; SFX come after
+            mix_labels = "[anorm]"
+            for n, (t, name, volume) in enumerate(sfx_events):
+                extra_inputs += ["-i", str(sfx_files[name])]
+                delay_ms = int(t * 1000)
+                # Delay each effect to its moment, set its volume
+                lines.append(f"[{first_sfx_input + n}:a]aresample=48000,adelay={delay_ms}:all=1,volume={volume}[x{n}]")
+                mix_labels += f"[x{n}]"
+            # Sum speech + effects (normalize=0 keeps speech volume), limiter prevents clipping
+            lines.append(
+                f"{mix_labels}amix=inputs={len(sfx_events) + 1}:normalize=0:duration=first,alimiter=limit=0.95[aout]"
+            )
+        else:
+            lines.append("[anorm]anull[aout]")
+
+    # The graph can be long → write it to a file and pass it with -/filter_complex
+    (out_dir / "filter.txt").write_text(";\n".join(lines), encoding="utf-8")
+
+    # --- Save the decisions for debugging / the UI ---
+    used: dict[str, float] = {}
+    for seg in segments:
+        used[seg.layout] = round(used.get(seg.layout, 0.0) + seg.duration, 2)
+    (out_dir / "layout.json").write_text(
+        json.dumps(
+            {
+                "layouts": used,
+                "facecam": facecam.to_dict() if facecam else None,
+                "cold_open": list(teaser) if teaser_pieces else None,
+                "punches": punch_times,
+                "sfx": [{"t": t, "sfx": name} for t, name, _v in sfx_events],
+                "segments": [asdict(s) for s in segments],
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    # --- 5. Run ffmpeg ---
+    # Input 0 = the moment. Input 1 (only with a cold open) = the same file seeked to the teaser,
+    # so ffmpeg reads the teaser directly instead of buffering the whole moment in memory.
+    out_path = out_dir / "clip.mp4"
+    args = ["-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", str(video_path)]
+    if teaser_pieces:
+        t_a, t_b = teaser_pieces[0].input_start, teaser_pieces[-1].seg.b
+        args += ["-ss", f"{t_a:.3f}", "-t", f"{t_b - t_a + 0.1:.3f}", "-i", str(video_path)]
+    # Sound-effect files come after the video inputs (their indexes were used in the filter graph)
+    args += extra_inputs
+    args += ["-/filter_complex", "filter.txt", "-map", "[vout]"]
+    if audio_flag:
+        args += ["-map", "[aout]", "-c:a", "aac", "-b:a", "192k"]
+    args += [*ffmpeg.video_encoder_args(), "-pix_fmt", "yuv420p", "-movflags", "+faststart", out_path.name]
+    ffmpeg.run_ffmpeg(args, cwd=out_dir)
+
+    log.info(
+        "Rendered %s (%.1fs, %d segments%s, layouts %s)",
+        out_path,
+        clip_duration,
+        len(timeline),
+        f", cold open {teaser[1] - teaser[0]:.1f}s" if teaser_pieces else "",
+        used,
+    )
+    return RenderResult(path=out_path, duration=round(clip_duration, 2), layouts=used, cold_open=bool(teaser_pieces))
+
+
+def _punch_times(
+    video: Path,
+    moment_words: list[Word],
+    start: float,
+    end: float,
+    play_order: list[tuple[float, float]],
+    template: StyleTemplate,
+) -> list[float]:
+    """Output-timeline times (seconds) where a zoom punch should hit."""
+    if not template.punch.enabled or not moment_words:
+        return []
+    # Measure each word's loudness in the source audio, pick the stand-out ones
+    audio = emphasis.load_audio(video, start, end)
+    levels = emphasis.word_loudness(audio, moment_words, start)
+    loud = emphasis.pick_loud_words(moment_words, levels, template.punch)
+    # Map to the clip's timeline (a word inside the cold-open teaser gets punched both times)
+    return emphasis.to_output_times([w.start for w in loud], play_order)
+
+
+def _sfx_events(
+    punch_times: list[float], teaser_pieces: list[_Piece], template: StyleTemplate
+) -> list[tuple[float, str, float]]:
+    """All sound effects to mix in: (output_time, sfx_name, volume)."""
+    events: list[tuple[float, str, float]] = []
+    # One effect on every punch
+    if template.punch.sfx:
+        events += [(t, template.punch.sfx, template.punch.sfx_volume) for t in punch_times]
+    # Rewind sound right before the jump back of a cold open
+    if teaser_pieces and template.cold_open.sfx:
+        jump = sum(p.seg.duration for p in teaser_pieces)
+        events.append((max(0.0, jump - 0.35), template.cold_open.sfx, template.cold_open.sfx_volume))
+    return sorted(events)
+
+
+def _teaser_pieces(segments: list[Segment], teaser: tuple[float, float]) -> list[_Piece]:
+    """
+    The parts of the moment's segments that fall inside the teaser window, with the same
+    layouts (so the teaser is framed exactly like that part of the clip). Read from input 1.
+    """
+    t_a, t_b = teaser
+    parts = []
+    for seg in segments:
+        a, b = max(seg.a, t_a), min(seg.b, t_b)
+        if b - a > 0.05:
+            parts.append(Segment(a, b, seg.layout, seg.params))
+    if not parts:
+        return []
+    # Input 1 is seeked to the first teaser part's start
+    return [_Piece(p, 1, parts[0].a) for p in parts]

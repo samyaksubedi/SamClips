@@ -1,0 +1,82 @@
+# ---------------------------------------------------------------------------
+# pyproject.toml — SamClips Python project definition (managed with `uv`)
+# Lists dependencies, the `samclips` command, and tool settings (ruff, pytest).
+# ---------------------------------------------------------------------------
+
+# --- Project metadata + runtime dependencies --------------------------------
+[project]
+name = "samclips"
+version = "0.1.0"
+description = "Local, always-on clipping automation (Phase 1: Clip Factory)"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    # Web API + server for the dashboard / review page
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "jinja2>=3.1",
+    "python-multipart>=0.0.9",
+    # Database (SQLite through SQLAlchemy 2.x) + settings from .env
+    "sqlalchemy>=2.0",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+    # CLI + pretty console output
+    "typer>=0.12",
+    "rich>=13.7",
+    # Downloading sources (YouTube/Twitch/Kick via yt-dlp, Google Drive via gdown, direct via httpx)
+    "yt-dlp[default]>=2025.11.12",
+    "gdown>=5.2",
+    "httpx>=0.27",
+    # Speech-to-text on the GPU (faster-whisper / CTranslate2) + the CUDA libraries it needs on Windows
+    "faster-whisper>=1.1.0",
+    # (newest cuBLAS builds dropped Windows wheels, so the version is capped below 12.9)
+    "nvidia-cublas-cu12>=12.4,<12.9; sys_platform == 'win32'",
+    "nvidia-cudnn-cu12>=9.1,<10; sys_platform == 'win32'",
+    # Video frame analysis (face detection for 9:16 reframing)
+    # (OpenCV 5 removed the built-in Haar face detector we use in Phase 1 → stay on 4.x)
+    "opencv-python>=4.10,<5",
+    "numpy>=1.26",
+    # Camera-cut (shot) detection, so each shot gets its own crop/layout
+    "scenedetect>=0.6.4",
+]
+
+# --- `samclips` terminal command → samclips/cli.py ---------------------------
+[project.scripts]
+samclips = "samclips.cli:app"
+
+# --- Dev-only tools (installed with `uv sync`) -------------------------------
+[dependency-groups]
+dev = [
+    "pytest>=8.2",
+    "ruff>=0.6",
+]
+
+# --- Only resolve for this Windows laptop (makes uv pick versions that have Windows wheels) ---
+[tool.uv]
+required-environments = ["sys_platform == 'win32' and platform_machine == 'AMD64'"]
+
+# --- Build backend: package lives in src/samclips (src layout) ---------------
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/samclips"]
+
+# --- Lint/format settings ----------------------------------------------------
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+# B008: Typer's normal style is `x: int = typer.Option(...)` in defaults — that's intended
+ignore = ["B008"]
+
+# The ASS subtitle header lines must stay on one line each (format requirement)
+[tool.ruff.lint.per-file-ignores]
+"src/samclips/services/render/captions.py" = ["E501"]
+
+# --- Test settings -----------------------------------------------------------
+[tool.pytest.ini_options]
+testpaths = ["tests"]
