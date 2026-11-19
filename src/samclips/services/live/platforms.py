@@ -1,0 +1,124 @@
+"""
+live/platforms.py — which platform a channel is on, is it live right now, and its stream URL.
+
+All of it goes through yt-dlp (maintained, handles YouTube / Twitch / Kick changes for us).
+Each "is live?" check is ONE request per channel; the watcher spaces them minutes apart, far
+below YouTube's ~300 videos/hour guest limit.
+"""
+
+import logging
+import re
+from dataclasses import dataclass
+
+log = logging.getLogger(__name__)
+
+
+class _Quiet:
+    """yt-dlp logger that drops messages ("channel is not currently live" is normal)."""
+
+    def debug(self, msg: str) -> None:  # noqa: D102
+        pass
+
+    warning = error = info = debug
+
+
+@dataclass
+class Channel:
+    """A normalised channel reference."""
+
+    platform: str  # youtube | twitch | kick
+    handle: str  # e.g. "kaicenat" or "@IShowSpeed"
+    url: str  # canonical channel URL
+
+    @property
+    def live_url(self) -> str:
+        """URL that points at the channel's CURRENT live stream (if any)."""
+        return f"{self.url}/live" if self.platform == "youtube" else self.url
+
+
+def parse_channel(text: str) -> Channel:
+    """
+    Accept many forms and normalise them:
+        https://www.twitch.tv/kaicenat · twitch:kaicenat
+        https://www.youtube.com/@IShowSpeed · youtube:@IShowSpeed · https://youtube.com/@x/live
+        https://kick.com/adinross · kick:adinross
+    """
+    text = text.strip()
+    # Short forms "twitch:name" / "kick:name" / "youtube:@handle"
+    m = re.match(r"^(twitch|kick|youtube):(.+)$", text, re.I)
+    if m:
+        platform, handle = m.group(1).lower(), m.group(2).strip().strip("/")
+        if platform == "youtube" and not handle.startswith(("@", "channel/")):
+            handle = "@" + handle
+        base = {"twitch": "https://www.twitch.tv/", "kick": "https://kick.com/", "youtube": "https://www.youtube.com/"}
+        return Channel(platform, handle, base[platform] + handle)
+    if "twitch.tv/" in text:
+        handle = text.split("twitch.tv/")[1].split("/")[0].split("?")[0]
+        return Channel("twitch", handle.lower(), f"https://www.twitch.tv/{handle.lower()}")
+    if "kick.com/" in text:
+        handle = text.split("kick.com/")[1].split("/")[0].split("?")[0]
+        return Channel("kick", handle.lower(), f"https://kick.com/{handle.lower()}")
+    if "youtube.com/" in text:
+        path = text.split("youtube.com/")[1].split("?")[0].rstrip("/")
+        path = path.removesuffix("/live").removesuffix("/streams")
+        return Channel("youtube", path, f"https://www.youtube.com/{path}")
+    raise ValueError(f"Unrecognised channel: {text!r} (use a Twitch/YouTube/Kick channel URL)")
+
+
+@dataclass
+class LiveInfo:
+    """What we know about a stream that is live right now."""
+
+    title: str
+    # HLS playlists ffmpeg records from (expire after some hours). Twitch/Kick: 1 URL with video+audio.
+    # YouTube live now serves video and audio separately → 2 URLs [video, audio] merged while recording.
+    stream_urls: list[str]
+    webpage_url: str  # the live video page (YouTube: watch?v=..., needed for chat)
+    video_id: str
+
+
+def check_live(channel: Channel, max_height: int = 1080) -> LiveInfo | None:
+    """
+    Is the channel live? If yes, return the stream details (incl. a recordable URL); else None.
+    One yt-dlp request.
+    """
+    from yt_dlp import YoutubeDL
+
+    opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "logger": _Quiet(),
+        "skip_download": True,
+        # Separate best video ≤ max_height + best audio (YouTube live), else one combined stream (Twitch/Kick)
+        "format": f"bv*[height<={max_height}]+ba/best[height<={max_height}]/best",
+        "js_runtimes": {"node": {}, "deno": {}},
+    }
+    try:
+        with YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(channel.live_url, download=False)
+    except Exception as exc:
+        # "not currently live" / "This live event will begin in..." are the normal offline answers
+        msg = str(exc).lower()
+        if not any(s in msg for s in ("not currently live", "offline", "will begin", "not live", "no video formats")):
+            log.debug("Live check %s failed: %s", channel.url, exc)
+        return None
+    # A /live URL can resolve to a playlist (YouTube) — take the first live entry
+    if info.get("_type") == "playlist":
+        entries = [e for e in (info.get("entries") or []) if e and e.get("is_live")]
+        if not entries:
+            return None
+        info = entries[0]
+    if not info.get("is_live"):
+        return None
+    # Two formats (video + audio) or one combined format
+    urls = [f["url"] for f in info.get("requested_formats") or [] if f.get("url")] or (
+        [info["url"]] if info.get("url") else []
+    )
+    if not urls:
+        return None
+    return LiveInfo(
+        title=info.get("title") or channel.handle,
+        stream_urls=urls,
+        webpage_url=info.get("webpage_url") or channel.live_url,
+        video_id=str(info.get("id") or ""),
+    )

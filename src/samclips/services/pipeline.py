@@ -80,6 +80,35 @@ def _hype_for(source_id: int, video: Path):  # noqa: ANN202 - returns Hype | Non
         return None
 
 
+def _chat_spikes_for(source_id: int):  # noqa: ANN202 - returns list[Spike] | None
+    """
+    Chat explosions for a source (None if there's no chat data):
+        * chat.jsonl in the source folder  → recorded live by the live recorder (t = seconds into video)
+        * a YouTube livestream VOD         → its chat replay, downloaded once with yt-dlp
+    """
+    from samclips.services.ingest.service import read_meta
+    from samclips.services.live import chat as chat_mod
+    from samclips.services.live import spikes as spikes_mod
+
+    folder = paths.source_dir(source_id)
+    try:
+        messages = chat_mod.read_log(folder / "chat.jsonl")
+        if not messages:
+            page = read_meta(source_id).get("webpage_url") or ""
+            if "youtube.com" in page or "youtu.be" in page:
+                messages = chat_mod.youtube_replay(page, folder)
+        if not messages:
+            return None
+        found = spikes_mod.detect(messages)
+        (folder / "chat_spikes.json").write_text(json.dumps([s.to_dict() for s in found], indent=2), encoding="utf-8")
+        log.info("Chat: %d messages → %d spikes", len(messages), len(found))
+        return found
+    except Exception:
+        # Chat is a bonus signal — never fail the pipeline because of it
+        log.exception("Chat replay/spikes failed for source #%d — continuing without", source_id)
+        return None
+
+
 def _playbook_for(source_id: int) -> str | None:
     """Combined Viral Index playbooks (niche + creator) for a source, if any exist."""
     from samclips.services.indexer.service import load_playbook
@@ -177,7 +206,8 @@ def process_source(source_id: int) -> list[int]:
             with session_scope() as s:
                 src = s.get(Source, source_id)
                 src.kind, src.video_path = result.kind, str(result.video_path)
-                src.title = result.title or src.title
+                # Keep a title that was set before (e.g. live clips), else use the downloaded one
+                src.title = src.title or result.title
                 src.duration_sec, src.width, src.height = info.duration, info.width, info.height
                 video_path, title = src.video_path, src.title
         video = Path(video_path)
@@ -212,6 +242,7 @@ def process_source(source_id: int) -> list[int]:
             playbook=_playbook_for(source_id),
             judge_model=settings.claude_judge_model,
             hype=_hype_for(source_id, video),
+            chat=_chat_spikes_for(source_id),
         )
         if not picks:
             raise RuntimeError("No usable moments found in this video")

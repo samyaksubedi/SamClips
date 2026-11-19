@@ -48,6 +48,11 @@ def clip_dir(clip_id: int) -> Path:
     return clips_dir() / str(clip_id)
 
 
+def recordings_dir() -> Path:
+    """Live recordings: one sub-folder per recording session (segments + chat log)."""
+    return data_dir() / "recordings"
+
+
 def models_dir() -> Path:
     """Where AI models are downloaded/cached."""
     return data_dir() / "models"
@@ -66,5 +71,5 @@ def tmp_dir() -> Path:
 def ensure_dirs() -> None:
     """Create every data folder if it does not exist yet (safe to call many times)."""
     # Loop over all top-level folders and create them (parents=True also creates the root)
-    for folder in (db_path().parent, sources_dir(), clips_dir(), models_dir(), logs_dir(), tmp_dir()):
+    for folder in (db_path().parent, sources_dir(), clips_dir(), recordings_dir(), models_dir(), logs_dir(), tmp_dir()):
         folder.mkdir(parents=True, exist_ok=True)

@@ -61,6 +61,16 @@ class Settings(BaseSettings):
     # Empty = off. Examples: "brave", "brave:Profile 2", "chrome". Uses that profile's cookies locally.
     ytdlp_cookies_browser: str | None = None
 
+    # --- Live recorder (Phase 5) ---
+    live_check_every_sec: int = 180  # how often each watchlist channel is checked for "is live?"
+    live_max_parallel: int = 3  # streams recorded at the same time (bandwidth / disk / CPU)
+    live_max_height: int = 1080  # recording quality (lower = smaller files)
+    live_segment_sec: int = 600  # recordings are written in 10-minute pieces
+    live_min_free_gb: float = 50.0  # stop starting new recordings below this much free disk
+    live_spike_min_score: float = 12.0  # chat spikes weaker than this don't make a clip
+    live_max_clips_per_hour: int = 8  # cap per stream so one hype stream can't flood the queue
+    live_keep_recordings: bool = True  # keep the full recording after the stream (for full-VOD processing)
+
     # --- Video encoding ---
     video_encoder: str = "auto"  # auto | h264_nvenc | libx264
 

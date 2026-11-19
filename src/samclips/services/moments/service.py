@@ -16,6 +16,9 @@ from dataclasses import dataclass, field
 
 from samclips.core import claude
 from samclips.services.audio.energy import Hype
+from samclips.services.live.spikes import Spike
+from samclips.services.live.spikes import summary as chat_summary
+from samclips.services.live.spikes import tag_for as chat_tag
 from samclips.services.moments.prompts import (
     JUDGE_PROMPT,
     JUDGE_SCHEMA,
@@ -57,12 +60,18 @@ class MomentPick:
         return self.end - self.start
 
 
-def transcript_lines(words: list[Word], line_seconds: float = LINE_SECONDS, hype: "Hype | None" = None) -> list[str]:
+def transcript_lines(
+    words: list[Word],
+    line_seconds: float = LINE_SECONDS,
+    hype: "Hype | None" = None,
+    chat: "list[Spike] | None" = None,
+) -> list[str]:
     """
     Group words into lines like '[123.4] text ...' of roughly `line_seconds` each.
 
     With `hype` (audio energy), lines get tags like '(EXTREME ENERGY top 1%: screaming/yelling)'
     and loud stretches with no words get their own line — so Claude "hears" what text can't show.
+    With `chat` (chat spikes), lines get '(CHAT EXPLODED 6.2x normal: lmao 💀 w)' — the real audience reacting.
     """
     timed: list[tuple[float, str]] = []
     current: list[Word] = []
@@ -71,7 +80,9 @@ def transcript_lines(words: list[Word], line_seconds: float = LINE_SECONDS, hype
         """Turn the collected words into one (tagged) line."""
         if not current:
             return
+        # Audio energy tag + chat explosion tag (either can be empty)
         tag = hype.tag(current[0].start, current[-1].end) if hype else ""
+        tag += chat_tag(current[0].start, current[-1].end, chat) if chat else ""
         timed.append((current[0].start, f"[{current[0].start:.1f}] {tag}" + " ".join(x.text for x in current)))
         current.clear()
 
@@ -125,6 +136,7 @@ def find_moments(
     playbook: str | None = None,
     judge_model: str | None = None,
     hype: "Hype | None" = None,
+    chat: "list[Spike] | None" = None,
 ) -> list[MomentPick]:
     """
     Return ALL usable candidate moments of the video, best first (the caller renders the top ones
@@ -144,7 +156,7 @@ def find_moments(
         return []
 
     # Transcript lines with audio-energy tags (if measured)
-    lines = transcript_lines(transcript.words, hype=hype)
+    lines = transcript_lines(transcript.words, hype=hype, chat=chat)
     chunks = _chunk_lines(lines)
     playbook_block = (
         f"WHAT GOES VIRAL FOR THIS CREATOR/NICHE (learned from real viral clips — follow it):\n{playbook}\n"
@@ -186,7 +198,9 @@ def find_moments(
 
     # --- Round 2: one judge over the whole video (only worth it when there's a real choice) ---
     if judge_model and len(cleaned) > max(3, count) and all(p.picked_by == "claude" for p in cleaned):
-        cleaned = judge(cleaned, transcript, title=title, model=judge_model, playbook_block=playbook_block, hype=hype)
+        cleaned = judge(
+            cleaned, transcript, title=title, model=judge_model, playbook_block=playbook_block, hype=hype, chat=chat
+        )
 
     log.info("Moments: %d candidates after cleaning%s", len(cleaned), " + judge" if judge_model else "")
     return sorted(cleaned, key=lambda p: p.score, reverse=True)
@@ -208,6 +222,7 @@ def judge(
     model: str,
     playbook_block: str = "",
     hype: "Hype | None" = None,
+    chat: "list[Spike] | None" = None,
 ) -> list[MomentPick]:
     """
     Round 2: Claude compares every candidate of the whole video at once, re-scores them on one
@@ -218,6 +233,8 @@ def judge(
     for i, p in enumerate(picks):
         said = " ".join(w.text for w in transcript.words_between(p.start, p.end))
         audio = hype.summary(p.start, p.end) if hype else "audio: not measured"
+        # Plus how chat reacted (the real audience) when we have chat data
+        audio += "\n" + (chat_summary(p.start, p.end, chat) if chat else "chat: no chat data")
         blocks.append(
             f"#{i} [{p.start / 60:.1f} min, {p.duration:.0f}s] round-1 score {p.score:.0f}\n"
             f"hook: {p.hook}\nwhy: {p.reason}\n{audio}\nsaid: {said[:600]}"

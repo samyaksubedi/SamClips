@@ -260,6 +260,100 @@ def facecam(
         console.print(f"Preview: {out}")
 
 
+# ----------------------------------------------------------------- live (Phase 5)
+
+live_app = typer.Typer(help="Live recorder: watchlist, recording, chat-spike clips", no_args_is_help=True)
+app.add_typer(live_app, name="live")
+
+
+@live_app.command("add")
+def live_add(
+    url: str = typer.Argument(
+        ..., help="Channel: https://www.twitch.tv/NAME, https://www.youtube.com/@NAME, kick:NAME"
+    ),
+    niche: str = typer.Option(None, "--niche", help="Style layer for its clips, e.g. gta"),
+    creator: str = typer.Option(None, "--creator", help="Creator style layer, e.g. ishowspeed"),
+    lang: str = typer.Option(None, "--lang", help="Speech language, e.g. en"),
+) -> None:
+    """Add a channel to the live watchlist."""
+    from samclips.services.live.watcher import add_channel
+
+    channel_id = add_channel(url, niche=niche, creator=creator, language=lang)
+    console.print(f"[green]Watching[/] {url} (#{channel_id}). Start the loop with [bold]samclips live run[/].")
+
+
+@live_app.command("list")
+def live_list() -> None:
+    """Show the watchlist and recent recording sessions."""
+    from samclips.core.models import LiveChannel, LiveSession
+
+    with session_scope() as s:
+        table = Table(title="Watchlist")
+        for col in ("#", "Platform", "Channel", "Status", "Style", "Enabled", "Last check"):
+            table.add_column(col)
+        for r in s.scalars(select(LiveChannel).order_by(LiveChannel.id)).all():
+            style = " ".join(x for x in (r.niche, r.creator, r.language) if x)
+            checked = r.last_checked.strftime("%H:%M:%S") if r.last_checked else "-"
+            table.add_row(str(r.id), r.platform, r.handle, r.status, style, "yes" if r.enabled else "no", checked)
+        console.print(table)
+
+        sessions = Table(title="Recent sessions")
+        for col in ("#", "Channel", "Status", "Chat msgs", "Spikes", "Clips", "Started", "Folder"):
+            sessions.add_column(col)
+        for sess in s.scalars(select(LiveSession).order_by(LiveSession.id.desc()).limit(10)).all():
+            ch = s.get(LiveChannel, sess.channel_id)
+            sessions.add_row(
+                str(sess.id), ch.handle if ch else "?", sess.status, str(sess.chat_messages), str(sess.spikes),
+                str(sess.clips_queued), sess.started_at.strftime("%m-%d %H:%M"), sess.folder,
+            )  # fmt: skip
+        console.print(sessions)
+
+
+@live_app.command("remove")
+def live_remove(channel_id: int = typer.Argument(..., help="Watchlist id (see `samclips live list`)")) -> None:
+    """Stop watching a channel (its past recordings stay)."""
+    from samclips.core.models import LiveChannel
+
+    with session_scope() as s:
+        row = s.get(LiveChannel, channel_id)
+        if row is None:
+            raise typer.BadParameter(f"No watchlist channel #{channel_id}")
+        row.enabled = False
+    console.print(f"Channel #{channel_id} disabled.")
+
+
+@live_app.command("check")
+def live_check(url: str = typer.Argument(..., help="Channel URL")) -> None:
+    """Is this channel live right now? (one request)"""
+    from samclips.services.live.platforms import check_live, parse_channel
+
+    ch = parse_channel(url)
+    info = check_live(ch)
+    console.print(f"{ch.platform}:{ch.handle} → " + (f"[green]LIVE[/] {info.title}" if info else "offline"))
+
+
+@live_app.command("run")
+def live_run(minutes: float = typer.Option(None, help="Stop after N minutes (default: run until Ctrl+C)")) -> None:
+    """The live loop: check watchlist, record live streams, turn chat spikes into clips."""
+    from samclips.services.live.watcher import Watcher
+
+    watcher = Watcher()
+    console.print("Live watcher running — keep [bold]samclips worker[/] running too. Ctrl+C to stop.")
+    try:
+        watcher.run(max_minutes=minutes)
+    except KeyboardInterrupt:
+        watcher.stop()
+
+
+@live_app.command("to-source")
+def live_to_source(session_id: int = typer.Argument(..., help="Recording session id")) -> None:
+    """Process a whole finished recording like a long VOD (all moments, chat + audio tags, judge)."""
+    from samclips.services.live.watcher import session_to_source
+
+    source_id = session_to_source(session_id)
+    console.print(f"Session #{session_id} → source #{source_id} queued. Run [bold]samclips worker[/].")
+
+
 @app.command()
 def worker(once: bool = typer.Option(False, help="Exit when the queue is empty")) -> None:
     """Run the background job worker (Ctrl+C to stop)."""

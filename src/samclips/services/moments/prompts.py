@@ -26,6 +26,9 @@ Transcript lines may carry tags measured from the audio:
 - (EXTREME ENERGY top N%: screaming/yelling) = one of the loudest, most intense moments of this video
 - (HIGH ENERGY: ...) = clearly louder/more intense than normal
 - (NO WORDS, Ns of very high energy ...) = screaming/laughing/chaos without words
+- (CHAT EXPLODED 6.2x normal: lmao 💀 w) = the live audience flooded chat right after this line
+  (chat reacts a few seconds AFTER the moment, so the moment is just before the tag). This is the
+  strongest proof a moment worked — prioritise it.
 Energy beats words: a plain sentence that is SCREAMED ("why are the tigers in a cage?!") is far more
 entertaining than a clever sentence said calmly. Strongly prefer moments that build to an EXTREME
 ENERGY peak, and put the payoff (cold open) on that peak.
@@ -90,6 +93,8 @@ from different parts of it. Judge them ALL against each other.
 - keep: false if it is a near-duplicate of a BETTER candidate (same joke/topic/event) or clearly weak
 - note: max 12 words, why
 
+Each candidate may have a "chat" line: how much the live audience's chat exploded right after it
+(e.g. 8x normal with lots of LMAO/💀) — the strongest real-world proof that a moment landed.
 Each candidate has an "audio energy" line measured from the sound (you can't hear it): a peak in
 the top few % with screaming/yelling means the reaction is genuinely intense — that often makes a
 moment funnier than its words suggest, so weigh it heavily. Calm talking needs very strong words to win.

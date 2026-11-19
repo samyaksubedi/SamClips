@@ -152,6 +152,44 @@ class LayoutProfile(Base):
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
 
 
+class LiveChannel(Base):
+    """A channel on the live watchlist (checked every few minutes; recorded when it goes live)."""
+
+    __tablename__ = "live_channels"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    url: Mapped[str] = mapped_column(Text, unique=True)  # e.g. https://www.twitch.tv/kaicenat
+    platform: Mapped[str] = mapped_column(String(20))  # youtube | twitch | kick
+    handle: Mapped[str] = mapped_column(String(200))
+    # Style/language options passed on to every clip made from this channel
+    niche: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    creator: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    language: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    enabled: Mapped[bool] = mapped_column(default=True)
+    status: Mapped[str] = mapped_column(String(20), default="idle")  # idle | live | recording | error
+    last_checked: Mapped[datetime | None] = mapped_column(nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class LiveSession(Base):
+    """One recording of one live stream."""
+
+    __tablename__ = "live_sessions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    channel_id: Mapped[int] = mapped_column(ForeignKey("live_channels.id", ondelete="CASCADE"))
+    title: Mapped[str | None] = mapped_column(Text, nullable=True)
+    folder: Mapped[str] = mapped_column(Text)  # C:\SamClipsData\recordings\<id>\
+    status: Mapped[str] = mapped_column(String(20), default="recording")  # recording | ended | error
+    started_at: Mapped[datetime] = mapped_column(default=utcnow)
+    ended_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    chat_messages: Mapped[int] = mapped_column(Integer, default=0)
+    spikes: Mapped[int] = mapped_column(Integer, default=0)
+    clips_queued: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class ClaudeCall(Base):
     """Log of each headless Claude call, so we can see how much of the plan we use."""
 
