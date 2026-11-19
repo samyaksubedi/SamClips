@@ -468,7 +468,7 @@ C:\SamClipsData\                  # heavy data, NOT synced (see Infrastructure)
 | **3a. Dashboard UI** ✅ built 2026-11-19 | `web/`: Vite + React + TS, Tailwind v4, **shadcn/ui** (radix-nova) + shadcn charts (Recharts), TanStack Query, React Router; served by FastAPI from `web/dist`. Pages: Overview (hero number + stat tiles, clips/day + Claude calls/day column charts, layout screen-time segmented bar — dataviz-validated palette, tooltips, table twins, dark mode), Review (thumbnails, approve/reject-with-reason/re-render/copy caption), Videos (add link dialog with lang/niche/creator), Jobs, Styles. JSON API in `api/routes/dashboard.py` | Done |
 | **3. Review + Tracker** (rest) | Full Review UI, Telegram bot (alerts + approve buttons), Channels/accounts, social stats tracking, snapshots, Stats page | Posted clips (posted manually) are tracked per account |
 | **4. Campaign Scout** | SC-Hub profile, Content Rewards + Clipster adapters, brief parsing, scoring, alerts, submission/balance tracking | Ranked campaign list + Telegram alerts + earnings view |
-| **5. Live Recorder** | Watchlist + discovery, multi-stream recording, chat capture, spike detection → clips | A live GTA stream produces clips in Review automatically |
+| **5. Live Recorder** ✅ built 2026-11-20 (see "Phase 5 details") | Watchlist, multi-stream recording, chat capture, spike detection → clips; chat replay tags for VODs; dashboard Live page | A live stream produces clips in Review automatically |
 | **6. Poster + Learning** | YouTube API upload, TikTok/IG Playwright posting, auto-submit <30 min, scheduler, Uniqueness Ledger enforcement, self-healing scripts, learning loop | Approve → posted on all apps → submitted → tracked → scores update |
 | 7. Later (optional) | **Remote dashboard via Hostinger VPS (WireGuard + Caddy + heartbeat watchdog) — only if needed**, more clipping adapters, Tauri desktop wrapper, more ideas | Decided after Phase 6 |
 
@@ -486,6 +486,22 @@ C:\SamClipsData\                  # heavy data, NOT synced (see Infrastructure)
   posting is limited (~3–6 posts/account/day, Vyro 5/campaign/day) → ~25 rendered per stream is plenty.
 - Next for 6–10 h lives: chat-replay spikes as a signal (Phase 5), audio-first download (fetch only
   the needed video parts).
+
+### Phase 5 details (built 2026-11-20)
+| Piece | How | Status |
+|---|---|---|
+| Twitch live chat | anonymous IRC (justinfan), read-only | ✅ tested (Kai Cenat ~15 msg/5 s) |
+| YouTube live chat | yt-dlp follows `live_chat` live, file tailed | ✅ tested (~2 msg/s) — chat-downloader 0.2.8 is broken |
+| YouTube chat replay (VODs) | yt-dlp `live_chat` subtitle → CHAT EXPLODED tags in the transcript + judge | ⚠️ code ready, but as of 2026-11-20 YouTube hides VOD chat replays from yt-dlp (tested Speed, Ludwig, NASA, SpaceX: none; web client needs a PO token). Falls back gracefully. Our own live recordings always have chat. |
+| Kick chat | Kick moved Pusher → Centrifugo on 2026-10-13 (token via web.kick.com realtime auth) | ❌ TODO — Kick still records; falls back to audio |
+| Twitch recording | Streamlink → ffmpeg segments (Streamlink skips ad breaks; plain HLS recorded "Commercial break in progress") | ✅ |
+| YouTube recording | ffmpeg, separate video + audio HLS (YouTube live no longer offers muxed formats) | ✅ |
+| Timeline | segments anchored on file last-write time → stays right across skipped ads/reconnect gaps | ✅ unit-tested |
+| Spike detector | 5 s bins, hype words ×1.5, ≥3× median of previous 10 min, merge within 10 s, score = ratio × log(msgs) × (1+hype) | ✅ unit-tested |
+| Spike → clip | cut −45 s/+12 s (chat lags) → Source + chat slice → process_source (Claude sees CHAT EXPLODED tags) | ✅ |
+| Guards | max parallel recordings, min free disk, min spike score, max clips/hour/stream | ✅ |
+| Full VOD after stream | `samclips live to-source <session>` joins pieces + chat → long-video flow | ✅ |
+| Still open | Kick chat (Centrifugo), audio-only spikes for chat-less streams, discovery ("who's live in GTA 6"), Twitch VOD chat replay, auto-delete old recordings by age | todo |
 
 ### Phase 2 breakdown
 | Step | Solves | Approach |

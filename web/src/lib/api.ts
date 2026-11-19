@@ -85,6 +85,35 @@ export type Candidate = {
   clip: { id: number; status: ClipStatus } | null
 }
 
+export type LiveChannel = {
+  id: number
+  url: string
+  platform: 'twitch' | 'youtube' | 'kick'
+  handle: string
+  niche: string | null
+  creator: string | null
+  language: string | null
+  enabled: boolean
+  status: 'idle' | 'live' | 'recording' | 'error'
+  last_checked: string | null
+}
+
+export type SpikeInfo = { start: number; ratio: number; messages: number; hype_share: number; top: string[]; score: number }
+
+export type LiveSession = {
+  id: number
+  channel: string
+  platform: string
+  title: string | null
+  status: 'recording' | 'ended' | 'error'
+  started_at: string
+  ended_at: string | null
+  chat_messages: number
+  spikes: number
+  clips_queued: number
+  top_spikes: SpikeInfo[]
+}
+
 export type TemplateLayer = { name: string; file: string; learned: boolean; playbook: string | null }
 export type Templates = Record<'niche' | 'creator', TemplateLayer[]>
 
@@ -124,6 +153,11 @@ export const api = {
   rerender: (id: number) => post<{ job_id: number }>(`/api/clips/${id}/rerender`),
   candidates: (sourceId: number) => request<Candidate[]>(`/api/sources/${sourceId}/candidates`),
   renderMoment: (momentId: number) => post<{ job_id: number }>(`/api/moments/${momentId}/render`),
+  liveChannels: () => request<LiveChannel[]>('/api/live/channels'),
+  addLiveChannel: (body: { url: string; niche?: string; creator?: string; language?: string }) =>
+    post<{ id: number }>('/api/live/channels', body),
+  toggleLiveChannel: (id: number) => post<{ enabled: boolean }>(`/api/live/channels/${id}/toggle`),
+  liveSessions: () => request<LiveSession[]>('/api/live/sessions'),
   jobs: () => request<Job[]>('/api/jobs'),
   templates: () => request<Templates>('/api/templates'),
 }

@@ -326,6 +326,102 @@ def rerender(clip_id: int) -> dict:
     return {"job_id": enqueue("rerender_clip", {"clip_id": clip_id}, priority=20)}
 
 
+# ---------------------------------------------------------------- live (Phase 5)
+
+
+class NewChannel(BaseModel):
+    """Body of POST /api/live/channels."""
+
+    url: str = Field(min_length=3)
+    niche: str | None = None
+    creator: str | None = None
+    language: str | None = None
+
+
+@router.get("/live/channels")
+def live_channels() -> list[dict]:
+    """The watchlist (the loop itself runs in `samclips live run`)."""
+    from samclips.core.models import LiveChannel
+
+    with session_scope() as s:
+        return [
+            {
+                "id": r.id,
+                "url": r.url,
+                "platform": r.platform,
+                "handle": r.handle,
+                "niche": r.niche,
+                "creator": r.creator,
+                "language": r.language,
+                "enabled": r.enabled,
+                "status": r.status,
+                "last_checked": r.last_checked.isoformat() if r.last_checked else None,
+            }
+            for r in s.scalars(select(LiveChannel).order_by(LiveChannel.id)).all()
+        ]
+
+
+@router.post("/live/channels")
+def live_add(body: NewChannel) -> dict:
+    """Add (or re-enable) a channel on the watchlist."""
+    from samclips.services.live.watcher import add_channel
+
+    try:
+        return {
+            "id": add_channel(
+                body.url, niche=body.niche or None, creator=body.creator or None, language=body.language or None
+            )
+        }
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/live/channels/{channel_id}/toggle")
+def live_toggle(channel_id: int) -> dict:
+    """Pause / resume watching a channel."""
+    from samclips.core.models import LiveChannel
+
+    with session_scope() as s:
+        row = s.get(LiveChannel, channel_id)
+        if row is None:
+            raise HTTPException(404, "Channel not found")
+        row.enabled = not row.enabled
+        return {"enabled": row.enabled}
+
+
+@router.get("/live/sessions")
+def live_sessions(limit: int = 30) -> list[dict]:
+    """Recent recordings with chat/spike/clip counts and the top spikes."""
+    from samclips.core.models import LiveChannel, LiveSession
+
+    with session_scope() as s:
+        rows = s.scalars(select(LiveSession).order_by(LiveSession.id.desc()).limit(limit)).all()
+        result = []
+        for r in rows:
+            ch = s.get(LiveChannel, r.channel_id)
+            spikes_file = Path(r.folder) / "spikes.json"
+            top = []
+            if spikes_file.exists():
+                data = json.loads(spikes_file.read_text(encoding="utf-8"))
+                top = sorted(data, key=lambda x: -x["score"])[:5]
+            result.append(
+                {
+                    "id": r.id,
+                    "channel": ch.handle if ch else "?",
+                    "platform": ch.platform if ch else "?",
+                    "title": r.title,
+                    "status": r.status,
+                    "started_at": r.started_at.isoformat(),
+                    "ended_at": r.ended_at.isoformat() if r.ended_at else None,
+                    "chat_messages": r.chat_messages,
+                    "spikes": r.spikes,
+                    "clips_queued": r.clips_queued,
+                    "top_spikes": top,
+                }
+            )
+        return result
+
+
 # ---------------------------------------------------------------- jobs + templates
 
 

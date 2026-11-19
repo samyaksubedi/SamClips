@@ -57,6 +57,25 @@ npm run build    # → web/dist, served by `samclips api`
 npm run dev      # optional: live-reload dev server on :5173 (proxies /api to :8000)
 ```
 
+## Live streams (Phase 5)
+
+```powershell
+uv run samclips live add https://www.twitch.tv/kaicenat --lang en      # watchlist
+uv run samclips live add https://www.youtube.com/@IShowSpeed --creator ishowspeed
+uv run samclips live run          # terminal 1: check channels, record live ones, clip chat spikes
+uv run samclips worker            # terminal 2: turns the spike cuts into clips
+uv run samclips live list         # watchlist + recordings
+uv run samclips live to-source 3  # after a stream: process the whole recording like a long VOD
+```
+
+- Twitch: recorded with Streamlink (skips ad breaks) + live chat via anonymous IRC.
+- YouTube: recorded with ffmpeg (separate video + audio) + live chat followed with yt-dlp.
+- Kick: recorded, but chat is not supported yet (Kick moved chat to Centrifugo in Oct 2026).
+- A chat spike (≥3× the last 10 minutes, lots of LMAO/💀/W) → 45 s before … 12 s after is cut →
+  normal pipeline (Whisper + Claude with CHAT EXPLODED + audio-energy tags) → Review page.
+- Settings: `SAMCLIPS_LIVE_*` in `.env.example` / `config.py` (parallel recordings, quality,
+  disk guard, spike threshold, max clips per hour).
+
 ## Other commands
 
 | Command | What it does |

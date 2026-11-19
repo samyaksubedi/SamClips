@@ -2,6 +2,7 @@
 import { Route, Routes } from 'react-router'
 import { AppShell } from '@/components/layout/AppShell'
 import { JobsPage } from '@/pages/Jobs'
+import { LivePage } from '@/pages/Live'
 import { OverviewPage } from '@/pages/Overview'
 import { ReviewPage } from '@/pages/Review'
 import { StylesPage } from '@/pages/Styles'
@@ -14,6 +15,7 @@ export default function App() {
         <Route path="/" element={<OverviewPage />} />
         <Route path="/review" element={<ReviewPage />} />
         <Route path="/videos" element={<VideosPage />} />
+        <Route path="/live" element={<LivePage />} />
         <Route path="/jobs" element={<JobsPage />} />
         <Route path="/styles" element={<StylesPage />} />
         {/* Unknown URL → overview */}

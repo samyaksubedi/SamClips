@@ -64,6 +64,25 @@ export function useRenderMoment() {
   })
 }
 
+export const useLiveChannels = () => useQuery({ queryKey: ['live-channels'], queryFn: api.liveChannels, refetchInterval: LIVE })
+export const useLiveSessions = () => useQuery({ queryKey: ['live-sessions'], queryFn: api.liveSessions, refetchInterval: LIVE })
+
+export function useAddLiveChannel() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: api.addLiveChannel,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['live-channels'] }),
+  })
+}
+
+export function useToggleLiveChannel() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: number) => api.toggleLiveChannel(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['live-channels'] }),
+  })
+}
+
 export function useAddSource() {
   const invalidate = useInvalidate()
   return useMutation({ mutationFn: (body: NewSource) => api.addSource(body), onSuccess: invalidate })
