@@ -53,8 +53,12 @@ class Spike:
     top: list[str]  # most common words/emotes during the spike
     score: float  # overall strength (higher = bigger reaction)
 
-    def clip_window(self, before: float = 45.0, after: float = 12.0) -> tuple[float, float]:
-        """Video range to clip: chat reacts AFTER the moment, so start well before the spike."""
+    def clip_window(self, before: float = 75.0, after: float = 20.0) -> tuple[float, float]:
+        """
+        Video range to clip: chat reacts AFTER the moment, so start well before the spike.
+        75 s before / 20 s after (first live test used 45/12 → after silence-cutting some clips
+        were only 8 s; a wider window gives Claude enough setup to build a 15–60 s clip).
+        """
         return max(0.0, self.start - before), self.end + after
 
     def to_dict(self) -> dict:

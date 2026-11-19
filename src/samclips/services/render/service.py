@@ -34,6 +34,10 @@ log = logging.getLogger(__name__)
 OUT_W, OUT_H, OUT_FPS = 1080, 1920, 30
 
 
+class ClipTooShort(ValueError):
+    """The moment is shorter than the minimum clip length — skipped instead of rendered."""
+
+
 @dataclass
 class RenderResult:
     """The finished clip."""
@@ -82,11 +86,19 @@ def render_clip(
     (out_dir / "thumb.jpg").unlink(missing_ok=True)
 
     # --- 1. Which parts to keep (speaking parts only, if silence cutting is on) ---
+    min_len = template.clip_min_sec or settings.clip_min_sec
     if template.editing.cut_silence:
         gap = template.editing.max_gap_sec or settings.silence_max_gap
         keep = cutter.build_keep_ranges(words, start, end, max_gap=gap)
+        # Silence cutting would make it too short (gameplay with few words) → keep the pauses;
+        # the action in the quiet parts is often the point of the clip
+        if cutter.total_duration(keep) < min_len:
+            keep = [(start, end)]
     else:
         keep = [(start, end)]
+    # Still shorter than the minimum → don't render a tiny clip campaigns would reject
+    if cutter.total_duration(keep) < min_len * 0.8:
+        raise ClipTooShort(f"Only {cutter.total_duration(keep):.1f}s of usable video (minimum {min_len:.0f}s)")
 
     # --- 2. Layout per segment (segments = kept ranges split at camera cuts) ---
     segments = plan_segments(video_path, video_info, keep, layout=template.layout, facecam=facecam)
@@ -94,6 +106,14 @@ def render_clip(
     # --- 3. Timeline: [teaser segments] + [all moment segments] ---
     pieces = [_Piece(seg, 0, start) for seg in segments]
     teaser_pieces = _teaser_pieces(segments, teaser) if (teaser and template.cold_open.enabled) else []
+    # Cold open only when the clip is long enough and the teaser stays a small part of it
+    main_len = sum(p.seg.duration for p in pieces)
+    teaser_len = sum(p.seg.duration for p in teaser_pieces)
+    if teaser_pieces and (
+        main_len < template.cold_open.min_clip_sec or teaser_len > template.cold_open.max_share * main_len
+    ):
+        log.info("Cold open skipped: %.1fs teaser on a %.1fs clip is too much repetition", teaser_len, main_len)
+        teaser_pieces = []
     timeline = teaser_pieces + pieces
     clip_duration = sum(p.seg.duration for p in timeline)
 

@@ -93,6 +93,7 @@ class Watcher:
                 self._check_channels()
                 for act in list(self.active.values()):
                     self._scan_spikes(act)
+                    self._housekeep(act)
                     if act.recorder.finished:
                         self._finish(act)
                 self.stop_event.wait(TICK_SEC)
@@ -215,10 +216,24 @@ class Watcher:
         if cut is None:
             return False
         # The cut becomes a normal Source: 1 clip, with the channel's style/language
-        source_id = create_source(str(cut), clips_wanted=1, options=act.opts)
+        # "live" = strict mode: only clips scoring above the cutoff, no weak fallback
+        source_id = create_source(str(cut), clips_wanted=1, options={**act.opts, "live": True})
         with session_scope() as s:
             src = s.get(Source, source_id)
             src.title = f"{rec.channel.handle} live · chat {spike.ratio:.1f}x · {', '.join(spike.top[:3])}"
+        # Tag the cut with its channel → the facecam is detected once per streamer and reused
+        # (same framing on every clip, and no re-detection for each spike)
+        from samclips.services.ingest.service import write_meta
+
+        paths.source_dir(source_id).mkdir(parents=True, exist_ok=True)
+        write_meta(
+            paths.source_dir(source_id),
+            {
+                "channel_key": f"{rec.channel.platform}:{rec.channel.handle}",
+                "channel_name": rec.channel.handle,
+                "webpage_url": rec.channel.url,
+            },
+        )
         # Its chat slice (t = seconds into the cut) → the pipeline adds CHAT EXPLODED tags for Claude
         chat_file = paths.source_dir(source_id) / "chat.jsonl"
         chat_file.parent.mkdir(parents=True, exist_ok=True)
@@ -229,6 +244,28 @@ class Watcher:
             act.session_id, spike.ratio, spike.messages, spike.top[:3], source_id, job_id,
         )  # fmt: skip
         return True
+
+    # ------------------------------------------------------------------ disk housekeeping
+
+    def _housekeep(self, act: _Active) -> None:
+        """
+        Keep disk use bounded while recording:
+          * rolling buffer — delete pieces older than live_buffer_min (unless keeping full recordings)
+          * emergency — if free disk falls below half the minimum, stop this recording
+        Only runs right after a spike scan (every ~30 s), so it's cheap.
+        """
+        if time.time() - act.last_scan > 1:  # piggy-back on the spike scan timing
+            return
+        if not self.settings.live_keep_recordings:
+            deleted = act.recorder.trim_buffer(self.settings.live_buffer_min * 60)
+            if deleted:
+                log.info("Session #%d: rolling buffer removed %d old piece(s)", act.session_id, deleted)
+        free_gb = shutil.disk_usage(paths.data_dir()).free / 1e9
+        if free_gb < self.settings.live_min_free_gb / 2:
+            log.error(
+                "Session #%d: only %.0f GB free — stopping this recording to protect the disk", act.session_id, free_gb
+            )
+            act.recorder.stop()
 
     # ------------------------------------------------------------------ 5. finish
 

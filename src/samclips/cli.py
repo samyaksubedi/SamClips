@@ -293,7 +293,7 @@ def live_list() -> None:
             table.add_column(col)
         for r in s.scalars(select(LiveChannel).order_by(LiveChannel.id)).all():
             style = " ".join(x for x in (r.niche, r.creator, r.language) if x)
-            checked = r.last_checked.strftime("%H:%M:%S") if r.last_checked else "-"
+            checked = _local(r.last_checked).strftime("%H:%M:%S") if r.last_checked else "-"
             table.add_row(str(r.id), r.platform, r.handle, r.status, style, "yes" if r.enabled else "no", checked)
         console.print(table)
 
@@ -304,9 +304,16 @@ def live_list() -> None:
             ch = s.get(LiveChannel, sess.channel_id)
             sessions.add_row(
                 str(sess.id), ch.handle if ch else "?", sess.status, str(sess.chat_messages), str(sess.spikes),
-                str(sess.clips_queued), sess.started_at.strftime("%m-%d %H:%M"), sess.folder,
+                str(sess.clips_queued), _local(sess.started_at).strftime("%m-%d %H:%M"), sess.folder,
             )  # fmt: skip
         console.print(sessions)
+
+
+def _local(dt):  # noqa: ANN001, ANN202 - datetime in, datetime out
+    """DB times are stored in UTC without a zone → show them in this PC's local time."""
+    from datetime import UTC
+
+    return dt.replace(tzinfo=UTC).astimezone()
 
 
 @live_app.command("remove")

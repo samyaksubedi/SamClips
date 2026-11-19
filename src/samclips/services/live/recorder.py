@@ -178,6 +178,8 @@ class Recorder:
         real time, so "last write" ≈ the wall-clock moment its last frame aired). This stays
         correct even when skipped Twitch ads or network hiccups leave gaps in the video.
         """
+        # Remembered times per finished piece (needed once old pieces are deleted by the rolling buffer)
+        times: dict[str, tuple[float, float]] = self.__dict__.setdefault("_times", {})
         result: list[tuple[Path, float, float]] = []
         for p in self.parts:
             part = p["part"]
@@ -188,17 +190,36 @@ class Recorder:
                     for row in csv.reader(fh):
                         if len(row) >= 3:
                             durations.append((self.folder / row[0], float(row[2]) - float(row[1])))
-            # Finished pieces: end = file mtime, start = end − duration
+            # Finished pieces: end = file mtime, start = end − duration (cached for after deletion)
+            last_end = p["wall_start"]
             for f, dur in durations:
-                if f.exists():
+                if f.name not in times and f.exists():
                     end = f.stat().st_mtime
-                    result.append((f, end - dur, end))
+                    times[f.name] = (end - dur, end)
+                if f.name in times:
+                    last_end = times[f.name][1]
+                    if f.exists():
+                        result.append((f, *times[f.name]))
             # The piece currently growing (not in the CSV yet): from the previous end to its last write
             growing = self.folder / f"seg_p{part:02d}_{len(durations):04d}.ts"
             if growing.exists():
-                start = result[-1][2] if durations and result else p["wall_start"]
-                result.append((growing, start, growing.stat().st_mtime))
+                result.append((growing, last_end, growing.stat().st_mtime))
         return result
+
+    def trim_buffer(self, keep_seconds: float) -> int:
+        """
+        Rolling buffer: delete finished pieces that ended more than `keep_seconds` ago
+        (spike clips were already cut from them). Returns how many files were deleted.
+        """
+        cutoff = time.time() - keep_seconds
+        deleted = 0
+        segs = self.segments()
+        # Never delete the newest (growing) piece
+        for f, _start, end in segs[:-1]:
+            if end < cutoff:
+                f.unlink(missing_ok=True)
+                deleted += 1
+        return deleted
 
     def recorded_until(self) -> float:
         """Wall-clock time up to which video is on disk (a few seconds behind 'now' while live)."""

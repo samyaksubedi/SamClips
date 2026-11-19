@@ -69,7 +69,11 @@ class Settings(BaseSettings):
     live_min_free_gb: float = 50.0  # stop starting new recordings below this much free disk
     live_spike_min_score: float = 12.0  # chat spikes weaker than this don't make a clip
     live_max_clips_per_hour: int = 8  # cap per stream so one hype stream can't flood the queue
-    live_keep_recordings: bool = True  # keep the full recording after the stream (for full-VOD processing)
+    # Disk: 1080p60 Twitch ≈ 4.7 GB per stream-hour (measured). By default only a rolling buffer of the
+    # last `live_buffer_min` minutes is kept while recording (spike clips are saved separately).
+    # Set live_keep_recordings=true to keep everything for `samclips live to-source` (full-VOD processing).
+    live_keep_recordings: bool = False
+    live_buffer_min: int = 30
 
     # --- Video encoding ---
     video_encoder: str = "auto"  # auto | h264_nvenc | libx264

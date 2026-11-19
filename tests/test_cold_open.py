@@ -36,6 +36,37 @@ def test_clean_teaser_snaps_and_limits_length() -> None:
     assert t_a is not None and 14.8 <= t_a <= 15.0 and t_b - t_a <= 6.0
 
 
+def test_too_short_moment_is_skipped_not_rendered(tmp_path) -> None:  # noqa: ANN001
+    """An 8-second moment (first live test) raises ClipTooShort before any rendering happens."""
+    import pytest
+
+    from samclips.core.ffmpeg import VideoInfo
+    from samclips.services.render.service import ClipTooShort, render_clip
+    from samclips.services.styles.schemas import StyleTemplate
+
+    info = VideoInfo(width=1920, height=1080, duration=600, fps=30, has_audio=True)
+    words = [Word(text="go", start=100 + i, end=100.5 + i) for i in range(8)]
+    with pytest.raises(ClipTooShort):
+        render_clip(
+            video_path=tmp_path / "none.mp4",
+            video_info=info,
+            words=words,
+            start=100,
+            end=108,
+            hook_text="",
+            template=StyleTemplate(),
+            out_dir=tmp_path / "clip",
+        )
+
+
+def test_spike_window_is_wide_enough() -> None:
+    """Live cut window = 75 s before the spike + 20 s after (enough for a 15–60 s clip)."""
+    from samclips.services.live.spikes import Spike
+
+    spike = Spike(start=300, end=310, peak=305, ratio=5, messages=100, hype_share=0.5, top=[], score=30)
+    assert spike.clip_window() == (225, 330)
+
+
 def test_teaser_pieces_keep_layouts() -> None:
     """Teaser pieces are cut from the moment's segments and keep their layout."""
     segs = [Segment(0, 10, "face_track"), Segment(10, 20, "facecam_split", {"cam": [0, 0, 10, 10]})]

@@ -17,7 +17,7 @@ from samclips import paths
 from samclips.config import get_settings
 from samclips.core import ffmpeg
 from samclips.core.db import session_scope
-from samclips.core.jobs import enqueue, job_handler
+from samclips.core.jobs import PermanentError, enqueue, job_handler
 from samclips.core.models import Clip, Moment, Source
 from samclips.services.ingest import service as ingest
 from samclips.services.moments import service as moments
@@ -219,7 +219,12 @@ def process_source(source_id: int) -> list[int]:
         else:
             _set_status(source_id, "transcribing")
             out = paths.source_dir(source_id) / "transcript.json"
-            transcript = transcribe.transcribe(video, out, language=load_options(source_id).get("language"))
+            if info.has_audio:
+                transcript = transcribe.transcribe(video, out, language=load_options(source_id).get("language"))
+            else:
+                # No audio track at all → empty transcript (the video is then skipped cleanly below)
+                transcript = Transcript(language="", duration=info.duration, segments=[], words=[])
+                transcript.save(out)
             with session_scope() as s:
                 s.get(Source, source_id).transcript_path = str(out)
 
@@ -244,11 +249,19 @@ def process_source(source_id: int) -> list[int]:
             hype=_hype_for(source_id, video),
             chat=_chat_spikes_for(source_id),
         )
-        if not picks:
-            raise RuntimeError("No usable moments found in this video")
+        # Nothing clip-worthy (e.g. gameplay with almost no talking) is a normal result, not an
+        # error: finish as "skipped" so the job isn't retried (retries would just re-ask Claude)
+        is_live = bool(load_options(source_id).get("live"))
+        strong = [p for p in picks if p.score >= settings.min_clip_score]
+        if not picks or (is_live and not strong):
+            reason = "no usable moments" if not picks else f"no moment scored ≥ {settings.min_clip_score}"
+            _set_status(source_id, "skipped", reason)
+            log.info("Source #%d skipped: %s", source_id, reason)
+            return []
 
-        # Render the best ones above the quality cutoff; if none pass, still render the single best
-        render_picks = [p for p in picks if p.score >= settings.min_clip_score][:target] or picks[:1]
+        # Render the best ones above the quality cutoff. Normal videos: if none pass, still render the
+        # single best so you get something. Live spike cuts: only strong moments (they're many, cheap).
+        render_picks = strong[:target] or picks[:1]
         render_set = {id(p) for p in render_picks}
         log.info(
             "Source #%d: %d candidates, %d pass score ≥%d → rendering %d, saving %d for later",
@@ -348,6 +361,19 @@ def rerender_clip(clip_id: int) -> None:
         m = clip.moment
         src = m.source
         source_id = src.id
+        # The source video/transcript may have been cleaned up → clear error, no pointless retries
+        # (the error is saved when this block ends; we raise right after it, outside the session)
+        missing = not src.video_path or not Path(src.video_path).exists() or not src.transcript_path
+        if missing:
+            clip.error = "Source video or transcript no longer on disk — re-add the video to render again"
+            clip.status = "failed"
+    if missing:
+        raise PermanentError("Source video or transcript no longer on disk")
+
+    with session_scope() as s:
+        clip = s.get(Clip, clip_id)
+        m = clip.moment
+        src = m.source
         video, transcript_path = Path(src.video_path), Path(src.transcript_path)
         start, end, hook = m.start_sec, m.end_sec, m.hook
         teaser = (m.teaser_start, m.teaser_end) if m.teaser_start is not None else None
@@ -422,6 +448,12 @@ def _render_moment(  # noqa: ANN001 - template/facecam types are imported lazily
         with session_scope() as s:
             c = s.get(Clip, clip_id)
             c.file_path, c.duration_sec, c.status = str(result.path), result.duration, "pending_review"
+    except render.ClipTooShort as exc:
+        # Not an error: the moment just doesn't have enough video → skipped, not shown for review
+        log.info("Clip #%d skipped: %s", clip_id, exc)
+        with session_scope() as s:
+            c = s.get(Clip, clip_id)
+            c.status, c.error = "skipped", str(exc)
     except Exception as exc:
         # Keep the error on the clip so the UI can show what went wrong
         log.exception("Clip #%d failed to render", clip_id)

@@ -21,8 +21,14 @@ from sqlalchemy import select
 from samclips.core.claude import ClaudeLimitError
 from samclips.core.db import session_scope
 from samclips.core.models import Job, utcnow
+from samclips.core.ytdlp import RateLimitedError
 
 log = logging.getLogger(__name__)
+
+
+class PermanentError(RuntimeError):
+    """A job error that retrying can't fix (private/deleted video, missing file, bad link)."""
+
 
 # Registry: job type name → function(payload) that performs the work
 _HANDLERS: dict[str, Callable[[dict[str, Any]], None]] = {}
@@ -107,6 +113,14 @@ def run_job(job: Job) -> None:
         # Plan limit: wait and retry, don't burn an attempt
         log.warning("Job #%d paused: Claude limit (%s). Retrying in %s", job.id, exc, CLAUDE_LIMIT_PAUSE)
         _finish(job.id, error=str(exc), retry_in=CLAUDE_LIMIT_PAUSE, count_attempt=False)
+    except RateLimitedError as exc:
+        # YouTube's bot wall: wait and retry like a Claude limit (don't burn an attempt)
+        log.warning("Job #%d paused: YouTube rate limit (%s). Retrying in %s", job.id, exc, CLAUDE_LIMIT_PAUSE)
+        _finish(job.id, error=str(exc), retry_in=CLAUDE_LIMIT_PAUSE, count_attempt=False)
+    except PermanentError as exc:
+        # Will never succeed (private/deleted video, unsupported link, missing file) → fail now, no retries
+        log.error("Job #%d %s failed permanently: %s", job.id, job.type, exc)
+        _finish(job.id, error=str(exc))
     except Exception:
         # Any other error: retry with growing back-off (2, 4, 8 ... minutes)
         tb = traceback.format_exc()

@@ -45,7 +45,8 @@ so viewers keep watching to see how it happened.
 - payoff_start / payoff_end: the 2-5 seconds with the biggest reaction or punchline, INSIDE the
   clip, ideally in its second half
 - use_cold_open: true if teasing the payoff makes people curious; false if the best part is
-  already at the very beginning or the payoff only works with the setup
+  already at the very beginning, the payoff only works with the setup, or the clip is short
+  (under ~25 s a teaser just repeats the same thing)
 
 HOOK TEXT (on screen during the first 2-3 seconds) — the most important part
 Write 3 different hook options, then pick the best one as "hook".

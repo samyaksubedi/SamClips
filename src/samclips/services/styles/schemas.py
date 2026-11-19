@@ -71,6 +71,11 @@ class ColdOpenStyle(BaseModel):
     """Show the payoff first, then rewind and play the clip from the start."""
 
     enabled: bool = True
+    # Only on clips long enough to benefit: on a 7–15 s clip the teaser is just the same thing twice
+    # (user feedback 2026-11-20). The clip (without teaser) must be ≥ min_clip_sec, and the teaser
+    # may be at most max_share of it — otherwise the clip plays normally without a cold open.
+    min_clip_sec: float = 25.0
+    max_share: float = 0.2
     flash: bool = False  # white flash at the "rewind" point (off: user didn't like it, 2026-11-19)
     sfx: str | None = None  # sound at the jump back, e.g. "rewind" (off by default)
     sfx_volume: float = 0.7

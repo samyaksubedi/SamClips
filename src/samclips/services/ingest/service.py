@@ -20,6 +20,7 @@ import httpx
 
 from samclips import paths
 from samclips.config import get_settings
+from samclips.core.ytdlp import RateLimitedError, is_bot_block
 
 log = logging.getLogger(__name__)
 
@@ -52,27 +53,64 @@ def detect_kind(url: str) -> str:
     return "ytdlp"
 
 
+# Download errors that retrying can never fix (→ job fails at once instead of 3 retries)
+_PERMANENT_HINTS = (
+    "private video", "video unavailable", "is unavailable", "has been removed", "unsupported url", "not a valid url",
+    "http error 404", "http error 410", "confirm your age", "members-only", "this video is not available",
+    "account associated with this video has been terminated", "does not exist",
+)  # fmt: skip
+
+
 def download(url: str, source_id: int) -> IngestResult:
     """Download/copy `url` into C:\\SamClipsData\\sources\\<source_id>\\ and return the file path."""
+    from samclips.core.jobs import PermanentError
+
     out_dir = paths.source_dir(source_id)
     out_dir.mkdir(parents=True, exist_ok=True)
+    # A local path (C:\..., D:/..., /..., ~...) that doesn't exist is a typo, not a link to download
+    if re.match(r"^([A-Za-z]:[\\/]|[\\/]|~)", url) and not Path(url).expanduser().exists():
+        raise PermanentError(f"File not found: {url}")
     kind = detect_kind(url)
     log.info("Ingest #%d via %s: %s", source_id, kind, url)
 
-    # Dispatch to the right downloader
-    if kind == "local":
-        return _copy_local(Path(url).expanduser(), out_dir)
-    if kind == "drive":
-        return _download_drive(url, out_dir)
-    if kind == "direct":
-        return _download_direct(url, out_dir)
-    return _download_ytdlp(url, out_dir)
+    # Dispatch to the right downloader; classify errors that will never succeed as permanent
+    try:
+        if kind == "local":
+            return _copy_local(Path(url).expanduser(), out_dir)
+        if kind == "drive":
+            return _download_drive(url, out_dir)
+        if kind == "direct":
+            return _download_direct(url, out_dir)
+        return _download_ytdlp(url, out_dir)
+    except PermanentError:
+        raise
+    except Exception as exc:
+        # YouTube's bot wall → pause + retry later (a low-quality fallback would ruin the clips)
+        if is_bot_block(exc):
+            raise RateLimitedError(
+                "YouTube is rate-limiting this PC — will retry in ~30 min. Permanent fix: set "
+                "SAMCLIPS_YTDLP_COOKIES_BROWSER to a logged-in browser profile (see .env.example)."
+            ) from exc
+        if any(hint in str(exc).lower() for hint in _PERMANENT_HINTS):
+            raise PermanentError(f"Can't download {url}: {exc}") from exc
+        raise
 
 
 def _copy_local(path: Path, out_dir: Path) -> IngestResult:
-    """Copy a file that's already on disk (keeps the original untouched)."""
+    """
+    Copy a file that's already on disk (keeps the original untouched) — except live spike cuts
+    made by SamClips itself (inside the recordings folder): those are MOVED, so each ~100 MB
+    cut isn't stored twice.
+    """
     target = out_dir / f"source{path.suffix.lower()}"
-    shutil.copy2(path, target)
+    try:
+        ours = path.resolve().is_relative_to(paths.recordings_dir().resolve())
+    except OSError:
+        ours = False
+    if ours:
+        shutil.move(str(path), target)
+    else:
+        shutil.copy2(path, target)
     return IngestResult("local", target, path.stem)
 
 
