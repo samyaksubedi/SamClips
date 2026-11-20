@@ -119,6 +119,32 @@ export type LiveSession = {
 }
 
 export type TemplateLayer = { name: string; file: string; learned: boolean; playbook: string | null }
+/** A clipping campaign found by Campaign Scout (scored 0–100 for our niches) */
+export type Campaign = {
+  id: number
+  site: string
+  site_name: string
+  fee: number
+  title: string
+  creator: string | null
+  organizer: string | null
+  kind: 'clipping' | 'logo' | 'music' | 'ugc' | 'other'
+  pay_model: 'cpm' | 'pool' | 'per_post' | 'other'
+  rate_per_1k: number | null
+  pool_usd: number | null
+  budget_usd: number | null
+  spent_usd: number | null
+  platforms: string[]
+  tags: string[]
+  status: 'open' | 'locked' | 'application' | 'ended' | 'gone'
+  url: string | null
+  age_text: string | null
+  score: number
+  score_why: string
+  first_seen: string
+  last_seen: string
+}
+
 export type Templates = Record<'niche' | 'creator', TemplateLayer[]>
 
 /** count undefined = automatic (by video length, only good-scoring clips) */
@@ -163,5 +189,7 @@ export const api = {
   toggleLiveChannel: (id: number) => post<{ enabled: boolean }>(`/api/live/channels/${id}/toggle`),
   liveSessions: () => request<LiveSession[]>('/api/live/sessions'),
   jobs: () => request<Job[]>('/api/jobs'),
+  campaigns: () => request<Campaign[]>('/api/campaigns'),
+  scanCampaigns: () => post<{ job_id: number }>('/api/campaigns/scan'),
   templates: () => request<Templates>('/api/templates'),
 }

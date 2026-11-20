@@ -476,3 +476,50 @@ def templates() -> dict:
             for n in names
         ]
     return result
+
+
+# ---------------------------------------------------------------- Campaign Scout (Phase 4)
+
+
+@router.get("/campaigns")
+def list_campaigns(limit: int = 100, site: str | None = None) -> list[dict]:
+    """Best currently listed campaigns (gambling hidden), highest score first."""
+    from samclips.services.scout import service as scout
+    from samclips.services.scout.sites import BY_KEY
+
+    rows = scout.top(limit, site)
+    return [
+        {
+            "id": c.id,
+            "site": c.site,
+            "site_name": BY_KEY[c.site].name if c.site in BY_KEY else c.site,
+            "fee": BY_KEY[c.site].fee if c.site in BY_KEY else 0,
+            "title": c.title,
+            "creator": c.creator,
+            "organizer": c.organizer,
+            "kind": c.kind,
+            "pay_model": c.pay_model,
+            "rate_per_1k": c.rate_per_1k,
+            "pool_usd": c.pool_usd,
+            "budget_usd": c.budget_usd,
+            "spent_usd": c.spent_usd,
+            "platforms": c.platforms or [],
+            "tags": c.tags or [],
+            "status": c.status,
+            "url": c.url,
+            "age_text": c.age_text,
+            "score": c.score,
+            "score_why": c.score_why,
+            "first_seen": c.first_seen.isoformat(),
+            "last_seen": c.last_seen.isoformat(),
+        }
+        for c in rows
+    ]
+
+
+@router.post("/campaigns/scan")
+def scan_campaigns() -> dict:
+    """Queue a Campaign Scout scan now (the worker runs it in the `hub` bot browser)."""
+    from samclips.core.jobs import enqueue
+
+    return {"job_id": enqueue("scout_campaigns", {}, priority=5)}

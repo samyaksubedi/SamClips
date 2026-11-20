@@ -1,6 +1,6 @@
 // components/layout/AppShell.tsx — the frame around every page:
 // collapsible sidebar (navigation + live counts), top bar (page title, theme switch), content area.
-import { Clapperboard, LayoutDashboard, ListChecks, Moon, Palette, Radio, Sun, Video } from 'lucide-react'
+import { Clapperboard, LayoutDashboard, ListChecks, Moon, Palette, Radio, Sun, Target, Video } from 'lucide-react'
 import { useTheme } from 'next-themes'
 import type { ReactNode } from 'react'
 import { NavLink, useLocation } from 'react-router'
@@ -29,6 +29,7 @@ const NAV = [
   { to: '/review', label: 'Review', icon: Clapperboard },
   { to: '/videos', label: 'Videos', icon: Video },
   { to: '/live', label: 'Live', icon: Radio },
+  { to: '/campaigns', label: 'Campaigns', icon: Target },
   { to: '/jobs', label: 'Jobs', icon: ListChecks },
   { to: '/styles', label: 'Styles', icon: Palette },
 ]

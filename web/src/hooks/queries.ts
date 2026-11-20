@@ -15,6 +15,10 @@ export const useSources = () => useQuery({ queryKey: ['sources'], queryFn: api.s
 export const useClips = (status: string) =>
   useQuery({ queryKey: ['clips', status], queryFn: () => api.clips(status), refetchInterval: LIVE })
 export const useJobs = () => useQuery({ queryKey: ['jobs'], queryFn: api.jobs, refetchInterval: LIVE })
+export const useCampaigns = () => useQuery({ queryKey: ['campaigns'], queryFn: api.campaigns, refetchInterval: SLOW })
+export function useScanCampaigns() {
+  return useMutation({ mutationFn: api.scanCampaigns })
+}
 export const useTemplates = () => useQuery({ queryKey: ['templates'], queryFn: api.templates })
 
 /** After any change, refresh the lists that may have changed. */

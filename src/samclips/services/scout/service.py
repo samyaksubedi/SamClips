@@ -29,33 +29,48 @@ from samclips.services.scout.sites import SITES, Site
 log = logging.getLogger(__name__)
 
 # Text that means the bot browser isn't logged in to that site any more
-_LOGGED_OUT = ("log in to continue", "sign in to continue", "login or register", "create an account to")
+# (not "login or register": promote.fun shows that in its menu even when logged in)
+_LOGGED_OUT = ("log in to continue", "sign in to continue", "create an account to")
 
 
 def scan(sites: list[Site] | None = None) -> dict:
     """Scan the sites; returns {"sites": {...}, "new": n, "alerted": n}."""
     report: dict = {"sites": {}, "new": 0, "alerted": 0}
     state = _load_state()
+    # --- 1. Read every site's list page in ONE tab, then close the browser ---
+    # (one tab: closing Brave's last tab quits Brave; and the browser shouldn't sit open while
+    # Claude reads — that can take a minute per site)
+    contents: dict[str, str] = {}
     with open_browser("hub") as ctx:
+        page = ctx.pages[0] if ctx.pages else ctx.new_page()
         for site in sites or SITES:
             try:
-                content = _collect(ctx, site)
+                contents[site.key] = _collect(page, site)
             except Exception as exc:  # one broken site doesn't stop the others
                 log.warning("Scout %s: page failed — %s", site.name, exc)
                 report["sites"][site.key] = f"error: {exc}"[:200]
-                continue
-            digest = hashlib.sha1(content.encode("utf-8")).hexdigest()
-            if state.get(site.key) == digest:
-                _touch(site)  # unchanged page → same campaigns still listed
-                report["sites"][site.key] = "unchanged"
-                continue
-            campaigns = extract.extract(site, content)
-            new, alerted = _save(site, campaigns)
-            state[site.key] = digest
-            report["sites"][site.key] = f"{len(campaigns)} campaigns, {new} new"
-            report["new"] += new
-            report["alerted"] += alerted
             pause(2, 5)
+    # --- 2. Claude reads the pages that changed; save, score, alert ---
+    for site in sites or SITES:
+        content = contents.get(site.key)
+        if content is None:
+            continue
+        digest = hashlib.sha1(content.encode("utf-8")).hexdigest()
+        if state.get(site.key) == digest:
+            _touch(site)  # unchanged page → same campaigns still listed
+            report["sites"][site.key] = "unchanged"
+            continue
+        try:
+            campaigns = extract.extract(site, content)
+        except Exception as exc:
+            log.warning("Scout %s: reading campaigns failed — %s", site.name, exc)
+            report["sites"][site.key] = f"error: {exc}"[:200]
+            continue
+        new, alerted = _save(site, campaigns)
+        state[site.key] = digest
+        report["sites"][site.key] = f"{len(campaigns)} campaigns, {new} new"
+        report["new"] += new
+        report["alerted"] += alerted
     _save_state(state)
     log.info("Scout done: %s", report)
     return report
@@ -103,42 +118,38 @@ def top(n: int = 20, site: str | None = None) -> list[Campaign]:
 # ---------------------------------------------------------------- page collection
 
 
-def _collect(ctx, site: Site) -> str:  # noqa: ANN001 - Playwright BrowserContext
+def _collect(page, site: Site) -> str:  # noqa: ANN001 - Playwright Page (one tab reused for all sites)
     """Open the site's list page like a person (scroll until nothing new loads) and read it."""
-    page = ctx.new_page()
-    try:
-        page.goto(site.url, wait_until="domcontentloaded", timeout=60_000)
-        pause(5, 8)
-        last = 0
-        for _ in range(8):  # scroll to load lazy cards, stop when the page stops growing
-            height = page.evaluate("document.body.scrollHeight")
-            if height == last:
-                break
-            last = height
-            page.mouse.wheel(0, 2500)
-            pause(1.5, 3)
-        body = page.inner_text("body")
-        if any(p in body.lower()[:3000] for p in _LOGGED_OUT):
-            notify(f"🔑 SamClips Scout: logged out of {site.name}. Run `samclips browser login hub`.",
-                   key=f"scout_logout_{site.key}", cooldown_sec=12 * 3600)  # fmt: skip
-            raise RuntimeError("logged out")
-        if site.mode == "links":
-            links = page.evaluate(
-                "(p) => [...document.querySelectorAll(`a[href^='${p}']`)]"
-                ".map(a => [a.getAttribute('href'), a.innerText.trim().replace(/\\s+/g, ' ')])",
-                site.link_prefix,
-            )
-            seen: set[str] = set()
-            lines = []
-            for href, text in links:
-                url = site.base + href.split("?")[0]
-                if text and len(text) > 15 and url not in seen:  # skip bare "View campaign" buttons
-                    seen.add(url)
-                    lines.append(f"{url} | {text}")
-            return "\n".join(lines)
-        return body
-    finally:
-        page.close()
+    page.goto(site.url, wait_until="domcontentloaded", timeout=60_000)
+    pause(5, 8)
+    last = 0
+    for _ in range(8):  # scroll to load lazy cards, stop when the page stops growing
+        height = page.evaluate("document.body.scrollHeight")
+        if height == last:
+            break
+        last = height
+        page.mouse.wheel(0, 2500)
+        pause(1.5, 3)
+    body = page.inner_text("body")
+    if any(p in body.lower()[:3000] for p in _LOGGED_OUT):
+        notify(f"🔑 SamClips Scout: logged out of {site.name}. Run `samclips browser login hub`.",
+               key=f"scout_logout_{site.key}", cooldown_sec=12 * 3600)  # fmt: skip
+        raise RuntimeError("logged out")
+    if site.mode == "links":
+        links = page.evaluate(
+            "(p) => [...document.querySelectorAll(`a[href^='${p}']`)]"
+            ".map(a => [a.getAttribute('href'), a.innerText.trim().replace(/\\s+/g, ' ')])",
+            site.link_prefix,
+        )
+        seen: set[str] = set()
+        lines = []
+        for href, text in links:
+            url = site.base + href.split("?")[0]
+            if text and len(text) > 15 and url not in seen:  # skip bare "View campaign" buttons
+                seen.add(url)
+                lines.append(f"{url} | {text}")
+        return "\n".join(lines)
+    return body
 
 
 # ---------------------------------------------------------------- saving
