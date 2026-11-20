@@ -343,8 +343,15 @@ def process_source(source_id: int) -> list[int]:
         # --- Step 1: download (skipped if the file is already there) ---
         if not video_path or not Path(video_path).exists():
             _set_status(source_id, "downloading")
-            result = ingest.download(url, source_id)
-            info = ffmpeg.probe(result.video_path)
+            # Long online video (e.g. a 12-hour stream VOD) → audio first; only the clipped parts are
+            # downloaded as video later (≈ 30× less to download, same moment finding)
+            if _use_audio_first(url):
+                result = ingest.download_audio(url, source_id)
+                save_options(source_id, {"audio_first": True})
+                log.info("Source #%d: long video → audio first (clipped parts downloaded later)", source_id)
+            else:
+                result = ingest.download(url, source_id)
+            info = ffmpeg.probe(result.video_path, allow_audio_only=True)
             with session_scope() as s:
                 src = s.get(Source, source_id)
                 src.kind, src.video_path = result.kind, str(result.video_path)
@@ -353,7 +360,7 @@ def process_source(source_id: int) -> list[int]:
                 src.duration_sec, src.width, src.height = info.duration, info.width, info.height
                 video_path, title = src.video_path, src.title
         video = Path(video_path)
-        info = ffmpeg.probe(video)
+        info = ffmpeg.probe(video, allow_audio_only=True)
 
         # --- Step 2: transcribe (skipped if transcript.json exists) ---
         if transcript_path and Path(transcript_path).exists():
@@ -474,7 +481,7 @@ def process_source(source_id: int) -> list[int]:
         # --- Step 4: render the chosen moments into clips ---
         _set_status(source_id, "rendering")
         # Facecam is looked up once per source (cached per video + per channel)
-        facecam = _facecam_for(source_id, video, info, template)
+        facecam = None if info.width == 0 else _facecam_for(source_id, video, info, template)
         clip_ids = []
         for moment_id in moment_ids:
             clip_ids.append(_render_moment(moment_id, video, info, transcript, template, facecam))
@@ -503,16 +510,10 @@ def render_moment_job(payload: dict) -> None:
             raise ValueError(f"Moment #{moment_id} not found")
         source_id = m.source_id
         video, transcript_path = Path(m.source.video_path), Path(m.source.transcript_path)
-    info = ffmpeg.probe(video)
+    info = ffmpeg.probe(video, allow_audio_only=True)
     template = template_for(source_id)
-    _render_moment(
-        moment_id,
-        video,
-        info,
-        Transcript.load(transcript_path),
-        template,
-        _facecam_for(source_id, video, info, template),
-    )
+    facecam = None if info.width == 0 else _facecam_for(source_id, video, info, template)
+    _render_moment(moment_id, video, info, Transcript.load(transcript_path), template, facecam)
 
 
 @job_handler("rerender_clip")
@@ -553,12 +554,15 @@ def rerender_clip(clip_id: int) -> None:
         clip.status = "rendering"
 
     template = template_for(source_id)
-    info = ffmpeg.probe(video)
+    info = ffmpeg.probe(video, allow_audio_only=True)
     try:
+        # Audio-first sources: render from the downloaded part of the video (times shifted onto it)
+        video, info, offset = _clip_video(source_id, video, info, start, end, teaser)
+        words, start, end, teaser = _shift(Transcript.load(transcript_path).words, start, end, teaser, offset)
         result = render.render_clip(
             video_path=video,
             video_info=info,
-            words=Transcript.load(transcript_path).words,
+            words=words,
             start=start,
             end=end,
             hook_text=hook,
@@ -592,6 +596,54 @@ def _facecam_for(source_id: int, video: Path, info: ffmpeg.VideoInfo, template):
         return None
 
 
+SECTION_PAD_SEC = 20.0  # extra video around a clipped part (cut edges, teaser, silence trimming)
+
+
+def _use_audio_first(url: str) -> bool:
+    """Download audio first? Only online videos longer than `audio_first_min_minutes` (0 = never)."""
+    minutes = get_settings().audio_first_min_minutes
+    # Twitch VODs only: their part downloads work (30 s at 1080p in ~10 s). YouTube refuses part
+    # downloads (403 on direct links, yt-dlp sections fail: ffmpeg 69) -> full download there.
+    if minutes <= 0 or ingest.detect_kind(url) != "ytdlp" or "twitch.tv/" not in url:
+        return False
+    duration = ingest.remote_duration(url)
+    return bool(duration and duration >= minutes * 60)
+
+
+def _clip_video(source_id: int, video: Path, info: ffmpeg.VideoInfo, start: float, end: float, teaser):  # noqa: ANN001, ANN202
+    """
+    (video, info, offset) to render [start, end] (+ teaser) from. Normal sources: the full video,
+    offset 0. Audio-first sources: a downloaded part starting `offset` seconds into the video; if
+    that fails, the whole video is downloaded once and used from then on.
+    """
+    if not load_options(source_id).get("audio_first"):
+        return video, info, 0.0
+    lo = max(0.0, min(start, teaser[0] if teaser else start) - SECTION_PAD_SEC)
+    hi = max(end, teaser[1] if teaser else end) + SECTION_PAD_SEC
+    with session_scope() as s:
+        url = s.get(Source, source_id).url
+    try:
+        part = ingest.download_section(url, source_id, lo, hi)
+        return part, ffmpeg.probe(part), lo
+    except Exception:
+        log.warning("Source #%d: part download failed — downloading the full video instead", source_id, exc_info=True)
+        result = ingest.download(url, source_id)
+        with session_scope() as s:
+            s.get(Source, source_id).video_path = str(result.video_path)
+        save_options(source_id, {"audio_first": False})
+        return result.video_path, ffmpeg.probe(result.video_path), 0.0
+
+
+def _shift(words: list, start: float, end: float, teaser, offset: float):  # noqa: ANN001, ANN202
+    """Move words / clip range / teaser onto a part of the video that starts at `offset`."""
+    if not offset:
+        return words, start, end, teaser
+    from samclips.services.transcribe.schemas import Word
+
+    moved = [Word(text=w.text, start=w.start - offset, end=w.end - offset) for w in words if w.end > offset]
+    return moved, start - offset, end - offset, ((teaser[0] - offset, teaser[1] - offset) if teaser else None)
+
+
 def _render_moment(  # noqa: ANN001 - template/facecam types are imported lazily elsewhere
     moment_id: int, video: Path, info: ffmpeg.VideoInfo, transcript: Transcript, template, facecam=None
 ) -> int:
@@ -604,12 +656,18 @@ def _render_moment(  # noqa: ANN001 - template/facecam types are imported lazily
         s.flush()
         clip_id, start, end, hook = clip.id, m.start_sec, m.end_sec, m.hook
         teaser = (m.teaser_start, m.teaser_end) if m.teaser_start is not None else None
+        source_id = m.source_id
 
     try:
+        # Audio-first sources: download just this part (+ padding) and shift all times onto it
+        video, info, offset = _clip_video(source_id, video, info, start, end, teaser)
+        words, start, end, teaser = _shift(transcript.words, start, end, teaser, offset)
+        if facecam is None and offset:
+            facecam = _facecam_for(source_id, video, info, template)
         result = render.render_clip(
             video_path=video,
             video_info=info,
-            words=transcript.words,
+            words=words,
             start=start,
             end=end,
             hook_text=hook,

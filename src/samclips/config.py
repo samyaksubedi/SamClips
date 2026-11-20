@@ -113,6 +113,10 @@ class Settings(BaseSettings):
     # --- Caption timing (PLAN 2e): re-time each clip's words with voice isolation + forced alignment ---
     precise_word_timing: bool = True
 
+    # Online videos longer than this download AUDIO first; only the clipped parts come as video later
+    # (a 12-hour VOD: ~700 MB instead of 20–30 GB). 0 = always download the full video.
+    audio_first_min_minutes: float = 90
+
     # --- Video encoding ---
     video_encoder: str = "auto"  # auto | h264_nvenc | libx264
 

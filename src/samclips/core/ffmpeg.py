@@ -51,8 +51,11 @@ def run_ffmpeg(args: list[str], cwd: Path | None = None) -> None:
         raise FFmpegError(f"ffmpeg failed ({proc.returncode}):\n{tail}")
 
 
-def probe(path: Path) -> VideoInfo:
-    """Read video size, length, frame rate and whether there is an audio track."""
+def probe(path: Path, allow_audio_only: bool = False) -> VideoInfo:
+    """
+    Read video size, length, frame rate and whether there is an audio track.
+    `allow_audio_only`: an audio file (audio-first download of a long VOD) → width/height/fps 0.
+    """
     # Ask ffprobe for stream + container info as JSON
     proc = subprocess.run(
         ["ffprobe", "-v", "error", "-print_format", "json", "-show_streams", "-show_format", str(path)],
@@ -70,6 +73,9 @@ def probe(path: Path) -> VideoInfo:
     video = next((s for s in streams if s.get("codec_type") == "video"), None)
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
     if video is None:
+        if allow_audio_only and audio is not None:
+            duration = float(info.get("format", {}).get("duration") or audio.get("duration") or 0.0)
+            return VideoInfo(width=0, height=0, duration=duration, fps=0.0, has_audio=True)
         raise FFmpegError(f"No video stream in {path}")
 
     # Frame rate comes as a fraction string like "30000/1001"

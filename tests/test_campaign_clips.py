@@ -45,3 +45,15 @@ def test_single_video_vs_channel_links() -> None:
     assert campaign_clips._is_single_video("https://www.twitch.tv/videos/123")
     assert not campaign_clips._is_single_video("https://youtube.com/@KaiCenatLive")
     assert not campaign_clips._is_single_video("https://twitch.tv/kaicenat")
+
+
+def test_shift_moves_words_and_ranges_onto_a_part() -> None:
+    """Audio-first: a part starting at 100 s → all times move 100 s earlier; words before it drop out."""
+    from samclips.services.pipeline import _shift
+    from samclips.services.transcribe.schemas import Word
+
+    words = [Word(text="a", start=50, end=51), Word(text="b", start=120, end=121)]
+    moved, start, end, teaser = _shift(words, 120, 150, (140, 145), 100)
+    assert [w.text for w in moved] == ["b"] and moved[0].start == 20
+    assert (start, end, teaser) == (20, 50, (40, 45))
+    assert _shift(words, 1, 2, None, 0) == (words, 1, 2, None)  # normal sources: unchanged

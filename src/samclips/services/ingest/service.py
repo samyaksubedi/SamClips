@@ -191,3 +191,108 @@ def read_meta(source_id: int) -> dict:
     """Read meta.json for a source ({} if it doesn't exist)."""
     path = paths.source_dir(source_id) / "meta.json"
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+# ---------------------------------------------------------------- audio-first (long VODs)
+
+
+def remote_duration(url: str) -> float | None:
+    """Length of an online video in seconds without downloading it (one yt-dlp request; None = unknown)."""
+    from yt_dlp import YoutubeDL
+
+    try:
+        with YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True,
+                        "js_runtimes": {"node": {}, "deno": {}}}) as ydl:  # fmt: skip
+            info = ydl.extract_info(url, download=False, process=False)
+        return float(info.get("duration") or 0) or None
+    except Exception as exc:  # unknown → the caller just downloads normally
+        log.info("Could not read the length of %s: %s", url, exc)
+        return None
+
+
+def download_audio(url: str, source_id: int) -> IngestResult:
+    """
+    Audio only (≈ 30× smaller than the video): a 12-hour stream is ~700 MB instead of 20–30 GB.
+    The moment finding only needs the sound; the clipped parts are downloaded later as video.
+    """
+    from yt_dlp import YoutubeDL
+
+    out_dir = paths.source_dir(source_id)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    options = {
+        "format": "bestaudio/best",
+        "outtmpl": str(out_dir / "audio.%(ext)s"),
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "js_runtimes": {"node": {}, "deno": {}},
+    }
+    with YoutubeDL(options) as ydl:
+        info = ydl.extract_info(url, download=True)
+    target = Path(ydl.prepare_filename(info))
+    if not target.exists():
+        found = sorted(out_dir.glob("audio.*"), key=lambda p: p.stat().st_size, reverse=True)
+        if not found:
+            raise RuntimeError("yt-dlp finished but no audio file was found")
+        target = found[0]
+    channel_id = info.get("channel_id") or info.get("uploader_id")
+    site = (info.get("extractor_key") or "web").lower()
+    write_meta(out_dir, {"channel_key": f"{site}:{channel_id}" if channel_id else None,
+                         "channel_name": info.get("channel") or info.get("uploader"),
+                         "webpage_url": info.get("webpage_url") or url})  # fmt: skip
+    title = re.sub(r"\s+", " ", info.get("title") or "").strip() or None
+    return IngestResult(video_path=target, title=title, kind="ytdlp")
+
+
+def download_section(url: str, source_id: int, start: float, end: float) -> Path:
+    """
+    Download only [start, end] of an online video, cut exactly at `start` (so times line up).
+
+    yt-dlp only looks up the direct video + audio stream links (one request); our own ffmpeg then
+    seeks into both and re-encodes just this part (yt-dlp's own section download stalled/died:
+    "ffmpeg exited with code 143"). Cached per range in sources/<id>/sections/.
+    """
+    from yt_dlp import YoutubeDL
+
+    from samclips.core import ffmpeg
+
+    folder = paths.source_dir(source_id) / "sections"
+    folder.mkdir(parents=True, exist_ok=True)
+    done = folder / f"{int(start * 10):08d}_{int(end * 10):08d}.mp4"
+    if done.exists() and done.stat().st_size > 0:
+        return done
+    max_h = get_settings().download_max_height
+    with YoutubeDL({"format": f"bv*[height<={max_h}]+ba/b[height<={max_h}]/b", "quiet": True, "no_warnings": True,
+                    "noplaylist": True, "js_runtimes": {"node": {}, "deno": {}}}) as ydl:  # fmt: skip
+        info = ydl.extract_info(url, download=False)
+    formats = info.get("requested_formats") or [info]
+    links = [f["url"] for f in formats]
+    inputs: list[str] = []
+    for f in formats:
+        # The same request headers yt-dlp uses for this stream (YouTube answers 403 without them)
+        hdrs = f.get("http_headers") or info.get("http_headers") or {}
+        headers = "".join(f"{k}: {v}\r\n" for k, v in hdrs.items())
+        # -ss before -i on each input = fast seek; re-encoding makes the cut frame-exact
+        inputs += ["-headers", headers, "-reconnect", "1", "-reconnect_delay_max", "10",
+                   "-ss", f"{start:.3f}", "-i", f["url"]]  # fmt: skip
+    maps = ["-map", "0:v:0", "-map", "1:a:0"] if len(links) == 2 else ["-map", "0:v:0", "-map", "0:a:0?"]
+    tmp = done.with_suffix(".part.mp4")
+    ffmpeg.run_ffmpeg(
+        [
+            "-y",
+            *inputs,
+            *maps,
+            "-t",
+            f"{end - start:.3f}",
+            *ffmpeg.video_encoder_args(),
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-movflags",
+            "+faststart",
+            str(tmp),
+        ]  # fmt: skip
+    )
+    tmp.replace(done)
+    return done
