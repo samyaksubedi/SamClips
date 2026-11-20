@@ -187,6 +187,19 @@ export type CampaignBrief = {
   } | null
 }
 
+/** A stream that's live right now (YouTube search), matched to creators + campaigns */
+export type LiveNow = {
+  channel: string
+  channel_id: string
+  title: string
+  viewers: number
+  video_url: string
+  creator_name: string | null
+  campaigns: number
+  best_campaign: string | null
+  watching: boolean
+}
+
 /** A channel = our themed group of social accounts */
 export type Channel = {
   id: number
@@ -266,6 +279,8 @@ export const api = {
   campaignBrief: (id: number) => request<CampaignBrief>(`/api/campaigns/${id}/brief`),
   campaignAction: (id: number, action: 'rules' | 'join' | 'clips') => post<{ job_id: number }>(`/api/campaigns/${id}/${action}`),
   channels: () => request<Channel[]>('/api/channels'),
+  liveNow: () => request<LiveNow[]>('/api/live/discover'),
+  recordLive: (channelId: string) => post<{ id: number }>(`/api/live/discover/${channelId}/record`),
   posts: (status: 'upcoming' | 'done' | 'all', creator?: string) =>
     request<Post[]>(`/api/posts?status=${status}${creator ? `&creator=${encodeURIComponent(creator)}` : ''}`),
   cancelPost: (id: number) => post<{ ok: boolean }>(`/api/posts/${id}/cancel`),

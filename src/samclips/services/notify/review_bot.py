@@ -227,6 +227,15 @@ def handle_press(cq: dict) -> None:
         return
     msg = cq["message"]
     parts = (cq.get("data") or "").split(":")
+    # Discovery alert: record a live YouTube channel (its id isn't a number → handled first)
+    if parts[0] == "lr":
+        from samclips.services.live import discover
+
+        discover.record(parts[1])
+        _call("editMessageReplyMarkup", {"chat_id": msg["chat"]["id"], "message_id": msg["message_id"],
+                                         "reply_markup": {"inline_keyboard": []}})  # fmt: skip
+        _call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": "Added — recording starts within ~3 min"})
+        return
     action, clip_id = parts[0], int(parts[1])
     # Campaign buttons (Campaign Scout alerts): read rules / join → worker jobs (hub browser)
     if action in ("cb", "cj", "cc"):

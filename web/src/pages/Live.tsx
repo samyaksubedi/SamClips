@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { useAddLiveChannel, useLiveChannels, useLiveSessions, useToggleLiveChannel } from '@/hooks/queries'
+import { useAddLiveChannel, useLiveChannels, useLiveNow, useLiveSessions, useRecordLive, useToggleLiveChannel } from '@/hooks/queries'
 import { ago, duration, full } from '@/lib/format'
 
 /** Small form: channel URL + optional creator style + language. */
@@ -45,6 +45,46 @@ function AddChannel() {
   )
 }
 
+/** "Live now in GTA 6": streams with open campaigns first, one tap to record */
+function LiveNowCard() {
+  const { data, isLoading } = useLiveNow()
+  const record = useRecordLive()
+  const list = (data ?? []).slice(0, 8)
+  return (
+    <Card className="gap-3">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base"><Radio className="size-4" /> Live now in GTA 6</CardTitle>
+        <CardDescription>YouTube, refreshed every 5 min. Creators with an open campaign first.</CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-2">
+        {isLoading && <p className="text-muted-foreground text-sm">Searching…</p>}
+        {list.map((s) => (
+          <div key={s.channel_id} className="flex items-center justify-between gap-3 text-sm">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <a className="truncate font-medium hover:underline" href={s.video_url} target="_blank" rel="noreferrer">{s.channel}</a>
+                {s.campaigns > 0 && <Badge>campaign</Badge>}
+              </div>
+              <div className="text-muted-foreground truncate text-xs">{s.title}</div>
+            </div>
+            <div className="flex shrink-0 items-center gap-3">
+              <span className="text-muted-foreground tabular-nums">{full(s.viewers)}</span>
+              {s.watching ? (
+                <Badge variant="secondary">recording</Badge>
+              ) : (
+                <Button size="sm" variant="outline" disabled={record.isPending}
+                  onClick={() => record.mutate(s.channel_id, { onSuccess: () => toast.success(`${s.channel} added — recording starts within ~3 min`) })}>
+                  <Radio /> Record
+                </Button>
+              )}
+            </div>
+          </div>
+        ))}
+      </CardContent>
+    </Card>
+  )
+}
+
 export function LivePage() {
   const { data: channels } = useLiveChannels()
   const { data: sessions } = useLiveSessions()
@@ -52,6 +92,7 @@ export function LivePage() {
 
   return (
     <div className="mx-auto grid max-w-7xl gap-4">
+      <LiveNowCard />
       <p className="text-muted-foreground text-sm">
         Run <code className="bg-muted rounded px-1">uv run samclips live run</code> and{' '}
         <code className="bg-muted rounded px-1">uv run samclips worker</code>: live channels are recorded, chat explosions become clips in Review.

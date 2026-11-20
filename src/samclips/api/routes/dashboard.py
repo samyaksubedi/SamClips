@@ -752,3 +752,19 @@ def cancel_post(post_id: int) -> dict:
 def _utc_iso(dt: datetime) -> str:
     """DB times are naive UTC → ISO with 'Z' so the browser shows local time correctly."""
     return (dt if dt.tzinfo else dt.replace(tzinfo=UTC)).isoformat()
+
+
+@router.get("/live/discover")
+def live_discover(query: str = "gta 6") -> list[dict]:
+    """Who's live right now (YouTube search, cached 5 min), campaign creators first."""
+    from samclips.services.live import discover
+
+    return [st.to_dict() for st in discover.find(query)]
+
+
+@router.post("/live/discover/{channel_id}/record")
+def live_discover_record(channel_id: str) -> dict:
+    """Add a discovered live channel to the watchlist."""
+    from samclips.services.live import discover
+
+    return {"id": discover.record(channel_id)}

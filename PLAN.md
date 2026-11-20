@@ -538,6 +538,7 @@ C:\SamClipsData\                  # heavy data, NOT synced (see Infrastructure)
 | Live test 1 (old code) | 3 Twitch streams × 30 min: 14.7k chat msgs, 14 spikes, 13 jobs; clips 8–25 s, one scored 55; 5.8 GB raw | found: short clips, weak clip, no-moment retries, disk use |
 | Live test 2 (fixes) | 3 streams × 15 min, 1-min pieces, 3-min buffer: 9 clips 19–48 s, scores 78–92; rolling buffer deleting pieces every scan; facecam reused per channel; <1 MB left per session after end | ✅ |
 | Rolling buffer | keep last `LIVE_BUFFER_MIN` (30) min of raw pieces while recording unless `LIVE_KEEP_RECORDINGS=true`; emergency stop below half the min free disk | ✅ |
+| Discovery | ✅ 2026-11-20: YouTube live search "gta 6" every 30 min → creators with an open campaign we don't record → Telegram [🔴 Record]; Live page "Live now" card; `samclips live discover`. Twitch needs the official Twitch API (user registers a free dev app) — using Twitch's website keys was refused as unauthorized | ✅ (YouTube) |
 | Still open | Kick chat (Centrifugo), multi-detector live (Phase 5b), discovery ("who's live in GTA 6"), Twitch VOD chat replay, auto-delete old recordings by age | todo |
 
 ### Phase 5b — Multi-detector live (built + tested 2026-11-20 on Speed's YouTube GTA 6 live)

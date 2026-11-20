@@ -94,6 +94,7 @@ class Watcher:
         self.stop_event = threading.Event()
         self.active: dict[int, _Active] = {}  # channel row id → running recording
         self.last_ram_check = 0.0
+        self.last_discover = 0.0
 
     # ------------------------------------------------------------------ main loop
 
@@ -115,6 +116,16 @@ class Watcher:
                 if self.active and time.time() - self.last_ram_check > 60:
                     self.last_ram_check = time.time()
                     check_ram(f"{len(self.active)} live recording(s)")
+                # Discovery: campaign creators live right now that we don't record yet → Telegram
+                every = self.settings.live_discover_min * 60
+                if every > 0 and time.time() - self.last_discover > every:
+                    self.last_discover = time.time()
+                    try:
+                        from samclips.services.live import discover
+
+                        discover.alert_new(self.settings.live_discover_query)
+                    except Exception:  # search failed / rate-limited → try again next round
+                        log.warning("Live discovery failed", exc_info=True)
                 for act in list(self.active.values()):
                     self._scan_spikes(act)
                     self._housekeep(act)

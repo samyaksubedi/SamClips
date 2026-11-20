@@ -728,3 +728,19 @@ def scout_clip(
 
     for sid in campaign_clips.start(campaign_id, videos=videos):
         console.print(f"[green]Queued video #{sid}[/] for campaign #{campaign_id} (run `samclips worker`).")
+
+
+@live_app.command("discover")
+def live_discover(query: str = typer.Option("gta 6", "--query", help="What to search live streams for")) -> None:
+    """Who's live right now (YouTube), campaign creators first."""
+    from samclips.services.live import discover
+
+    table = Table(title=f"Live now: {query}")
+    for col in ("Channel", "Viewers", "Creator", "Campaigns", "Recording?", "Title"):
+        table.add_column(col)
+    for st in discover.find(query):
+        table.add_row(
+            st.channel, f"{st.viewers:,}", st.creator_name or "-", str(st.campaigns or "-"),
+            "yes" if st.watching else "-", st.title[:50],
+        )  # fmt: skip
+    console.print(table)

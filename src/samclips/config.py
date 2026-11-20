@@ -80,6 +80,10 @@ class Settings(BaseSettings):
     # (≈ 6 Claude calls/hour/stream at 10; 0 = off; use 15 when recording 3 streams).
     live_audio_spikes: bool = True
     live_sweep_min: int = 10
+    # Discovery: every N minutes search YouTube for live streams of this game and alert for creators
+    # with an open campaign that we don't record yet (0 = off)
+    live_discover_min: int = 30
+    live_discover_query: str = "gta 6"
 
     # --- Telegram alerts (PLAN 7b). Token from @BotFather; chat id found by `samclips telegram setup` ---
     telegram_bot_token: str | None = None

@@ -22,6 +22,16 @@ export const useCampaignBrief = (id: number | null) =>
 export function useCampaignAction() {
   return useMutation({ mutationFn: (v: { id: number; action: 'rules' | 'join' | 'clips' }) => api.campaignAction(v.id, v.action) })
 }
+export const useLiveNow = () => useQuery({ queryKey: ['live-now'], queryFn: api.liveNow, refetchInterval: 5 * 60_000 })
+export function useRecordLive() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (channelId: string) => api.recordLive(channelId),
+    onSuccess: () => {
+      for (const key of ['live-now', 'live-channels']) qc.invalidateQueries({ queryKey: [key] })
+    },
+  })
+}
 export const useChannels = () => useQuery({ queryKey: ['channels'], queryFn: api.channels, refetchInterval: SLOW })
 export const usePosts = (status: 'upcoming' | 'done' | 'all', creator?: string) =>
   useQuery({ queryKey: ['posts', status, creator ?? ''], queryFn: () => api.posts(status, creator), refetchInterval: LIVE })
