@@ -37,7 +37,7 @@ MERGE_GAP = 10.0  # hot bins closer than this belong to the same spike
 # Words/emotes that mean "that was crazy/funny" (lower-case; matched as whole tokens or substrings)
 HYPE_TOKENS = (
     "lmao", "lmfao", "lol", "lolol", "haha", "hahaha", "xd", "kekw", "omegalul", "lul", "icant", "💀", "😭", "😂",
-    "🤣", "w", "ww", "www", "dub", "clip", "clipit", "clip it", "omg", "wtf", "no way", "noway", "bro", "yoo",
+    "🤣", "w", "ww", "www", "dub", "clip", "clipit", "clip it", "omg", "wtf", "no way", "noway", "yoo",
     "pogchamp", "pog", "poggers", "monkas", "aware", "🔥", "????", "!!!", "insane", "crazy", "hell nah",
 )  # fmt: skip
 _WORD = re.compile(r"[\w']+|[^\w\s]", re.UNICODE)
@@ -122,7 +122,8 @@ def detect(
         normal = max(floor, statistics.median(previous)) if len(previous) >= 6 else max(floor, c / min_ratio * 1.01)
         ratio = c / normal
         # Second test: hype messages vs their own normal (works when chat volume is capped)
-        if hype_n[i] >= MIN_HYPE_MESSAGES and len(previous) >= 6:
+        # (needs ≥ 2 min of history: a "normal" from 30 s of chat fired on plain "sleep bro" chatter)
+        if hype_n[i] >= MIN_HYPE_MESSAGES and len(previous) >= 24:
             normal_hype = max(hype_floor, statistics.median(hype_n[max(0, i - window) : i]))
             ratio = max(ratio, hype_n[i] / normal_hype)
         if ratio >= min_ratio:
