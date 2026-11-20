@@ -506,7 +506,7 @@ C:\SamClipsData\                  # heavy data, NOT synced (see Infrastructure)
 | Rolling buffer | keep last `LIVE_BUFFER_MIN` (30) min of raw pieces while recording unless `LIVE_KEEP_RECORDINGS=true`; emergency stop below half the min free disk | ✅ |
 | Still open | Kick chat (Centrifugo), multi-detector live (Phase 5b), discovery ("who's live in GTA 6"), Twitch VOD chat replay, auto-delete old recordings by age | todo |
 
-### Phase 5b — Multi-detector live (planned 2026-11-20, building)
+### Phase 5b — Multi-detector live (built + tested 2026-11-20 on Speed's YouTube GTA 6 live)
 Problem: on live, only CHAT spikes started a clip. Moments chat doesn't react to (a funny line, a story
 payoff, a scream while chat is slow, YouTube's capped "Top chat") were missed.
 
@@ -521,11 +521,13 @@ recording ──────►├─ 2. Audio spikes       (new, cheap, no Clau
 
 | Step | What | Status |
 |---|---|---|
-| 1. Audio spikes | every scan, measure loudness of new recording pieces; trigger on SUSTAINED scream/laugh vs the last 10 min of that stream (re-uses the VOD "Hype" energy code) | building |
-| 2. Claude sweep | every `LIVE_SWEEP_MIN` (10) min: cut the newest 10 min (+1 min overlap) → normal process_source flow (Whisper + Claude + judge) with the chat slice → finds funny lines / setups + payoffs / stories | building |
-| 3. Merge + source | a window already cut (any detector) is not cut again; each clip records which detector found it (chat / audio / sweep) → shown in the dashboard | building |
+| 1. Audio spikes | every scan, measure loudness of new recording pieces; trigger on SUSTAINED scream/laugh vs the last 10 min of that stream (re-uses the VOD "Hype" energy code). Calibrated: ≥ 60 % of a 10-s window in the loudest 10 % of the previous 10 min, after 3 min of history → on Speed's GTA 6 VOD it fires ONLY on the tiger scream (the best clip, score 92); 2–10 per hour on live streams | ✅ |
+| 2. Claude sweep | every `LIVE_SWEEP_MIN` (10) min: cut the newest 10 min (+1 min overlap) → normal process_source flow (Whisper + Claude + judge) with the chat slice → finds funny lines / setups + payoffs / stories. Tested: first sweep found a new clip (airport wine heist, 74) and dropped a moment a spike had already clipped | ✅ |
+| 3. Merge + source | a window already cut (any detector) is not cut again; each clip records which detector found it (chat / audio / sweep) → shown as a badge in Review. Also: picks are compared in STREAM time across all cuts of the session (two spikes 50 s apart had produced the same clip twice) | ✅ |
 | 4. Replay test | run the detectors offline on a saved recording; compare with what fan channels clipped from that stream | todo |
 | 5. End-of-stream pass | optional: full VOD pass over the whole stream after it ends (needs `LIVE_KEEP_RECORDINGS` or the VOD) | partly (`live to-source`) |
+| Crash safety | watcher closes sessions left "recording"; worker re-queues jobs left "running" (laptop crash, killed process) | ✅ |
+| YouTube chat cap | YouTube sends only a ~5 msg/s "Top chat" sample → extra trigger: hype MESSAGES ≥ 3× normal (needs 2 min history; "bro" no longer a hype word) | ✅ |
 | 6. Visual signals | gameplay events (explosions, crashes, police) from scene change/motion; big facecam reactions | later |
 
 Claude budget: sweep ≈ 6 calls/hour/stream (+ judge) → fine for 1–2 streams on Pro; with 3 streams,
