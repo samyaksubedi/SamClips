@@ -9,6 +9,9 @@ How:
     1. count messages in 5-second bins; hype words/emotes count 1.5× (they mean "that was crazy")
     2. "normal" for each bin = median of the previous 10 minutes (adapts as the stream grows/shrinks)
     3. a bin is hot when it's ≥ 3× its normal (and has a minimum number of messages)
+       OR its number of HYPE messages is ≥ 3× normal. That second test is for YouTube: it only
+       sends a capped sample of chat ("Top chat", ~5 msgs/s however busy chat is), so the count
+       can't jump — but the sample fills up with "LMAO 💀 W" when something crazy happens.
     4. hot bins close together are merged into one Spike, scored by how big and how hype it was
 Works for live chat (times relative to the recording start) and for chat replays (video time).
 
@@ -28,6 +31,7 @@ BIN = 5.0  # seconds per bin
 BASELINE_SEC = 600.0  # "normal" = previous 10 minutes
 MIN_RATIO = 3.0  # hot when ≥ 3× normal
 MIN_MESSAGES = 6  # ...and at least this many messages in the bin
+MIN_HYPE_MESSAGES = 8  # hype-trigger needs at least this many hype messages in the bin
 MERGE_GAP = 10.0  # hot bins closer than this belong to the same spike
 
 # Words/emotes that mean "that was crazy/funny" (lower-case; matched as whole tokens or substrings)
@@ -90,12 +94,15 @@ def detect(
     n_bins = int(max(times) // BIN) + 1
     counts = [0.0] * n_bins  # weighted (hype counts 1.5×)
     raw = [0] * n_bins
+    hype_n = [0] * n_bins  # hype messages per bin (for capped chat, see module docstring)
     by_bin: list[list[ChatMessage]] = [[] for _ in range(n_bins)]
     for m, t in zip(messages, times, strict=True):
         if t < 0:
             continue
         i = int(t // BIN)
-        counts[i] += 1.5 if is_hype(m.text) else 1.0
+        hype = is_hype(m.text)
+        counts[i] += 1.5 if hype else 1.0
+        hype_n[i] += hype
         raw[i] += 1
         by_bin[i].append(m)
 
@@ -103,6 +110,8 @@ def detect(
     active = [c for c in counts if c > 0]
     floor = max(1.0, (statistics.median(active) if active else 1.0) * 0.5)
     window = int(BASELINE_SEC // BIN)
+    active_hype = [h for h in hype_n if h > 0]
+    hype_floor = max(2.0, (statistics.median(active_hype) if active_hype else 2.0) * 0.5)
 
     # Hot bins: ≥ min_ratio × the median of the previous 10 minutes
     hot: list[tuple[int, float]] = []
@@ -112,6 +121,10 @@ def detect(
         previous = counts[max(0, i - window) : i]
         normal = max(floor, statistics.median(previous)) if len(previous) >= 6 else max(floor, c / min_ratio * 1.01)
         ratio = c / normal
+        # Second test: hype messages vs their own normal (works when chat volume is capped)
+        if hype_n[i] >= MIN_HYPE_MESSAGES and len(previous) >= 6:
+            normal_hype = max(hype_floor, statistics.median(hype_n[max(0, i - window) : i]))
+            ratio = max(ratio, hype_n[i] / normal_hype)
         if ratio >= min_ratio:
             hot.append((i, ratio))
 

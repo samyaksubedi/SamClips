@@ -81,6 +81,7 @@ class Watcher:
     def run(self, max_minutes: float | None = None) -> None:
         """Loop until stopped (or for `max_minutes`, used by tests)."""
         deadline = time.time() + max_minutes * 60 if max_minutes else None
+        self._recover_crashed()
         log.info(
             "Live watcher started (check every %ss, max %d parallel)",
             self.settings.live_check_every_sec,
@@ -105,6 +106,20 @@ class Watcher:
                 self._scan_spikes(act, force=True)
                 self._finish(act)
             log.info("Live watcher stopped")
+
+    def _recover_crashed(self) -> None:
+        """
+        Close sessions left "recording" by a crash / killed process (nothing is recording them
+        any more), so their channels are checked again and a new session starts if still live.
+        """
+        with session_scope() as s:
+            stale = s.scalars(select(LiveSession).where(LiveSession.status == "recording")).all()
+            for sess in stale:
+                sess.status, sess.ended_at = "ended", sess.ended_at or datetime.now(UTC)
+            for row in s.scalars(select(LiveChannel).where(LiveChannel.status != "idle")).all():
+                row.status, row.last_checked = "idle", None
+        if stale:
+            log.warning("Closed %d session(s) left open by a crash", len(stale))
 
     def stop(self) -> None:
         """Ask the loop to stop."""

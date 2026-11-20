@@ -89,3 +89,16 @@ def test_youtube_replay_parser(tmp_path: Path) -> None:
     path.write_text(json.dumps(line) + "\n", encoding="utf-8")
     msgs = parse_youtube_replay(path)
     assert len(msgs) == 1 and msgs[0].t == 12.5 and msgs[0].text == "no way 💀" and msgs[0].author == "@fan"
+
+
+def test_capped_chat_spikes_on_hype_share() -> None:
+    """YouTube-style capped chat: always 25 msgs/5 s, but a burst of LMAO/W must still count."""
+    from samclips.services.live.chat import ChatMessage
+
+    msgs = []
+    for b in range(200):  # 1000 s of steady chat, ~3 hype msgs per bin
+        for k in range(25):
+            text = "lmao" if (b == 150 and k < 20) or k < 3 else f"talk {k}"
+            msgs.append(ChatMessage(t=b * 5 + k * 0.2, author=f"u{k}", text=text))
+    found = detect(msgs)
+    assert [s.peak for s in found] == [750.0]
