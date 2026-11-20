@@ -500,7 +500,10 @@ C:\SamClipsData\                  # heavy data, NOT synced (see Infrastructure)
 | Spike detector | 5 s bins, hype words ×1.5, ≥3× median of previous 10 min, merge within 10 s, score = ratio × log(msgs) × (1+hype) | ✅ unit-tested |
 | Spike → clip | cut −45 s/+12 s (chat lags) → Source + chat slice → process_source (Claude sees CHAT EXPLODED tags) | ✅ |
 | Guards | max parallel recordings, min free disk, min spike score, max clips/hour/stream | ✅ |
-| Full VOD after stream | `samclips live to-source <session>` joins pieces + chat → long-video flow | ✅ |
+| Full VOD after stream | `samclips live to-source <session>` joins pieces + chat → long-video flow | ✅ tested: 30-min Jynxzi recording, 4,744 chat msgs → 3 spikes → 2 clips (42 s, 32 s) + 3 candidates |
+| Live test 1 (old code) | 3 Twitch streams × 30 min: 14.7k chat msgs, 14 spikes, 13 jobs; clips 8–25 s, one scored 55; 5.8 GB raw | found: short clips, weak clip, no-moment retries, disk use |
+| Live test 2 (fixes) | 3 streams × 15 min, 1-min pieces, 3-min buffer: 9 clips 19–48 s, scores 78–92; rolling buffer deleting pieces every scan; facecam reused per channel; <1 MB left per session after end | ✅ |
+| Rolling buffer | keep last `LIVE_BUFFER_MIN` (30) min of raw pieces while recording unless `LIVE_KEEP_RECORDINGS=true`; emergency stop below half the min free disk | ✅ |
 | Still open | Kick chat (Centrifugo), audio-only spikes for chat-less streams, discovery ("who's live in GTA 6"), Twitch VOD chat replay, auto-delete old recordings by age | todo |
 
 ### Phase 2 breakdown
@@ -550,4 +553,10 @@ cam appearing twice (gameplay crop avoids the cam corner); HUD cut off (`fit_blu
   is worth it. Best real fix = better sources (original VODs at 1440p/4K, Twitch source quality) and
   a smaller cam area on screen. Face-restoration (GFPGAN/CodeFormer) is a possible later experiment.
 - Removed by user request: zoom punches, generated boom/rewind SFX, white flash (defaults off).
+- Cold open only on clips ≥ 25 s with a teaser ≤ 20 % of the clip (user: short clips felt repeated).
+- YouTube bot wall (2026-11-20): one burst blocked this PC for ~3–5 h. We respect it: downloads pause
+  + retry (RateLimitedError), the indexer stops cleanly. No client-switching workarounds. Supported
+  fix = opt-in browser login (`SAMCLIPS_YTDLP_COOKIES_BROWSER`) + low request volume.
+- Edge cases tested (2026-11-20): vertical source, unicode/space file names, silent audio, 10-s video,
+  no audio track, missing file, unavailable YouTube video → all handled (clips / skipped / permanent fail).
 - (add new ideas here)

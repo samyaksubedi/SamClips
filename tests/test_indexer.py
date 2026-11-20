@@ -36,12 +36,20 @@ def test_groups_split_viral_and_normal() -> None:
     assert [c.id for c in viral] == ["50"] and len(normal) == 3 and all(c.group == "normal" for c in normal)
 
 
-def test_pick_for_details_stays_in_budget() -> None:
-    """Only `max_details` videos get a detail request: half top-viewed, half around the median."""
-    entries = [(f"v{i}", i * 1000) for i in range(100)]  # v99 has the most views
+def test_pick_for_details_keeps_recent_first_order() -> None:
+    """Only `max_details` lookups, in listing order (Shorts tab = newest first), not by views."""
+    entries = [(f"v{i}", (100 - i) * 1000 if i % 2 else 10) for i in range(100)]
     picked = pick_for_details(entries, max_details=10)
-    assert len(picked) == 10 and len(set(picked)) == 10
-    assert "v99" in picked and "v50" in picked and "v0" not in picked
+    assert picked == [f"v{i}" for i in range(10)]
+
+
+def test_interleave_mixes_creator_and_fan_clips() -> None:
+    """Lookups alternate between the creator's Shorts tab and search results (fan channels)."""
+    from samclips.services.indexer.collect import interleave
+
+    tab = [("t0", 1), ("t1", 1), ("t2", 1)]
+    search = [("s0", 1)]
+    assert [vid for vid, _ in interleave([tab, search])] == ["t0", "s0", "t1", "t2"]
 
 
 def test_aggregate_compares_groups() -> None:

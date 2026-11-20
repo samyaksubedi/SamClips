@@ -105,9 +105,12 @@ def _run(
         len(normal),
         len(scored),
     )
-    if len(viral) < 3 or len(normal) < 3:
+    # Stop BEFORE downloading if the groups can't reach the minimum (otherwise every download is
+    # wasted and nothing gets saved). Found in a real run: 5 viral / 9 normal from 19 recent Shorts.
+    if len(viral) < MIN_PER_GROUP or len(normal) < MIN_PER_GROUP:
         raise RuntimeError(
-            f"Not enough data (viral={len(viral)}, normal={len(normal)}); try a wider query or more days"
+            f"Not enough data (viral={len(viral)}, normal={len(normal)}, need {MIN_PER_GROUP} each) — "
+            "nothing downloaded. Try more --days or a broader --query."
         )
 
     # --- 3. Download + measure each selected Short ---
@@ -151,6 +154,11 @@ def _run(
 
     # Clip length range goes into the layer too (the pipeline uses it when picking moments)
     layer = out["layer"]
+    # Guard: a learned layer may restyle captions/hook, but never switch them OFF. Clip accounts
+    # need captions + a hook text (campaigns expect them), even when the creator's own edited
+    # uploads use neither. Real run: Speed's own Shorts (no captions) taught "captions off".
+    layer.setdefault("captions", {})["mode"] = "word_by_word"
+    layer.setdefault("hook", {})["show"] = True
     lengths = sorted(out.get("target_clip_seconds") or [])
     if len(lengths) == 2 and 5 <= lengths[0] < lengths[1] <= 90:
         layer["clip_min_sec"], layer["clip_max_sec"] = lengths

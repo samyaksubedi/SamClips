@@ -131,7 +131,9 @@ def list_entries(channel: str | None, query: str | None, per_source: int = 60) -
     if query:
         urls.append(f"ytsearch{per_source}:{query} shorts")
 
-    entries: dict[str, int] = {}
+    # One list per source, each in its own order (Shorts tab = newest first; search = relevance)
+    lists: list[list[tuple[str, int]]] = []
+    seen: set[str] = set()
     with _ydl({"extract_flat": True, "playlistend": per_source}) as ydl:
         for url in urls:
             try:
@@ -141,27 +143,42 @@ def list_entries(channel: str | None, query: str | None, per_source: int = 60) -
                     raise YouTubeBlocked(str(exc)) from exc
                 log.warning("Could not list %s: %s", url, exc)
                 continue
+            items = []
             for entry in info.get("entries") or []:
-                if entry and entry.get("id") and entry["id"] not in entries:
-                    entries[entry["id"]] = int(entry.get("view_count") or 0)
-    log.info("Listed %d videos", len(entries))
-    return list(entries.items())
+                if entry and entry.get("id") and entry["id"] not in seen:
+                    seen.add(entry["id"])
+                    items.append((entry["id"], int(entry.get("view_count") or 0)))
+            lists.append(items)
+    merged = interleave(lists)
+    log.info("Listed %d videos", len(merged))
+    return merged
+
+
+def interleave(lists: list[list[tuple[str, int]]]) -> list[tuple[str, int]]:
+    """
+    Alternate between sources: tab[0], search[0], tab[1], search[1], ...
+    So a limited lookup budget covers BOTH the creator's own uploads and fan clip channels.
+    (Real run: taking the Shorts tab first used all 45 lookups on the creator's own channel,
+    whose uploads have no captions — and the learned style wrongly said "captions off".)
+    """
+    merged: list[tuple[str, int]] = []
+    for i in range(max((len(x) for x in lists), default=0)):
+        for items in lists:
+            if i < len(items):
+                merged.append(items[i])
+    return merged
 
 
 def pick_for_details(entries: list[tuple[str, int]], max_details: int) -> list[str]:
     """
     Choose which listed videos get a detail request (keeps the request budget small).
 
-    Half from the most-viewed (likely viral), half from around the median (the 'normal'
-    comparison group), so both groups can still be filled after scoring.
+    Keeps LISTING ORDER (already interleaved: newest creator Shorts ↔ top search results).
+    Picking by most views instead wasted lookups — on a big channel the most-viewed Shorts are
+    mostly OLD and get dropped by the date filter (real run: only 19 of 43 were recent).
+    Viral vs normal is decided afterwards, relative to each channel's own recent clips.
     """
-    if len(entries) <= max_details:
-        return [vid for vid, _ in entries]
-    by_views = sorted(entries, key=lambda e: e[1], reverse=True)
-    top = by_views[: max_details // 2]
-    mid_start = len(by_views) // 2 - (max_details - len(top)) // 2
-    middle = by_views[max(len(top), mid_start) :][: max_details - len(top)]
-    return [vid for vid, _ in top + middle]
+    return [vid for vid, _ in entries[:max_details]]
 
 
 def fetch_details(ids: list[str]) -> tuple[list[Candidate], dict[str, dict]]:
