@@ -135,6 +135,8 @@ export type Campaign = {
   fee: number
   title: string
   creator: string | null
+  /** matched creator (links to /creators/<slug>) */
+  creator_slug: string | null
   organizer: string | null
   kind: 'clipping' | 'logo' | 'music' | 'ugc' | 'other'
   pay_model: 'cpm' | 'pool' | 'per_post' | 'other'
@@ -151,9 +153,16 @@ export type Campaign = {
   age_text: string | null
   score: number
   score_why: string
+  /** we joined it on the site */
+  joined: boolean
+  /** its rules were read (brief saved) */
+  has_rules: boolean
   first_seen: string
   last_seen: string
 }
+
+/** One campaign + its rules, for the campaign page (GET /api/campaigns/<id>) */
+export type CampaignDetail = Campaign & { brief: CampaignBrief['brief']; brief_at: string | null }
 
 /** A creator/streamer we clip, with their numbers (GET /api/creators) */
 export type Creator = {
@@ -172,7 +181,7 @@ export type Creator = {
   approval_rate: number | null
   videos: number
   campaigns: number
-  best_campaign: { title: string; pay: string; score: number } | null
+  best_campaign: { title: string; pay: string; score: number; image: string | null } | null
   reject_reasons: { reason: string; count: number }[]
   posted: number
   views: number
@@ -291,6 +300,7 @@ export const api = {
   jobs: () => request<Job[]>('/api/jobs'),
   campaigns: (creator?: string) => request<Campaign[]>(`/api/campaigns${creator ? `?creator=${encodeURIComponent(creator)}` : ''}`),
   creators: () => request<Creator[]>('/api/creators'),
+  campaign: (id: number) => request<CampaignDetail>(`/api/campaigns/${id}`),
   campaignBrief: (id: number) => request<CampaignBrief>(`/api/campaigns/${id}/brief`),
   campaignAction: (id: number, action: 'rules' | 'join' | 'clips') => post<{ job_id: number }>(`/api/campaigns/${id}/${action}`),
   channels: () => request<Channel[]>('/api/channels'),

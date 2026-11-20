@@ -1,6 +1,7 @@
 // App.tsx — routes: which page shows for which URL, all inside the app shell (sidebar + top bar).
 import { Route, Routes } from 'react-router'
 import { AppShell } from '@/components/layout/AppShell'
+import { CampaignPage } from '@/pages/CampaignDetail'
 import { CampaignsPage } from '@/pages/Campaigns'
 import { CreatorPage } from '@/pages/CreatorDetail'
 import { CreatorsPage } from '@/pages/Creators'
@@ -23,6 +24,7 @@ export default function App() {
         <Route path="/creators" element={<CreatorsPage />} />
         <Route path="/creators/:slug" element={<CreatorPage />} />
         <Route path="/campaigns" element={<CampaignsPage />} />
+        <Route path="/campaigns/:id" element={<CampaignPage />} />
         <Route path="/posting" element={<PostingPage />} />
         <Route path="/jobs" element={<JobsPage />} />
         <Route path="/styles" element={<StylesPage />} />

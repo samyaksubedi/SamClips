@@ -1,39 +1,114 @@
-// pages/Campaigns.tsx — Campaign Scout: clipping campaigns from all logged-in sites, best fit first.
-// Data: GET /api/campaigns (scored 0–100: niche fit, kind, pay after the site's fee, budget left,
-// freshness; gambling hidden). "Scan now" queues a scan in the worker (hub bot browser).
-import { ExternalLink, FileText, RefreshCw } from 'lucide-react'
-import { useMemo, useState } from 'react'
+// pages/Campaigns.tsx — Campaign Scout as a discover feed: a banner carousel of the 3 best campaigns,
+// then one sideways-scrolling row per theme ("GTA 6 campaigns · 25 live, $94K left", Streamer clipping, Music, Brand & UGC).
+// Data: GET /api/campaigns (scored 0–100, gambling hidden). "Scan now" queues a scan in the worker.
+// With `creator` (Creator page → Campaigns tab) it's just that creator's cards.
+import { ArrowLeft, ArrowRight, RefreshCw, Search } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router'
 import { toast } from 'sonner'
-import { CampaignSheet } from '@/components/CampaignSheet'
-import { Badge } from '@/components/ui/badge'
+import { CampaignCard } from '@/components/campaign/CampaignCard'
+import { CampaignImage, Chip, PlatformIcons, SiteMark, moneyLeft, payText } from '@/components/campaign/bits'
+import { CreatorAvatar } from '@/components/CreatorAvatar'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { Skeleton } from '@/components/ui/skeleton'
 import { useCampaigns, useScanCampaigns } from '@/hooks/queries'
 import type { Campaign } from '@/lib/api'
-import { ago, compact } from '@/lib/format'
+import { compact } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
-/** "$10K pool" or "$2/1K" (+ how much budget is left) */
-function pay(c: Campaign): { main: string; sub: string } {
-  const main =
-    c.pay_model === 'pool' && c.pool_usd
-      ? `$${compact(c.pool_usd)} pool`
-      : c.rate_per_1k
-        ? `$${c.rate_per_1k}/1K`
-        : '—'
-  const left = c.budget_usd ? `$${compact(Math.max(0, c.budget_usd - (c.spent_usd ?? 0)))} of $${compact(c.budget_usd)} left` : ''
-  const fee = c.fee ? `${Math.round(c.fee * 100)}% fee` : 'no fee'
-  return { main, sub: [left, fee].filter(Boolean).join(' · ') }
+/** Responsive card grid */
+const GRID = 'grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
+
+/** Big banner carousel of the best campaigns (auto-advances every 7 s, arrows + dots) */
+function Hero({ items }: { items: Campaign[] }) {
+  const [i, setI] = useState(0)
+  useEffect(() => {
+    if (items.length < 2) return
+    const t = setInterval(() => setI((x) => (x + 1) % items.length), 7000)
+    return () => clearInterval(t)
+  }, [items.length])
+  const c = items[i % items.length]
+  if (!c) return null
+  return (
+    <section className="relative h-[260px] overflow-hidden rounded-3xl md:h-[320px]">
+      <CampaignImage c={c} />
+      {/* Darken the bottom so the white text reads on any picture */}
+      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-transparent" />
+      <div className="absolute inset-x-0 bottom-0 flex flex-wrap items-end justify-between gap-4 p-5 md:p-7">
+        <div className="min-w-0 text-white">
+          <span className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-1 text-xs font-medium backdrop-blur">
+            <SiteMark name={c.site_name} className="size-4" /> {c.organizer || c.site_name}
+          </span>
+          <h2 className="line-clamp-2 max-w-2xl text-2xl font-semibold tracking-tight md:text-3xl">{c.title}</h2>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-white/85">
+            <span className="font-semibold text-white">{payText(c)}</span>
+            {moneyLeft(c) > 0 && <span>· ${compact(moneyLeft(c))} left</span>}
+            <PlatformIcons platforms={c.platforms} className="ml-1" />
+          </div>
+        </div>
+        <Button asChild className="rounded-full bg-white/90 text-neutral-900 hover:bg-white">
+          <Link to={`/campaigns/${c.id}`}>View campaign</Link>
+        </Button>
+      </div>
+      {/* Dots + arrows */}
+      {items.length > 1 && (
+        <div className="absolute top-4 right-4 flex items-center gap-1.5 rounded-full bg-white/90 px-2 py-1.5">
+          {items.map((x, k) => (
+            <button
+              key={x.id}
+              aria-label={`Show campaign ${k + 1}`}
+              onClick={() => setI(k)}
+              className={cn('h-1.5 rounded-full transition-all', k === i ? 'w-5 bg-neutral-900' : 'w-1.5 bg-neutral-400')}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
+// Feed themes, in order; each campaign goes in the first theme it matches
+const THEMES: { key: string; title: string; test: (c: Campaign) => boolean }[] = [
+  { key: 'gta', title: 'GTA 6 campaigns', test: (c) => /gta|grand theft/i.test([c.title, ...c.tags].join(' ')) },
+  { key: 'stream', title: 'Streamer clipping', test: (c) => c.kind === 'clipping' },
+  { key: 'music', title: 'Music campaigns', test: (c) => c.kind === 'music' },
+  { key: 'brand', title: 'Brand & UGC', test: () => true },
+]
+
+/** "GTA 6 campaigns · 25 live, $94K left" + a row of cards (scrolls sideways, arrows on wide screens) */
+function ThemeRow({ name, slug, items }: { name: string; slug: string | null; items: Campaign[] }) {
+  const left = items.reduce((a, c) => a + moneyLeft(c), 0)
+  const id = `row-${slug ?? name}`
+  const scroll = (dir: number) => document.getElementById(id)?.scrollBy({ left: dir * 340, behavior: 'smooth' })
+  return (
+    <section className="grid gap-3">
+      <div className="flex items-center gap-3">
+        {slug && <CreatorAvatar name={name} src={`/avatars/${slug}.jpg`} className="size-9" />}
+        <div className="min-w-0">
+          <h2 className="truncate text-lg font-semibold tracking-tight">
+            {slug ? <Link to={`/creators/${slug}`} className="hover:underline">{name}</Link> : name}
+          </h2>
+          <p className="text-muted-foreground text-sm">
+            {items.length} live{left > 0 && `, $${compact(left)} left`}
+          </p>
+        </div>
+        <div className="ml-auto hidden gap-1.5 md:flex">
+          <Button size="icon" variant="secondary" className="size-8 rounded-full" onClick={() => scroll(-1)} aria-label="Scroll left"><ArrowLeft /></Button>
+          <Button size="icon" variant="secondary" className="size-8 rounded-full" onClick={() => scroll(1)} aria-label="Scroll right"><ArrowRight /></Button>
+        </div>
+      </div>
+      <div id={id} className="-mx-1 flex snap-x gap-4 overflow-x-auto px-1 pb-2 [scrollbar-width:none]">
+        {items.map((c) => <CampaignCard key={c.id} c={c} className="w-[300px] shrink-0 snap-start" />)}
+      </div>
+    </section>
+  )
 }
 
 /** All campaigns; with `creator` only that creator's (Creator page → Campaigns tab, no toolbar) */
 export function CampaignsPage({ creator }: { creator?: string } = {}) {
   const { data, isLoading } = useCampaigns(creator)
   const scan = useScanCampaigns()
-  // Campaign whose rules panel is open
-  const [openId, setOpenId] = useState<number | null>(null)
   // Filters: site + free-text search over title / creator / tags
   const [site, setSite] = useState('all')
   const [q, setQ] = useState('')
@@ -47,6 +122,15 @@ export function CampaignsPage({ creator }: { creator?: string } = {}) {
         (!needle || [c.title, c.creator ?? '', c.organizer ?? '', ...c.tags].join(' ').toLowerCase().includes(needle)),
     )
   }, [data, site, q])
+  const filtering = site !== 'all' || q.trim() !== ''
+
+  // Feed layout: one row per theme (rows keep the best-score-first order from the API)
+  const groups = useMemo(() => {
+    const by = new Map<string, Campaign[]>(THEMES.map((t) => [t.key, []]))
+    for (const c of rows) by.get(THEMES.find((t) => t.test(c))!.key)!.push(c)
+    return THEMES.map((t) => ({ ...t, items: by.get(t.key)! })).filter((g) => g.items.length)
+  }, [rows])
+  const hero = useMemo(() => (data ?? []).filter((c) => c.image && c.status === 'open').slice(0, 3), [data])
 
   async function scanNow() {
     try {
@@ -57,93 +141,62 @@ export function CampaignsPage({ creator }: { creator?: string } = {}) {
     }
   }
 
+  // Creator page tab: plain grid
+  if (creator) {
+    return (
+      <div className={GRID}>
+        {rows.map((c) => <CampaignCard key={c.id} c={c} />)}
+        {!isLoading && rows.length === 0 && <p className="text-muted-foreground text-sm">No open campaigns for this creator right now.</p>}
+      </div>
+    )
+  }
+
   return (
-    <div className={creator ? 'grid gap-4' : 'mx-auto grid max-w-7xl gap-4'}>
-      {/* Toolbar: search, site filter, scan (main page only) */}
-      <div className={creator ? 'hidden' : 'flex flex-wrap items-center gap-2'}>
-        <Input className="max-w-xs" placeholder="Search: gta, speed, kai…" value={q} onChange={(e) => setQ(e.target.value)} />
-        <ToggleGroup type="single" variant="outline" size="sm" value={site} onValueChange={(v) => setSite(v || 'all')}>
-          <ToggleGroupItem value="all">All</ToggleGroupItem>
-          {sites.map((s) => (
-            <ToggleGroupItem key={s} value={s}>
-              {s}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-        <Button size="sm" variant="outline" className="ml-auto" onClick={scanNow} disabled={scan.isPending}>
+    <div className="mx-auto grid max-w-7xl gap-8 pt-2">
+      {isLoading ? <Skeleton className="h-[320px] rounded-3xl" /> : !filtering && <Hero items={hero} />}
+
+      {/* Toolbar: search, site pills, scan */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative w-full max-w-xs">
+          <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2" />
+          <Input className="bg-card rounded-full pl-9" placeholder="Search: gta, speed, kai…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search campaigns" />
+        </div>
+        {['all', ...sites].map((s) => (
+          <button
+            key={s}
+            onClick={() => setSite(s)}
+            className={cn(
+              'rounded-full border px-3 py-1.5 text-sm transition-colors',
+              site === s ? 'bg-foreground text-background border-transparent' : 'bg-card hover:bg-muted',
+            )}
+          >
+            {s === 'all' ? 'All sites' : s}
+          </button>
+        ))}
+        <Button size="sm" variant="secondary" className="ml-auto rounded-full" onClick={scanNow} disabled={scan.isPending}>
           <RefreshCw /> Scan now
         </Button>
       </div>
-      <p className={creator ? 'hidden' : 'text-muted-foreground text-sm'}>
-        Scanned automatically every 3 hours. Score = fit with your niches + type + pay after fees + budget left + freshness. Gambling is hidden.
-      </p>
 
-      <Card className="py-0">
-        <CardContent className="px-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="pl-4 text-right">Score</TableHead>
-                <TableHead>Campaign</TableHead>
-                <TableHead>Pay</TableHead>
-                <TableHead>Type</TableHead>
-                <TableHead>Site</TableHead>
-                <TableHead>Seen</TableHead>
-                <TableHead className="pr-4" />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map((c) => {
-                const p = pay(c)
-                return (
-                  <TableRow key={c.id}>
-                    <TableCell className="pl-4 text-right font-semibold tabular-nums" title={c.score_why}>
-                      {Math.round(c.score)}
-                    </TableCell>
-                    <TableCell className="max-w-[460px]">
-                      <div className="flex items-center gap-3">
-                      {c.image ? (
-                        <img src={c.image} alt="" loading="lazy" className="bg-muted size-10 shrink-0 rounded-md object-cover" />
-                      ) : (
-                        <div className="bg-muted size-10 shrink-0 rounded-md" />
-                      )}
-                      <div className="min-w-0">
-                      <a href={c.url ?? '#'} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium hover:underline">
-                        <span className="truncate">{c.title}</span>
-                        <ExternalLink className="text-muted-foreground size-3 shrink-0" />
-                      </a>
-                      <div className="text-muted-foreground truncate text-xs">
-                        {[c.creator, c.organizer].filter(Boolean).join(' · ')}
-                        {c.status !== 'open' && <Badge variant="outline" className="ml-2">{c.status}</Badge>}
-                      </div>
-                      </div>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <div className="font-medium tabular-nums">{p.main}</div>
-                      <div className="text-muted-foreground text-xs">{p.sub}</div>
-                    </TableCell>
-                    <TableCell><Badge variant="secondary">{c.kind}</Badge></TableCell>
-                    <TableCell className="text-sm">{c.site_name}</TableCell>
-                    <TableCell className="text-muted-foreground text-sm">{c.age_text ?? ago(c.first_seen)}</TableCell>
-                    <TableCell className="pr-4 text-right">
-                      <Button size="sm" variant="ghost" onClick={() => setOpenId(c.id)}><FileText /> Rules</Button>
-                    </TableCell>
-                  </TableRow>
-                )
-              })}
-              {!isLoading && rows.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={7} className="text-muted-foreground py-8 text-center">
-                    No campaigns yet — press “Scan now” (the hub browser must be logged in).
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
-      <CampaignSheet id={openId} onClose={() => setOpenId(null)} />
+      {isLoading ? (
+        <div className={GRID}>{Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="h-64 rounded-2xl" />)}</div>
+      ) : rows.length === 0 ? (
+        <p className="text-muted-foreground py-10 text-center text-sm">
+          {filtering ? 'Nothing matches that search.' : 'No campaigns yet — press “Scan now” (the hub browser must be logged in).'}
+        </p>
+      ) : filtering ? (
+        <div className={GRID}>{rows.map((c) => <CampaignCard key={c.id} c={c} />)}</div>
+      ) : (
+        <>
+          {groups.map((g) => (
+            <ThemeRow key={g.key} name={g.title} slug={null} items={g.items} />
+          ))}
+        </>
+      )}
+
+      <p className="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">
+        <Chip>Scanned every 3 h</Chip> Score = niche fit + type + pay after fees + budget left + freshness. Gambling is hidden.
+      </p>
     </div>
   )
 }
