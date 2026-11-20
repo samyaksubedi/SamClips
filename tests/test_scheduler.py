@@ -1,0 +1,115 @@
+"""
+tests/test_scheduler.py — approve → scheduled posts, posting limits, duplicate guard (throw-away DB).
+"""
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from samclips import config
+from samclips.core import db
+from samclips.core.models import Account, Campaign, Channel, Clip, Moment
+from samclips.services import pipeline
+from samclips.services.posting import scheduler
+
+
+@pytest.fixture
+def setup(tmp_path, monkeypatch):  # noqa: ANN001, ANN201
+    """Temp DB with channel 'GTA' (TikTok + YouTube accounts) and a video with 3 approved clips."""
+    monkeypatch.setenv("SAMCLIPS_DATA_DIR", str(tmp_path))
+    config.get_settings.cache_clear()
+    monkeypatch.setattr(db, "_engine", None)
+    monkeypatch.setattr(db, "_SessionLocal", None)
+    db.init_db()
+    sid = pipeline.create_source("v.mp4", 1, {})
+    with db.session_scope() as s:
+        ch = Channel(slug="gta", name="GTA 6 Moments", posts_per_day=4, min_gap_min=90, window_start=0, window_end=24)
+        s.add(ch)
+        s.flush()
+        s.add_all([Account(channel_id=ch.id, platform="tiktok", handle="@t", status="active"),
+                   Account(channel_id=ch.id, platform="youtube", handle="@y", status="active")])  # fmt: skip
+        clips = []
+        for a, b in ((0, 30), (5, 32), (100, 130)):  # clip 2 overlaps clip 1 (same moment)
+            m = Moment(source_id=sid, start_sec=a, end_sec=b, caption="Speed loses it", hashtags=["gta6"])
+            s.add(m)
+            s.flush()
+            c = Clip(moment_id=m.id, status="approved")
+            s.add(c)
+            s.flush()
+            clips.append(c.id)
+        channel_id = ch.id
+    yield {"source": sid, "channel": channel_id, "clips": clips}
+    db.get_engine().dispose()
+    config.get_settings.cache_clear()
+
+
+NOW = datetime(2026, 11, 21, 12, 0, tzinfo=UTC)
+
+
+def test_one_post_per_account_with_caption(setup) -> None:  # noqa: ANN001
+    """Approved clip → a scheduled post on TikTok and on YouTube, caption + hashtags included."""
+    posts = scheduler.schedule_clip(setup["clips"][0], setup["channel"], now=NOW)
+    assert sorted(p.platform for p in posts) == ["tiktok", "youtube"]
+    assert all(p.status == "scheduled" and p.scheduled_at > NOW for p in posts)
+    assert posts[0].caption == "Speed loses it\n\n#gta6"
+
+
+def test_same_clip_or_same_moment_is_blocked(setup) -> None:  # noqa: ANN001
+    """Posting the clip again, or another clip of the same moment, is blocked per platform."""
+    scheduler.schedule_clip(setup["clips"][0], setup["channel"], now=NOW)
+    again = scheduler.schedule_clip(setup["clips"][0], setup["channel"], now=NOW)
+    assert {p.status for p in again} == {"blocked"} and "already on" in again[0].error
+    overlap = scheduler.schedule_clip(setup["clips"][1], setup["channel"], now=NOW)
+    assert {p.status for p in overlap} == {"blocked"} and "same moment" in overlap[0].error
+
+
+def test_posts_on_one_account_keep_their_gap(setup) -> None:  # noqa: ANN001
+    """Two different clips on the same account are at least min_gap_min (90 min) apart."""
+    first = scheduler.schedule_clip(setup["clips"][0], setup["channel"], now=NOW)
+    second = scheduler.schedule_clip(setup["clips"][2], setup["channel"], now=NOW)
+    t1 = next(p.scheduled_at for p in first if p.platform == "tiktok")
+    t2 = next(p.scheduled_at for p in second if p.platform == "tiktok")
+    assert abs(t2 - t1) >= timedelta(minutes=90)
+
+
+def test_unapproved_clip_is_blocked(setup) -> None:  # noqa: ANN001
+    """Only approved clips are posted."""
+    with db.session_scope() as s:
+        s.get(Clip, setup["clips"][2]).status = "pending_review"
+    posts = scheduler.schedule_clip(setup["clips"][2], setup["channel"], now=NOW)
+    assert {p.status for p in posts} == {"blocked"}
+
+
+def test_campaign_platforms_limit_the_accounts(setup) -> None:  # noqa: ANN001
+    """A campaign that only allows TikTok → no YouTube post."""
+    with db.session_scope() as s:
+        camp = Campaign(site="contentrewards", key="k", title="x", brief={"platforms": ["TikTok"]})
+        s.add(camp)
+        s.flush()
+        cid = camp.id
+    pipeline.save_options(setup["source"], {"campaign_id": cid})
+    posts = scheduler.schedule_clip(setup["clips"][2], setup["channel"], now=NOW)
+    assert [p.platform for p in posts] == ["tiktok"] and posts[0].campaign_id == cid
+
+
+def test_warming_accounts_post_at_most_two_a_day(setup) -> None:  # noqa: ANN001
+    """New (warming) accounts: the 3rd clip of the day moves to the next day."""
+    with db.session_scope() as s:
+        for acc in s.query(Account).all():
+            acc.status = "warming"
+        # Two more approved clips far apart in the video (no same-moment blocking)
+        sid = setup["source"]
+        extra = []
+        for a in (300, 600):
+            m = Moment(source_id=sid, start_sec=a, end_sec=a + 30)
+            s.add(m)
+            s.flush()
+            c = Clip(moment_id=m.id, status="approved")
+            s.add(c)
+            s.flush()
+            extra.append(c.id)
+    days = set()
+    for cid in [setup["clips"][0], setup["clips"][2], *extra]:
+        tt = next(p for p in scheduler.schedule_clip(cid, setup["channel"], now=NOW) if p.platform == "tiktok")
+        days.add(tt.scheduled_at.astimezone().date())
+    assert len(days) >= 2  # 4 clips at 2/day → at least 2 different days

@@ -1,0 +1,194 @@
+"""
+posting/scheduler.py — approved clip → scheduled posts on a channel's accounts (PLAN Phase 6c).
+
+    schedule_clip(clip_id, channel_id)   one Post per account (platforms the campaign allows),
+                                         each at its account's next free slot, after the
+                                         duplicate guard (Uniqueness Ledger, PLAN 4.4)
+    on_approved(clip_id)                 called when a clip is approved: 1 channel → schedule now;
+                                         several → the caller asks which (Telegram buttons)
+
+Slots per account: inside the channel's posting hours (local time), at most `posts_per_day`
+(warming accounts: 2), at least `min_gap_min` apart, plus a random 0–15 min offset so the
+times don't look machine-made.
+"""
+
+import logging
+import random
+import re
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import select
+
+from samclips.core.db import session_scope
+from samclips.core.models import Account, Campaign, Channel, Clip, Moment, Post
+
+log = logging.getLogger(__name__)
+
+WARMING_PER_DAY = 2  # new accounts post slowly at first
+ACTIVE_STATUSES = ("scheduled", "posting", "posted")  # posts that count for limits + duplicates
+JITTER_MIN = 15
+
+
+class Blocked(Exception):
+    """The duplicate guard refused this post (the reason is the message)."""
+
+
+def on_approved(clip_id: int) -> list[Post] | None:
+    """Clip approved → schedule it if there's exactly one channel; None = caller must ask which one."""
+    with session_scope() as s:
+        channels = s.scalars(select(Channel).where(Channel.enabled.is_(True))).all()
+        ids = [c.id for c in channels]
+    if not ids:
+        return []  # no channels yet → nothing to schedule (approve still works as before)
+    if len(ids) == 1:
+        return schedule_clip(clip_id, ids[0])
+    return None
+
+
+def schedule_clip(clip_id: int, channel_id: int, now: datetime | None = None) -> list[Post]:
+    """Create one scheduled Post per suitable account of the channel. Blocked ones get status 'blocked'."""
+    from samclips.services.pipeline import load_options
+
+    now = now or datetime.now(UTC)
+    with session_scope() as s:
+        clip = s.get(Clip, clip_id)
+        if clip is None:
+            raise ValueError(f"Clip {clip_id} not found")
+        moment = s.get(Moment, clip.moment_id)
+        channel = s.get(Channel, channel_id)
+        accounts = s.scalars(
+            select(Account).where(Account.channel_id == channel_id, Account.status.in_(("warming", "active")))
+        ).all()
+        campaign_id = load_options(moment.source_id).get("campaign_id")
+        allowed = _allowed_platforms(s, campaign_id)
+        caption = _post_text(moment)
+        created: list[Post] = []
+        for acc in accounts:
+            if allowed and acc.platform not in allowed:
+                continue
+            post = Post(clip_id=clip_id, account_id=acc.id, platform=acc.platform, campaign_id=campaign_id,
+                        caption=caption, scheduled_at=now)  # fmt: skip
+            try:
+                _guard(s, clip, moment, acc.platform, campaign_id)
+                post.scheduled_at = _next_slot(s, acc, channel, now)
+            except Blocked as exc:
+                post.status, post.error = "blocked", str(exc)
+            s.add(post)
+            created.append(post)
+        s.flush()
+        s.expunge_all()
+    for p in created:
+        log.info("Clip #%d → %s %s (%s)", clip_id, p.platform, p.status, p.error or p.scheduled_at.isoformat())
+    return created
+
+
+def cancel(post_id: int) -> None:
+    """Cancel a scheduled post."""
+    with session_scope() as s:
+        post = s.get(Post, post_id)
+        if post and post.status == "scheduled":
+            post.status = "cancelled"
+
+
+# ---------------------------------------------------------------- duplicate guard (Uniqueness Ledger)
+
+
+def _guard(s, clip: Clip, moment: Moment, platform: str, campaign_id: int | None) -> None:  # noqa: ANN001
+    """Raise Blocked if this post would duplicate something (see PLAN 4.4)."""
+    if clip.status != "approved":
+        raise Blocked("clip isn't approved")
+    # 1. This clip already on this platform (any of our accounts)
+    if s.scalar(select(Post.id).where(Post.clip_id == clip.id, Post.platform == platform,
+                                      Post.status.in_(ACTIVE_STATUSES))):  # fmt: skip
+        raise Blocked(f"this clip is already on {platform}")
+    # 2. The same moment (overlapping part of the same video) already on this platform
+    others = s.execute(
+        select(Moment.start_sec, Moment.end_sec)
+        .join(Clip, Clip.moment_id == Moment.id)
+        .join(Post, Post.clip_id == Clip.id)
+        .where(
+            Moment.source_id == moment.source_id,
+            Post.platform == platform,
+            Post.status.in_(ACTIVE_STATUSES),
+            Clip.id != clip.id,
+        )  # fmt: skip
+    ).all()
+    for a, b in others:
+        overlap = max(0.0, min(b, moment.end_sec) - max(a, moment.start_sec))
+        if overlap > 0.5 * (moment.end_sec - moment.start_sec):
+            raise Blocked(f"the same moment is already on {platform}")
+    # 3. One clip = one campaign (campaigns reject content reused from another campaign)
+    other_campaign = s.scalar(
+        select(Post.campaign_id).where(
+            Post.clip_id == clip.id,
+            Post.status.in_(ACTIVE_STATUSES),
+            Post.campaign_id.is_not(None),
+            Post.campaign_id != campaign_id,
+        )  # fmt: skip
+    )
+    if other_campaign:
+        raise Blocked(f"this clip is already used for campaign #{other_campaign}")
+
+
+# ---------------------------------------------------------------- slots
+
+
+def _next_slot(s, acc: Account, channel: Channel, now: datetime) -> datetime:  # noqa: ANN001
+    """The account's next free posting time (UTC), honouring hours, daily limit and spacing."""
+    per_day = WARMING_PER_DAY if acc.status == "warming" else channel.posts_per_day
+    gap = timedelta(minutes=channel.min_gap_min)
+    taken = sorted(
+        p for p in s.scalars(
+            select(Post.scheduled_at).where(Post.account_id == acc.id, Post.status.in_(ACTIVE_STATUSES))
+        ).all()
+    )  # fmt: skip
+    taken = [t.replace(tzinfo=UTC) if t.tzinfo is None else t for t in taken]
+    local_now = now.astimezone()  # the laptop's time zone = the posting-hours time zone
+    for day in range(14):
+        d = (local_now + timedelta(days=day)).date()
+        # Day start + N hours (so a window ending at 24 = midnight works)
+        midnight = datetime(d.year, d.month, d.day, tzinfo=local_now.tzinfo)
+        start = midnight + timedelta(hours=channel.window_start)
+        end = midnight + timedelta(hours=channel.window_end)
+        same_day = [t for t in taken if t.astimezone(local_now.tzinfo).date() == d]
+        if len(same_day) >= per_day:
+            continue
+        candidate = max(start, local_now + timedelta(minutes=5))
+        if same_day:
+            candidate = max(candidate, max(same_day) + gap)
+        # Also keep the gap to anything scheduled right after (posts added out of order)
+        while any(abs(t - candidate) < gap for t in taken):
+            candidate += timedelta(minutes=10)
+        candidate += timedelta(minutes=random.randint(0, JITTER_MIN))
+        if candidate < end:
+            return candidate.astimezone(UTC)
+    raise Blocked("no free slot in the next 14 days")
+
+
+# ---------------------------------------------------------------- helpers
+
+
+def _allowed_platforms(s, campaign_id: int | None) -> set[str]:  # noqa: ANN001
+    """Platforms the campaign allows, in our names (empty set = no restriction / no campaign)."""
+    if not campaign_id:
+        return set()
+    c = s.get(Campaign, int(campaign_id))
+    names = " ".join((c.brief or {}).get("platforms") or []).lower() if c else ""
+    if not names:
+        return set()
+    out = set()
+    if "tiktok" in names:
+        out.add("tiktok")
+    if "youtube" in names or "shorts" in names:
+        out.add("youtube")
+    if "instagram" in names or "reels" in names:
+        out.add("instagram")
+    if re.search(r"\bx\b|twitter", names):
+        out.add("x")
+    return out
+
+
+def _post_text(m: Moment) -> str:
+    """Caption + hashtags as posted."""
+    tags = " ".join(f"#{h.lstrip('#')}" for h in (m.hashtags or []))
+    return f"{m.caption}\n\n{tags}".strip()

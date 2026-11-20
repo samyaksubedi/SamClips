@@ -296,3 +296,25 @@ class Account(Base):
     # tiktok/instagram/x post through the channel's bot browser; youtube through the official API
     status: Mapped[str] = mapped_column(String(20), default="warming")  # warming | active | paused | logged_out
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class Post(Base):
+    """
+    One clip going out on one account (PLAN Phase 6c): scheduled → posting → posted (or failed /
+    cancelled / blocked by the duplicate guard). Its link is what gets submitted to the campaign.
+    """
+
+    __tablename__ = "posts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    clip_id: Mapped[int] = mapped_column(ForeignKey("clips.id", ondelete="CASCADE"))
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"))
+    platform: Mapped[str] = mapped_column(String(20))
+    campaign_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # campaign it's made for
+    status: Mapped[str] = mapped_column(String(20), default="scheduled")
+    scheduled_at: Mapped[datetime] = mapped_column()  # UTC
+    posted_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    post_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    caption: Mapped[str] = mapped_column(Text, default="")  # post text incl. hashtags
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)

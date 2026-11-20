@@ -723,7 +723,7 @@ Tracker: views (30 min → 3 h → daily), approval / rejection (+ reason), earn
 |---|---|---|
 | 6a | ✅ (part) Channel + Account tables, `samclips channel add/account/list`, `browser login <channel>`; todo: Post/Submission tables, dashboard Channels page | channel names + niches (start with ONE: e.g. "GTA 6 / streamer clips") |
 | 6b | ✅ (part) Brief reader (page + linked Google Docs rules → Claude checklist; tested on the Kai Cenat pool: #KAICENAT, no logos, 1K views/clip, 750K to qualify, footage links) + Join (clicks Join only on the user's tap); Telegram [📋 Read rules] [✅ Join] on campaign alerts; todo: dashboard buttons, sources from the brief → clips rendered to the brief | — |
-| 6c | Approve → schedule: Telegram channel picker, scheduler with windows/limits, Uniqueness Ledger | posting windows + daily limits |
+| 6c | ✅ Post table; scheduler (posting hours, per-day limit, warming accounts 2/day, ≥ min gap, random 0–15 min offset, campaign's platforms only); duplicate guard (same clip / same moment per platform, one clip = one campaign, approved only); approve on Telegram or dashboard → scheduled (several channels → Telegram channel picker) | posting windows + daily limits |
 | 6d | YouTube Shorts upload (API) | YouTube channel + Google Cloud project OAuth client (guided) |
 | 6e | TikTok web upload (dry-run first, then real) | TikTok account logged into the channel browser |
 | 6f | Instagram Reels (API, fallback web) | IG professional account (+ Facebook page for the API) |

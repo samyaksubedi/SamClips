@@ -30,6 +30,8 @@ from samclips.config import get_settings
 from samclips.core import ffmpeg
 from samclips.core.db import session_scope
 from samclips.core.models import Clip, Moment, Source
+from samclips.services.notify import messages
+from samclips.services.notify.telegram import notify
 
 log = logging.getLogger(__name__)
 
@@ -160,6 +162,19 @@ def _buttons(clip_id: int) -> dict:
     return {"inline_keyboard": rows}
 
 
+def _channel_buttons(clip_id: int) -> dict:
+    """'Post to which channel?' keyboard (shown after approving when there are several channels)."""
+    from sqlalchemy import select
+
+    from samclips.core.models import Channel
+
+    with session_scope() as s:
+        chans = s.scalars(select(Channel).where(Channel.enabled.is_(True))).all()
+        rows = [[{"text": f"📤 {c.name}", "callback_data": f"ps:{clip_id}:{c.id}"}] for c in chans]
+    rows.append([{"text": "Don't post", "callback_data": f"pn:{clip_id}"}])
+    return {"inline_keyboard": rows}
+
+
 def _reason_buttons(clip_id: int) -> dict:
     """The 'why reject?' keyboard."""
     rows = [[{"text": text, "callback_data": f"rj:{clip_id}:{code}"}] for code, text in REASONS.items()]
@@ -242,8 +257,27 @@ def handle_press(cq: dict) -> None:
 
     if action == "a":
         set_clip_status(clip_id, "approved")
-        _edit(msg, _caption(info, "✅ Approved"), None)
+        # Approved → schedule on the channel (one channel) or ask which channel (several)
+        from samclips.services.posting import scheduler
+
+        posts = scheduler.on_approved(clip_id)
+        if posts is None:
+            _edit(msg, _caption(info, "✅ Approved — post it to which channel?"), _channel_buttons(clip_id))
+        else:
+            _edit(msg, _caption(info, "✅ Approved" + (" · scheduled ↓" if posts else "")), None)
+            if posts:
+                notify(messages.scheduled(clip_id, posts))
         toast = "Approved"
+    elif action == "ps":  # channel picked after approving
+        from samclips.services.posting import scheduler
+
+        posts = scheduler.schedule_clip(clip_id, int(parts[2]))
+        _edit(msg, _caption(info, "✅ Approved · scheduled ↓"), None)
+        notify(messages.scheduled(clip_id, posts))
+        toast = "Scheduled"
+    elif action == "pn":  # approved, but don't post
+        _edit(msg, _caption(info, "✅ Approved · not posted"), None)
+        toast = "OK, not posting it"
     elif action == "r":
         _edit(msg, None, _reason_buttons(clip_id))  # ask why
         toast = "Why reject?"

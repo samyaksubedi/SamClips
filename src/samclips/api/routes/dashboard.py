@@ -317,9 +317,19 @@ def _set_status(clip_id: int, status: str, reason: str | None = None) -> None:
 
 @router.post("/clips/{clip_id}/approve")
 def approve(clip_id: int) -> dict:
-    """Approve a clip (Phase 6: this will also schedule posting)."""
+    """Approve a clip → schedule it on the channel (or ask which channel on Telegram)."""
+    from samclips.services.notify import messages, review_bot
+    from samclips.services.notify.telegram import notify
+    from samclips.services.posting import scheduler
+
     _set_status(clip_id, "approved")
-    return {"ok": True}
+    posts = scheduler.on_approved(clip_id)
+    if posts is None:  # several channels → the choice is made on Telegram
+        notify(messages.build("📤", f"Clip #{clip_id} approved — which channel?"),
+               buttons=review_bot._channel_buttons(clip_id)["inline_keyboard"])  # fmt: skip
+    elif posts:
+        notify(messages.scheduled(clip_id, posts))
+    return {"ok": True, "scheduled": len([p for p in posts or [] if p.status == "scheduled"])}
 
 
 @router.post("/clips/{clip_id}/reject")

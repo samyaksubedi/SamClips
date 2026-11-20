@@ -277,3 +277,23 @@ def campaign_brief(campaign_id: int, title: str, site_name: str, b: dict, joined
         ],
         sections=[("✅ Do", b.get("must_do") or []), ("🚫 Don't", b.get("must_not") or [])],
     )
+
+
+def scheduled(clip_id: int, posts: list) -> str:
+    """Where and when an approved clip will be posted (posts = Post rows)."""
+    lines = []
+    for p in posts:
+        if p.status == "blocked":
+            lines.append(("⛔", f"{p.platform}: not posted — {p.error}"))
+        else:
+            when = p.scheduled_at
+            when = when if when.tzinfo else when.replace(tzinfo=__import__("datetime").UTC)
+            lines.append(("📅", f"{p.platform}: {when.astimezone():%a %H:%M}"))
+    return build(
+        "🗓",
+        f"Clip #{clip_id} scheduled"
+        if any(p.status == "scheduled" for p in posts)
+        else f"Clip #{clip_id} not scheduled",
+        facts=lines or [("ℹ️", "No accounts on this channel yet")],
+        note="Posting starts once the accounts are connected (Phase 6).",
+    )
