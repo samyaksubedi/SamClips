@@ -112,6 +112,10 @@ class Watcher:
                 if deadline and time.time() > deadline:
                     break
                 self._check_channels()
+                # Heartbeat for Telegram /status ("live watcher running?")
+                from samclips.core import control
+
+                control.beat("live")
                 # Low-RAM alert (Telegram) about once a minute while recording
                 if self.active and time.time() - self.last_ram_check > 60:
                     self.last_ram_check = time.time()
@@ -202,6 +206,12 @@ class Watcher:
                 row.last_checked = datetime.now(UTC)
                 row.status = "live" if live else "idle"
             if live is None:
+                continue
+            # Paused from Telegram (/pause): no NEW recordings (running ones go on)
+            from samclips.core import control
+
+            if control.is_paused():
+                log.info("%s is live but SamClips is paused — not recording", channel.handle)
                 continue
             if len(self.active) >= self.settings.live_max_parallel:
                 log.info("%s is live but %d recordings are already running", channel.handle, len(self.active))

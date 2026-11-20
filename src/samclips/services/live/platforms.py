@@ -108,8 +108,21 @@ def check_live(channel: Channel, max_height: int = 1080) -> LiveInfo | None:
     """
     Is the channel live? If yes, return the stream details (incl. a recordable URL); else None.
     One yt-dlp request.
+
+    Twitch / Kick with developer-app credentials in .env (live/official_api.py): the official API
+    answers "is live?" first, so offline channels cost no yt-dlp call at all.
     """
     from yt_dlp import YoutubeDL
+
+    from samclips.services.live import official_api
+
+    # Official API first (Twitch/Kick, when set up): offline → done; API trouble (None) → yt-dlp decides
+    api_title = ""
+    if channel.platform in ("twitch", "kick"):
+        status = official_api.is_live(channel.platform, channel.handle)
+        if status is not None and not status.live:
+            return None
+        api_title = status.title if status else ""
 
     opts = {
         "quiet": True,
@@ -144,7 +157,7 @@ def check_live(channel: Channel, max_height: int = 1080) -> LiveInfo | None:
     if not urls:
         return None
     return LiveInfo(
-        title=info.get("title") or channel.handle,
+        title=info.get("title") or api_title or channel.handle,
         stream_urls=urls,
         webpage_url=info.get("webpage_url") or channel.live_url,
         video_id=str(info.get("id") or ""),

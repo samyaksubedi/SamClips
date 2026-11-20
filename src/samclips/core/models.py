@@ -323,6 +323,42 @@ class Post(Base):
     caption: Mapped[str] = mapped_column(Text, default="")  # post text incl. hashtags
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    # --- Latest numbers from the tracker (PLAN 6h, tracker/service.py); history in PostStat ---
+    views: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    likes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    comments: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    stats_at: Mapped[datetime | None] = mapped_column(nullable=True)  # when they were last read
+    stats_error: Mapped[str | None] = mapped_column(Text, nullable=True)  # why the last read failed
+
+
+class PostStat(Base):
+    """One reading of a post's numbers (views over time → charts, '24 h gain' in the daily summary)."""
+
+    __tablename__ = "post_stats"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    post_id: Mapped[int] = mapped_column(ForeignKey("posts.id", ondelete="CASCADE"), index=True)
+    views: Mapped[int] = mapped_column(Integer, default=0)
+    likes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    comments: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    taken_at: Mapped[datetime] = mapped_column(default=utcnow, index=True)
+
+
+class Payout(Base):
+    """
+    Money actually received from a clipping site (typed in by the user: dashboard or
+    `samclips earnings add`). Estimated earnings come from views × campaign rate (tracker/earnings.py).
+    """
+
+    __tablename__ = "payouts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    site: Mapped[str] = mapped_column(String(30))  # contentrewards | vyro | …
+    campaign_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    amount_usd: Mapped[float] = mapped_column(Float)
+    note: Mapped[str] = mapped_column(Text, default="")
+    paid_at: Mapped[datetime] = mapped_column(default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
 class Submission(Base):

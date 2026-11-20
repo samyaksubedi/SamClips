@@ -9,6 +9,8 @@ Results:
     dry_run    setting posting_dry_run=true: everything filled in, stopped before Share/Publish,
                screenshot to Telegram — nothing is published
     failed     reason saved + Telegram; a logged-out account is marked so nothing else posts to it
+
+Self-healing: see publish() — a changed page is repaired, proven by a dry run, then retried.
 """
 
 import logging
@@ -47,9 +49,71 @@ def publish_job(payload: dict) -> None:
     publish(int(payload["post_id"]))
 
 
-def publish(post_id: int, dry_run: bool | None = None) -> str | None:
-    """Publish one post now. Returns its URL (None for a dry run / failure)."""
+SCRIPT_OF = {"instagram": "instagram", "youtube": "youtube_studio"}  # healing script names per platform
+
+
+def publish(post_id: int, dry_run: bool | None = None, *, _healing_retry: bool = False) -> str | None:
+    """
+    Publish one post now. Returns its URL (None for a dry run / failure).
+
+    Self-healing (browser/healing.py): if a REAL post hits a changed page and Claude repairs the
+    missing element, the post stops before doing anything risky → a dry run of the same post checks
+    every step with the repair → only if it passes, the fix is confirmed and the real post retried.
+    """
+    from samclips.services.browser import healing
+
     dry = get_settings().posting_dry_run if dry_run is None else dry_run
+    try:
+        return _publish(post_id, dry)
+    except healing.Healed as h:
+        if _healing_retry:  # a second repair during the retry → give up (don't loop)
+            _fail_post(post_id, f"page changed again while retrying ({h})")
+            return None
+        log.warning("Post #%d: %s — checking with a dry run", post_id, h)
+        ok = _check_repair(post_id, h)
+        if not ok:
+            _fail_post(post_id, f"repaired '{h.key}' but the dry-run check failed — see the screenshot")
+            return None
+        facts = [
+            ("🔧", f"{h.script}: {h.key} → {h.selector}"),
+            ("🧪", "Dry run passed with the fix"),
+            ("📤", f"Retrying post #{post_id}"),
+        ]
+        notify(messages.build("🩹", "Fixed a changed page by itself", facts=facts))
+        return publish(post_id, dry_run=False, _healing_retry=True)
+
+
+def _check_repair(post_id: int, h) -> bool:  # noqa: ANN001 - healing.Healed
+    """Dry-run the post with the trial fix: passes → confirm the fix; fails → discard it."""
+    from samclips.services.browser import healing
+
+    try:
+        _publish(post_id, True, quiet=True)
+    except healing.Healed:
+        # More of the page changed: the next repair happened inside the dry run (live=False never
+        # raises Healed, so this can't really happen — kept as a safety net)
+        healing.discard_trials(h.script)
+        return False
+    with session_scope() as s:
+        ok = s.get(Post, post_id).status == "dry_run"
+    if ok:
+        healing.confirm(h.script)
+    else:
+        healing.discard_trials(h.script)
+    return ok
+
+
+def _fail_post(post_id: int, reason: str) -> None:
+    """Mark a post failed + tell the user."""
+    _finish(post_id, "failed", error=reason[:500])
+    notify(messages.build("❌", f"Post #{post_id} failed", facts=[("💬", reason[:250])]))
+
+
+def _publish(post_id: int, dry: bool, *, quiet: bool = False) -> str | None:
+    """One attempt (quiet = no Telegram for the dry-run result: used by the repair check)."""
+    from samclips.services.browser import healing
+
+    healing.take_repaired()  # start this attempt with an empty "repaired" list
     with session_scope() as s:
         post = s.get(Post, post_id)
         acc = s.get(Account, post.account_id)
@@ -72,9 +136,16 @@ def publish(post_id: int, dry_run: bool | None = None) -> str | None:
             raise PostError(f"posting to {job['platform']} isn't built yet")
     except DryRun as d:
         _finish(post_id, "dry_run", error="dry run — nothing published")
+        # Repairs made during a passing dry run are proven → confirm them
+        repaired = healing.take_repaired()
+        if repaired:
+            healing.confirm(SCRIPT_OF.get(job["platform"], job["platform"]))
+        if quiet:
+            return None
         caption = messages.build(
             "🧪", f"Dry run · {job['platform']} {job['handle']}",
-            facts=[("🎬", f"Clip #{job['clip_id']}"), ("✋", "Stopped before the final Share/Publish click")],
+            facts=[("🎬", f"Clip #{job['clip_id']}"), ("✋", "Stopped before the final Share/Publish click"),
+                   ("🩹", f"Fixed by itself: {', '.join(k for _s, k, _x in repaired)}" if repaired else None)],
             note="Turn posting on with SAMCLIPS_POSTING_DRY_RUN=false when this looks right.",
         )  # fmt: skip
         if d.screenshot.suffix == ".png" and d.screenshot.exists():
@@ -82,9 +153,14 @@ def publish(post_id: int, dry_run: bool | None = None) -> str | None:
         else:
             notify(caption)
         return None
+    except healing.Healed:
+        raise  # a real post needed a repair → publish() runs the dry-run check
     except Exception as exc:
         reason = str(exc)[:500]
         _finish(post_id, "failed", error=reason, logged_out="logged out" in reason)
+        if quiet:  # the repair check reports its own result
+            log.warning("Post #%d: dry-run check failed: %s", post_id, reason)
+            return None
         notify(messages.build("❌", f"Post failed · {job['platform']} {job['handle']}",
                               facts=[("🎬", f"Clip #{job['clip_id']}"), ("💬", reason[:250])]))  # fmt: skip
         log.exception("Post #%d failed", post_id)

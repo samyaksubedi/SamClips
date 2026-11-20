@@ -9,7 +9,7 @@ so spike detection works the same on both.
 Readers:
     twitch_live(channel)    Twitch's public chat server (IRC), anonymous + read-only, no account
     youtube_live(url)       YouTube live chat, followed live with yt-dlp
-    kick_live(channel)      Kick's public Pusher websocket (best effort; Kick changes often)
+    kick_live(channel)      Kick's Centrifugo websocket as a guest (live/kick_chat.py)
     youtube_replay(url)     chat replay of a finished YouTube stream, downloaded with yt-dlp
 """
 
@@ -199,77 +199,14 @@ def _parse_replay_line(line: str) -> list[ChatMessage]:
     return messages
 
 
-# ----------------------------------------------------------------- Kick (Pusher websocket, best effort)
-
-# Public Pusher app key that kick.com's own website uses for chat
-_KICK_PUSHER = "wss://ws-us2.pusher.com/app/32cbd69e4b950bf97679?protocol=7&client=js&version=8.4.0&flash=false"
-
-
-def kick_chatroom_id(channel: str) -> int | None:
-    """Kick's numeric chatroom id for a channel slug (Kick's API is often behind bot protection)."""
-    import httpx
-
-    try:
-        resp = httpx.get(
-            f"https://kick.com/api/v2/channels/{channel}",
-            headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
-            timeout=15,
-        )
-        resp.raise_for_status()
-        return int(resp.json()["chatroom"]["id"])
-    except Exception as exc:  # pragma: no cover - network dependent
-        log.warning("Could not get Kick chatroom id for %s: %s", channel, exc)
-        return None
+# ----------------------------------------------------------------- Kick (Centrifugo, see kick_chat.py)
 
 
 def kick_live(channel: str, stop: threading.Event | None = None) -> Iterator[ChatMessage]:
-    """
-    Yield live Kick chat messages via Kick's public websocket (best effort).
+    """Live Kick chat as a guest over Kick's Centrifugo websocket (code lives in live/kick_chat.py)."""
+    from samclips.services.live import kick_chat
 
-    ⚠ Since 2026-10-13 Kick moved chat from Pusher to Centrifugo (token via
-    web.kick.com/api/v1/realtime/auth/connection) and rejects IPs that reconnect too often, so
-    the Pusher connection below fails with "App key ... not in this cluster". Porting to
-    Centrifugo is a TODO (PLAN.md). Until then Kick streams are still RECORDED, and moment
-    detection falls back to audio energy. We try once and stop instead of hammering Kick.
-    """
-    stop = stop or threading.Event()
-    room = kick_chatroom_id(channel)
-    if room is None:
-        return
-    from websockets.sync.client import connect
-
-    while not stop.is_set():
-        try:
-            with connect(_KICK_PUSHER, open_timeout=15) as ws:
-                ws.send(
-                    json.dumps({"event": "pusher:subscribe", "data": {"auth": "", "channel": f"chatrooms.{room}.v2"}})
-                )
-                log.info("Kick chat connected: %s (room %s)", channel, room)
-                while not stop.is_set():
-                    try:
-                        raw = ws.recv(timeout=1.0)
-                    except TimeoutError:
-                        continue
-                    event = json.loads(raw)
-                    if event.get("event") == "pusher:ping":
-                        ws.send(json.dumps({"event": "pusher:pong", "data": {}}))
-                    elif event.get("event", "").endswith("ChatMessageEvent"):
-                        data = json.loads(event.get("data") or "{}")
-                        yield ChatMessage(
-                            t=time.time(),
-                            author=(data.get("sender") or {}).get("username", ""),
-                            text=data.get("content", ""),
-                        )
-        except Exception as exc:  # pragma: no cover - network dependent
-            # "not in this cluster" = Kick's Pusher app is gone → don't retry (see docstring)
-            if "not in this cluster" in str(exc):
-                log.warning(
-                    "Kick chat unavailable (Kick moved to Centrifugo) — using audio energy only for %s", channel
-                )
-                return
-            log.warning("Kick chat %s disconnected (%s) — reconnecting in 30 s", channel, exc)
-        if not stop.is_set():
-            stop.wait(30)
+    yield from kick_chat.kick_live(channel, stop)
 
 
 # ----------------------------------------------------------------- YouTube replay (yt-dlp)

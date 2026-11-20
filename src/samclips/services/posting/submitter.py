@@ -16,7 +16,6 @@ the selectors below are a best guess until the first joined campaign is inspecte
 """
 
 import logging
-import re
 from datetime import UTC, datetime
 
 from samclips.core.db import session_scope
@@ -86,33 +85,54 @@ def submit(submission_id: int) -> bool:
     return True
 
 
+# Content Rewards' Submit form (best guess until a joined campaign is inspected — see top).
+# Missing elements are repaired by browser/healing.py (Claude + screenshot) and confirmed on success.
+SELECTORS = {
+    "submit": ["button:has-text('Submit')", "[role='button']:has-text('Submit')", "a:has-text('Submit')"],
+    "link_box": ["input[type='url']", "input[placeholder*='link' i]", "input[placeholder*='url' i]"],
+    "confirm": [
+        "[role='dialog'] button:has-text('Submit')",
+        "[role='dialog'] button:has-text('Confirm')",
+        "button:has-text('Confirm')",
+        "button:has-text('Send')",
+    ],
+}
+SCRIPT = "contentrewards_submit"
+
+
+def _need(page, key: str, wait_ms: int, what: str):  # noqa: ANN001, ANN202
+    """Element `key` (saved repairs first); missing → repaired by Claude; else stop with a screenshot."""
+    from samclips.services.browser import healing
+
+    loc = healing.find(page, SCRIPT, key, SELECTORS[key], wait_ms)
+    if loc is None:
+        loc = healing.repair(page, SCRIPT, key, what, SELECTORS[key], live=False)
+    if loc is None:
+        shot = _screenshot(page, f"submit_no_{key}")
+        raise PostError(f"no {what} on the campaign page — screenshot: {shot}")
+    return loc
+
+
 def _contentrewards(campaign_url: str, link: str) -> None:
     """Content Rewards: campaign page → Submit → paste the post link → confirm (best guess, see top)."""
+    from samclips.services.browser import healing
+
     with open_browser("hub") as ctx:
         page = ctx.pages[0]
         page.goto(campaign_url, wait_until="domcontentloaded", timeout=60_000)
         pause(4, 6)
-        submit_btn = page.get_by_role(
-            "button", name=re.compile(r"submit( (a )?(clip|post|content|video))?", re.I)
-        ).first
-        if not submit_btn.count():
-            shot = _screenshot(page, "submit_no_button")
-            raise PostError(f"no Submit button on the campaign page — screenshot: {shot}")
-        human_click(submit_btn)
+        human_click(_need(page, "submit", 10_000, "Submit button"))
         pause(1.5, 3)
-        box = page.locator("input[type='url'], input[placeholder*='link' i], input[placeholder*='url' i]").first
-        if not box.count():
-            shot = _screenshot(page, "submit_no_input")
-            raise PostError(f"no link box in the Submit form — screenshot: {shot}")
-        human_type(box, link)
+        human_type(_need(page, "link_box", 10_000, "link box in the Submit form"), link)
         pause(1, 2)
-        confirm = page.get_by_role("button", name=re.compile(r"^(submit|confirm|send)", re.I)).last
-        human_click(confirm)
+        human_click(_need(page, "confirm", 10_000, "confirm button of the Submit form"))
         pause(4, 6)
         body = page.inner_text("body").lower()
         if any(w in body for w in ("error", "not connected", "invalid", "already submitted")):
             shot = _screenshot(page, "submit_error")
+            healing.discard_trials(SCRIPT)
             raise PostError(f"the site showed an error after submitting — screenshot: {shot}")
+        healing.confirm(SCRIPT)  # the whole form worked → repairs made on the way are proven
 
 
 def _done(submission_id: int, status: str, error: str | None) -> None:

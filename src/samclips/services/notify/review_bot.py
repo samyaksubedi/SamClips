@@ -191,10 +191,13 @@ def run_bot(stop: threading.Event | None = None) -> None:
         log.info("Telegram review bot not started (no token/chat id)")
         return
     log.info("Telegram review bot listening")
+    _set_menu()
     offset = _load_offset()
     while not (stop and stop.is_set()):
         try:
-            updates = _call("getUpdates", {"offset": offset, "timeout": 25, "allowed_updates": ["callback_query"]}, 35)
+            # Button presses AND typed commands (/status, /review … — notify/commands.py)
+            payload = {"offset": offset, "timeout": 25, "allowed_updates": ["callback_query", "message"]}
+            updates = _call("getUpdates", payload, 35)
         except Exception as exc:  # network down → wait and retry
             log.debug("Telegram poll failed: %s", exc)
             time.sleep(10)
@@ -202,11 +205,39 @@ def run_bot(stop: threading.Event | None = None) -> None:
         for upd in updates.get("result", []):
             offset = upd["update_id"] + 1
             _save_offset(offset)
-            if "callback_query" in upd:
-                try:
+            try:
+                if "callback_query" in upd:
                     handle_press(upd["callback_query"])
-                except Exception:
-                    log.exception("Telegram button handling failed")
+                elif "message" in upd:
+                    handle_message(upd["message"])
+            except Exception:
+                log.exception("Telegram update handling failed")
+
+
+def handle_message(msg: dict) -> None:
+    """A typed message: answer commands (only from the configured chat — others are ignored)."""
+    from samclips.services.notify import commands
+
+    if str((msg.get("chat") or {}).get("id")) != str(get_settings().telegram_chat_id):
+        return
+    text = msg.get("text") or ""
+    if not text.startswith("/"):
+        return  # plain chat → nothing to do
+    reply, buttons = commands.answer(text)
+    body = {"chat_id": msg["chat"]["id"], "text": reply, "parse_mode": "HTML", "disable_web_page_preview": True}
+    if buttons:
+        body["reply_markup"] = {"inline_keyboard": buttons}
+    _call("sendMessage", body)
+
+
+def _set_menu() -> None:
+    """Fill Telegram's '/' command menu so the commands can be tapped instead of typed."""
+    from samclips.services.notify import commands
+
+    try:
+        _call("setMyCommands", {"commands": [{"command": c, "description": d} for c, d in commands.MENU]})
+    except Exception:  # cosmetic — the commands work without the menu
+        log.debug("setMyCommands failed", exc_info=True)
 
 
 def start_bot_thread() -> threading.Thread | None:

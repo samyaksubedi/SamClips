@@ -133,6 +133,11 @@ def render_clip(
 
     # --- Captions on the output timeline (payoff words appear twice: in the teaser and in context) ---
     moment_words = [w for w in words if start <= w.start < end]
+    # "Who is speaking" (PLAN 2e Part B): with caption_speakers=streamer_only, lines said by game
+    # characters / other people are left out of the captions (no-op unless a HF token is set)
+    from samclips.services.transcribe import speakers
+
+    moment_words = speakers.caption_words(video_path, moment_words, start, end)
     clip_words = cutter.remap_words_ordered(moment_words, [(p.seg.a, p.seg.b) for p in timeline])
     ass_text = captions.build_ass(
         clip_words,

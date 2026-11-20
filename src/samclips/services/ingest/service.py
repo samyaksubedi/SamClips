@@ -139,11 +139,32 @@ def _download_direct(url: str, out_dir: Path) -> IngestResult:
     return IngestResult("direct", target, Path(urlparse(url).path).stem)
 
 
+def download_height(url: str, duration_sec: float | None = None) -> int:
+    """
+    Max video height to download. Normally `download_max_height` (1440p keeps small facecams
+    sharp), but LONG YouTube VODs are capped at `long_vod_max_height` (1080p): YouTube can't do
+    part downloads, so a 10-hour stream comes in full — 1440p would be ~2× the disk and time.
+    """
+    settings = get_settings()
+    max_h = settings.download_max_height
+    cap_min = settings.long_vod_minutes
+    if cap_min <= 0 or settings.long_vod_max_height >= max_h:
+        return max_h  # cap switched off / not lower than the normal limit
+    if "youtube.com/" not in url and "youtu.be/" not in url:
+        return max_h  # only YouTube downloads whole VODs (Twitch long VODs go audio-first)
+    if duration_sec is None:
+        duration_sec = remote_duration(url)  # one small yt-dlp request
+    if duration_sec and duration_sec >= cap_min * 60:
+        log.info("Long VOD (%.0f min) → downloading at most %dp", duration_sec / 60, settings.long_vod_max_height)
+        return settings.long_vod_max_height
+    return max_h
+
+
 def _download_ytdlp(url: str, out_dir: Path) -> IngestResult:
     """Download with yt-dlp (max height from settings, default 1440p), merged into one MP4."""
     from yt_dlp import YoutubeDL
 
-    max_h = get_settings().download_max_height
+    max_h = download_height(url)
     options = {
         # Best video ≤ max height + best audio, fall back to the best single file ≤ max height
         "format": f"bv*[height<={max_h}]+ba/b[height<={max_h}]/b",

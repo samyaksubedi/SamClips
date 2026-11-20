@@ -19,6 +19,7 @@ from pathlib import Path
 
 from samclips import paths
 from samclips.config import PROJECT_ROOT
+from samclips.services.browser import healing
 from samclips.services.browser.session import human_click, open_browser, pause
 from samclips.services.posting.instagram import DryRun, PostError, _screenshot
 
@@ -26,6 +27,18 @@ log = logging.getLogger(__name__)
 
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly"]
 GAMING = "20"  # YouTube category id
+
+# YouTube Studio's elements (fallback upload path). Missing ones are repaired by browser/healing.py.
+STUDIO = {
+    "upload_icon": ["#upload-icon", "ytcp-icon-button#upload-icon"],
+    "create": ["#create-icon", "ytcp-button#create-icon"],
+    "upload_item": ["tp-yt-paper-item:has-text('Upload video')", "text=/^Upload videos?$/i"],
+    "textbox": ["#textbox[contenteditable='true']"],
+    "not_kids": ["tp-yt-paper-radio-button[name='VIDEO_MADE_FOR_KIDS_NOT_MFK']"],
+    "next": ["#next-button"],
+    "public": ["tp-yt-paper-radio-button[name='PUBLIC']"],
+    "done": ["#done-button"],
+}
 
 
 def upload(channel: str, video: Path, title: str, description: str, tags: list[str], *, dry_run: bool = True) -> str:
@@ -111,7 +124,7 @@ def _studio_upload(channel: str, video: Path, title: str, description: str, *, d
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         try:
             return _studio_steps(page, channel, video, title, description, dry_run=dry_run)
-        except (DryRun, PostError):
+        except (DryRun, PostError, healing.Healed):
             raise
         except Exception as exc:
             shot = _screenshot(page, "youtube_failed")
@@ -135,46 +148,59 @@ def _studio_steps(page, channel: str, video: Path, title: str, description: str,
                 pause(1, 2)
             else:
                 break
+        live = not dry_run  # a real upload: repairs must pass a dry run first (healing.Healed)
         # Upload: the arrow icon next to "Channel dashboard", else Create → Upload videos
-        upload_icon = page.locator("#upload-icon, ytcp-icon-button#upload-icon").first
-        if upload_icon.count() and upload_icon.is_visible():
+        upload_icon = healing.find(page, "youtube_studio", "upload_icon", STUDIO["upload_icon"], 3000)
+        if upload_icon is not None:
             human_click(upload_icon)
         else:
-            human_click(page.locator("#create-icon, ytcp-button#create-icon").first)
+            human_click(_need(page, live, "create", 10_000, "Create button"))
             pause(1, 2)
-            human_click(page.get_by_text(re.compile(r"^Upload videos?$", re.I)).first)
+            human_click(_need(page, live, "upload_item", 5000, "'Upload videos' menu item"))
         pause(2, 3)
         page.locator("input[type='file']").first.set_input_files(str(video))
         pause(6, 9)
         # Title + description (contenteditable boxes; the title is pre-filled with the file name)
-        boxes = page.locator("#textbox[contenteditable='true']")
-        boxes.first.wait_for(timeout=60_000)
+        _need(page, live, "textbox", 60_000, "title text box")
+        boxes = page.locator(healing.selectors("youtube_studio", "textbox", STUDIO["textbox"])[0])
         _replace_text(page, boxes.nth(0), title)
         pause(0.8, 1.5)
         _replace_text(page, boxes.nth(1), description)
         pause(1, 2)
         # Audience: not made for kids
-        not_kids = page.locator("tp-yt-paper-radio-button[name='VIDEO_MADE_FOR_KIDS_NOT_MFK']").first
+        not_kids = _need(page, live, "not_kids", 15_000, "'No, it's not made for kids' option")
         not_kids.scroll_into_view_if_needed()
         human_click(not_kids)
         pause(1, 2)
         # Next × 3 (Details → Video elements → Checks → Visibility)
         for _ in range(3):
-            human_click(page.locator("#next-button").first)
+            human_click(_need(page, live, "next", 15_000, "Next button"))
             pause(2, 4)
-        human_click(page.locator("tp-yt-paper-radio-button[name='PUBLIC']").first)
+        human_click(_need(page, live, "public", 15_000, "'Public' visibility option"))
         pause(1, 2)
         link = page.locator("a.style-scope.ytcp-video-info, span.video-url-fadeable a").first
         url = link.get_attribute("href") if link.count() else None
         shot = _screenshot(page, "youtube_ready")
         if dry_run:
+            _need(page, live, "done", 10_000, "Publish button")  # checked, not clicked
             raise DryRun(shot)
-        human_click(page.locator("#done-button").first)
+        human_click(_need(page, live, "done", 10_000, "Publish button"))
         pause(5, 8)
         if not url:
             raise PostError("published, but the video link wasn't shown")
         vid = re.search(r"(?:youtu\.be/|v=|shorts/)([\w-]{11})", url)
         return f"https://youtube.com/shorts/{vid.group(1)}" if vid else url
+
+
+def _need(page, live: bool, key: str, wait_ms: int, what: str):  # noqa: ANN001, ANN202
+    """A Studio element (saved repairs first); missing → repaired by Claude, else stop with a screenshot."""
+    loc = healing.find(page, "youtube_studio", key, STUDIO[key], wait_ms)
+    if loc is None:
+        loc = healing.repair(page, "youtube_studio", key, what, STUDIO[key], live=live)
+    if loc is None:
+        shot = _screenshot(page, "youtube_failed")
+        raise PostError(f"couldn't find the {what} in YouTube Studio (page changed?) — screenshot: {shot}")
+    return loc
 
 
 def _replace_text(page, box, text: str) -> None:  # noqa: ANN001

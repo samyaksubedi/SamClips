@@ -830,6 +830,11 @@ def list_posts(status: str = "upcoming", creator: str | None = None, limit: int 
                 "hook": m.hook,
                 "campaign_id": p.campaign_id,
                 "creator": src.creator_slug,
+                # Tracker numbers (PLAN 6h) — None until the first reading
+                "views": p.views,
+                "likes": p.likes,
+                "comments": p.comments,
+                "stats_at": _utc_iso(p.stats_at) if p.stats_at else None,
             }  # fmt: skip
             for p, a, m, src in rows
         ]

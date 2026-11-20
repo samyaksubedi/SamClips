@@ -8,6 +8,8 @@ The crop step defaults to a square — "Select crop → Original" keeps our full
 
 dry_run: fills everything in, stops BEFORE "Share", saves a screenshot (returned via DryRun).
 Stops on logged-out / unexpected pages with a screenshot (selectors live in SELECTORS).
+Self-healing (browser/healing.py): a missing button is looked up again by Claude from a screenshot;
+during a REAL post a repair stops the post (Healed) so the publisher can check it with a dry run first.
 """
 
 import logging
@@ -16,6 +18,7 @@ import time
 from pathlib import Path
 
 from samclips import paths
+from samclips.services.browser import healing
 from samclips.services.browser.session import human_click, open_browser, pause
 
 log = logging.getLogger(__name__)
@@ -51,6 +54,7 @@ class DryRun(Exception):
 
 def post_reel(channel: str, handle: str, video: Path, caption: str, *, dry_run: bool = True) -> str:
     """Post `video` as a Reel on @handle; returns the Reel's URL. Raises DryRun / PostError."""
+    live = not dry_run  # a real post: repairs must be checked by a dry run before going on
     with open_browser(channel) as ctx:
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         page.goto("https://www.instagram.com/", wait_until="domcontentloaded", timeout=60_000)
@@ -59,7 +63,7 @@ def post_reel(channel: str, handle: str, video: Path, caption: str, *, dry_run: 
             raise PostError(f"logged out of Instagram — run `samclips browser login {channel}`")
         _dismiss_popups(page)
         # 1. Create → Post
-        human_click(_need(page, "create", 15_000, "Create button"))
+        human_click(_need(page, live, "create", 15_000, "Create button"))
         pause(1.5, 2.5)
         # 2026 layout: the upload dialog opens directly; older: a menu with "Post" first
         if _first(page, "file_input", 4000, visible=False) is None:
@@ -78,24 +82,27 @@ def post_reel(channel: str, handle: str, video: Path, caption: str, *, dry_run: 
             human_click(ok)
             pause(1, 2)
         # 3. Crop: Original (keep the full 9:16 instead of a square)
-        human_click(_need(page, "select_crop", 30_000, "Select crop button"))
+        human_click(_need(page, live, "select_crop", 30_000, "Select crop button"))
         pause(0.8, 1.5)
-        human_click(_need(page, "original", 5000, "'Original' crop option"))
+        human_click(_need(page, live, "original", 5000, "'Original' crop option"))
         pause(1, 2)
         # 4. Next (crop) → Next (edit/filters)
         for step in ("crop", "edit"):
-            human_click(_need(page, "next", 15_000, f"Next button ({step})"))
+            human_click(_need(page, live, "next", 15_000, f"Next button ({step})"))
             pause(2, 4)
         # 5. Caption (typed like a person; long captions pasted in pieces)
-        box = _need(page, "caption", 15_000, "caption box")
+        box = _need(page, live, "caption", 15_000, "caption box")
         human_click(box)
         _type_caption(page, caption)
         pause(1.5, 3)
         shot = _screenshot(page, "instagram_ready")
         if dry_run:
+            # A dry run also checks the Share button is there (without clicking it), so a dry run
+            # that passes proves every step of a real post would work
+            _need(page, live, "share", 10_000, "Share button")
             raise DryRun(shot)
         # 6. Share and wait for the upload to finish
-        human_click(_need(page, "share", 10_000, "Share button"))
+        human_click(_need(page, live, "share", 10_000, "Share button"))
         if not _first(page, "shared", 300_000):
             _fail(page, "Instagram didn't confirm the Reel was shared within 5 min")
         pause(3, 5)
@@ -140,24 +147,18 @@ def _dismiss_popups(page) -> None:  # noqa: ANN001
 
 
 def _first(page, key: str, wait_ms: int, visible: bool = True):  # noqa: ANN001, ANN202
-    """First element matching any selector for `key` (None after `wait_ms`)."""
-    deadline = time.time() + wait_ms / 1000
-    while True:
-        for sel in SELECTORS[key]:
-            loc = page.locator(sel).first
-            try:
-                if loc.count() and (not visible or loc.is_visible()):
-                    return loc
-            except Exception:
-                continue
-        if time.time() >= deadline:
-            return None
-        time.sleep(0.4)
+    """First element matching any selector for `key` — saved repairs first (None after `wait_ms`)."""
+    return healing.find(page, "instagram", key, SELECTORS[key], wait_ms, visible)
 
 
-def _need(page, key: str, wait_ms: int, what: str):  # noqa: ANN001, ANN202
-    """Like _first, but a missing element stops the post with a screenshot."""
+def _need(page, live: bool, key: str, wait_ms: int, what: str):  # noqa: ANN001, ANN202
+    """
+    Like _first, but a missing element is REPAIRED (Claude + screenshot, browser/healing.py); if that
+    fails too, the post stops with a screenshot. live=True → a repair raises healing.Healed.
+    """
     loc = _first(page, key, wait_ms)
+    if loc is None:
+        loc = healing.repair(page, "instagram", key, what, SELECTORS[key], live=live)
     if loc is None:
         _fail(page, f"couldn't find the {what} (Instagram's page may have changed)")
     return loc

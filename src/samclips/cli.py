@@ -13,6 +13,11 @@ cli.py — the `samclips` terminal command.
     samclips worker               run background jobs forever
     samclips api                  start the web UI at http://127.0.0.1:8000
     samclips clips                list clips and their status
+    samclips track run|show|summary   tracker: views of our posts, daily summary
+    samclips earnings show|add    estimated + paid earnings
+    samclips heal list|clear      self-healing browser scripts: repaired selectors
+    samclips pause / resume       stop / restart all automation (also /pause in Telegram)
+    (more groups: live, browser, telegram, scout, creators, channel, post, youtube — see --help)
 """
 
 import shutil
@@ -847,3 +852,133 @@ def creators_pictures(refresh: bool = typer.Option(False, "--refresh", help="Fet
     from samclips.services import avatars
 
     console.print(f"[green]{avatars.sync(refresh=refresh)} picture(s) saved[/] in {avatars.folder()}")
+
+
+# ---------------------------------------------------------------- tracker + earnings (PLAN 6h)
+
+track_app = typer.Typer(help="Tracker: views of our posts, daily summary", no_args_is_help=True)
+app.add_typer(track_app, name="track")
+
+
+@track_app.command("run")
+def track_run(post: int = typer.Option(None, "--post", help="Only this post id (default: every due post)")) -> None:
+    """Read posts' views now (normally the worker does this on a schedule)."""
+    from samclips.services.tracker import service
+
+    if post:
+        ok = service.track_post(post)
+        console.print("[green]Updated[/]" if ok else "[red]Couldn't read it[/] (see the post's stats error)")
+    else:
+        console.print(f"[green]{service.track_due()} post(s) updated[/]")
+
+
+@track_app.command("show")
+def track_show() -> None:
+    """Table of posted clips with their latest numbers."""
+    from samclips.core.models import Post
+
+    table = Table("Post", "Platform", "Views", "Likes", "Read at", "Link")
+    with session_scope() as s:
+        for p in s.scalars(select(Post).where(Post.status == "posted").order_by(Post.posted_at.desc())).all():
+            table.add_row(
+                str(p.id), p.platform, f"{p.views:,}" if p.views is not None else "—",
+                f"{p.likes:,}" if p.likes is not None else "—", str(_local(p.stats_at)) if p.stats_at else "—",
+                p.post_url or "",
+            )  # fmt: skip
+    console.print(table)
+
+
+@track_app.command("summary")
+def track_summary(send: bool = typer.Option(False, "--send", help="Also send it to Telegram")) -> None:
+    """Print (or send) the daily summary now."""
+    import re
+
+    from samclips.services.notify.telegram import notify
+    from samclips.services.tracker import summary
+
+    text = summary.build_text(summary.day_numbers(), title="Summary so far")
+    console.print(re.sub(r"<[^>]+>", "", text))  # Telegram HTML → plain text for the terminal
+    if send:
+        console.print("[green]Sent[/]" if notify(text) else "[yellow]Not sent[/] (Telegram not set up?)")
+
+
+earnings_app = typer.Typer(help="Earnings: estimated (views × rate) and paid", no_args_is_help=True)
+app.add_typer(earnings_app, name="earnings")
+
+
+@earnings_app.command("show")
+def earnings_show() -> None:
+    """Estimated + paid earnings per campaign."""
+    from samclips.services.tracker import earnings
+
+    sm = earnings.summary()
+    table = Table("Campaign", "Site", "Posts", "Views", "Estimated")
+    for c in sm.campaigns:
+        est = "pool" if c.pay_model == "pool" else f"${c.estimated_usd:,.2f}"
+        table.add_row(c.title[:50], c.site, str(c.posts), f"{c.views:,}", est)
+    console.print(table)
+    console.print(f"Estimated total [bold]${sm.estimated_usd:,.2f}[/] · paid [bold]${sm.paid_usd:,.2f}[/]")
+
+
+@earnings_app.command("add")
+def earnings_add(
+    site: str = typer.Argument(..., help="contentrewards | vyro | promotefun | clipster | clipstake"),
+    amount: float = typer.Argument(..., help="Amount received in USD"),
+    note: str = typer.Option("", "--note", help="e.g. 'Kai Cenat pool payout'"),
+    campaign: int = typer.Option(None, "--campaign", help="Campaign number, if it was for one"),
+) -> None:
+    """Record money a clipping site paid you."""
+    from samclips.services.tracker import earnings
+
+    pid = earnings.add_payout(site, amount, note, campaign)
+    console.print(f"[green]Payout #{pid} saved[/]: ${amount:,.2f} from {site}")
+
+
+# ---------------------------------------------------------------- self-healing browser scripts
+
+heal_app = typer.Typer(help="Self-healing browser scripts: repaired selectors", no_args_is_help=True)
+app.add_typer(heal_app, name="heal")
+
+
+@heal_app.command("list")
+def heal_list() -> None:
+    """Selectors Claude repaired after a site changed (trial = not proven by a dry run yet)."""
+    from samclips.services.browser import healing
+
+    table = Table("Script", "Element", "Status", "Selector", "Found")
+    for script, keys in healing.all_fixes().items():
+        for key, fix in keys.items():
+            table.add_row(
+                script, key, fix.get("status", ""), " | ".join(fix.get("selectors", [])), fix.get("found_at", "")
+            )
+    console.print(table)
+
+
+@heal_app.command("clear")
+def heal_clear(script: str = typer.Argument(..., help="Script name, e.g. instagram / youtube_studio")) -> None:
+    """Forget the repairs of one script (the code's own selectors are used again)."""
+    from samclips.services.browser import healing
+
+    removed = healing.clear(script)
+    console.print(f"[green]{removed} repair(s) removed[/] for {script}")
+
+
+# ---------------------------------------------------------------- pause / resume (also Telegram /pause)
+
+
+@app.command()
+def pause() -> None:
+    """Pause: the worker takes no jobs, nothing is posted / scanned, no new recordings."""
+    from samclips.core import control
+
+    control.pause("terminal")
+    console.print("[yellow]Paused[/] — `samclips resume` to start again")
+
+
+@app.command()
+def resume() -> None:
+    """Undo `samclips pause`."""
+    from samclips.core import control
+
+    control.resume()
+    console.print("[green]Resumed[/]")

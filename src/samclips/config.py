@@ -57,6 +57,10 @@ class Settings(BaseSettings):
 
     # --- Downloading: 1440p keeps small facecams sharper when they are enlarged ---
     download_max_height: int = 1440
+    # Long YouTube VODs come in full (no part downloads) → cap them lower to save disk + time.
+    # Videos at least `long_vod_minutes` long download at most `long_vod_max_height` (0 = no cap).
+    long_vod_minutes: float = 60
+    long_vod_max_height: int = 1080
     # Use a browser's YouTube login for the Viral Indexer when YouTube says "confirm you're not a bot".
     # Empty = off. Examples: "brave", "brave:Profile 2", "chrome". Uses that profile's cookies locally.
     ytdlp_cookies_browser: str | None = None
@@ -84,11 +88,18 @@ class Settings(BaseSettings):
     # with an open campaign that we don't record yet (0 = off)
     live_discover_min: int = 30
     live_discover_query: str = "gta 6"
+    # Official developer apps (live/official_api.py) — "is live?" via the platform's own API.
+    # Twitch: dev.twitch.tv/console/apps · Kick: kick.com/settings/developer. Empty = yt-dlp only.
+    twitch_client_id: str | None = None
+    twitch_client_secret: str | None = None
+    kick_client_id: str | None = None
+    kick_client_secret: str | None = None
 
     # --- Telegram alerts (PLAN 7b). Token from @BotFather; chat id found by `samclips telegram setup` ---
     telegram_bot_token: str | None = None
     telegram_chat_id: str | None = None
     telegram_clip_previews: bool = True  # each new clip → phone preview with Approve/Reject buttons
+    daily_summary_hour: int = 21  # local hour for the daily Telegram summary (-1 = off)
 
     # --- RAM guard (PLAN 4.2b): alert when free RAM is low; browser jobs wait for enough RAM ---
     low_ram_alert_gb: float = 1.5  # Telegram alert below this much free RAM (at most every 30 min)
@@ -104,6 +115,8 @@ class Settings(BaseSettings):
 
     # --- Posting (PLAN 6): true = fill everything in, stop before Share/Publish, screenshot to Telegram ---
     posting_dry_run: bool = True  # low volume on purpose (logged-in account)
+    # Self-healing browser scripts (browser/healing.py): Claude repairs per day when a site changed
+    heal_per_day: int = 6
 
     # --- Campaign Scout (PLAN Phase 4): scans the logged-in `hub` bot browser's clipping sites ---
     scout_every_hours: float = 1.0  # automatic scan interval (0 = only when run by hand)
@@ -115,6 +128,10 @@ class Settings(BaseSettings):
 
     # --- Caption timing (PLAN 2e): re-time each clip's words with voice isolation + forced alignment ---
     precise_word_timing: bool = True
+    # "Who is speaking" (PLAN 2e Part B, transcribe/speakers.py): all = caption everyone;
+    # streamer_only = leave out game characters / other people. Needs hf_token + `uv sync --extra speakers`.
+    caption_speakers: str = "all"
+    hf_token: str | None = None  # Hugging Face READ token (pyannote's diarization model is gated)
 
     # Online videos longer than this download AUDIO first; only the clipped parts come as video later
     # (a 12-hour VOD: ~700 MB instead of 20–30 GB). 0 = always download the full video.

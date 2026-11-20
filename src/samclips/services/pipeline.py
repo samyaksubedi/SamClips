@@ -192,6 +192,17 @@ def _playbook_for(source_id: int) -> str | None:
             "## The reviewer REJECTED these recent clips — avoid similar moments/hooks\n"
             + "\n".join(f"- “{hook}” — {reason}" for hook, reason in rejected)
         )
+    # Learning Loop (PLAN 6h): hooks of our most-viewed vs flopped posts (real views, tracker)
+    try:
+        from samclips.services.tracker.learning import performance_notes
+
+        with session_scope() as s:
+            creator = s.scalar(select(Source.creator_slug).where(Source.id == source_id))
+        notes = performance_notes(creator)
+        if notes:
+            parts.append(notes)
+    except Exception:  # learning is a bonus — never block clip making
+        log.warning("Couldn't build performance notes", exc_info=True)
     return "\n\n".join(parts) or None
 
 

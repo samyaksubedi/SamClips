@@ -185,28 +185,44 @@ def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
     from samclips.services.posting import publisher
     from samclips.services.scout import brief as _brief  # noqa: F401 - registers campaign_brief/join jobs
     from samclips.services.scout import service as scout
+    from samclips.services.tracker import service as tracker  # registers track_posts
+    from samclips.services.tracker import summary as daily
 
     log.info("Worker started. Handlers: %s", ", ".join(sorted(_HANDLERS)))
     requeue_interrupted()
+    from samclips.core import control
     from samclips.core.resources import check_ram
 
     last_ram_check = 0.0
     last_cleanup = 0.0
     while True:
+        paused = control.is_paused()
         # Low-RAM alert (Telegram), checked about once a minute
         if time.time() - last_ram_check > 60:
             last_ram_check = time.time()
+            control.beat("worker")  # for Telegram /status ("worker running?")
             check_ram("worker")
-            # Campaign Scout every few hours (needs the logged-in `hub` bot browser)
+            # Daily Telegram summary at the configured hour (sent even while paused)
             try:
-                scout.schedule_if_due()
+                daily.send_if_due()
             except Exception:
-                log.exception("Could not schedule the campaign scan")
-            # Scheduled posts whose time has come → publish jobs (one at a time, browser/API)
-            try:
-                publisher.queue_due()
-            except Exception:
-                log.exception("Could not queue due posts")
+                log.exception("Daily summary failed")
+            if not paused:
+                # Campaign Scout every few hours (needs the logged-in `hub` bot browser)
+                try:
+                    scout.schedule_if_due()
+                except Exception:
+                    log.exception("Could not schedule the campaign scan")
+                # Scheduled posts whose time has come → publish jobs (one at a time, browser/API)
+                try:
+                    publisher.queue_due()
+                except Exception:
+                    log.exception("Could not queue due posts")
+                # Posts whose views are due to be read (tracker, PLAN 6h)
+                try:
+                    tracker.schedule_if_due()
+                except Exception:
+                    log.exception("Could not schedule post tracking")
             # Once an hour: free the disk space of clips rejected over a week ago
             if time.time() - last_cleanup > 3600:
                 last_cleanup = time.time()
@@ -214,7 +230,8 @@ def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
                     pipeline.cleanup_rejected_files()
                 except Exception:
                     log.exception("Rejected-clip cleanup failed")
-        job = _claim_next_job()
+        # Paused from Telegram (/pause): take no new jobs until /resume
+        job = None if paused else _claim_next_job()
         if job is None:
             if once:
                 return
