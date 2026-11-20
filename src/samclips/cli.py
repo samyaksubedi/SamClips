@@ -644,6 +644,7 @@ def channel_add(
     name: str = typer.Argument(..., help='e.g. "GTA 6 Moments"'),
     niche: str = typer.Option("gta", "--niche"),
     per_day: int = typer.Option(4, "--per-day", help="Posts per account per day"),
+    audience: str = typer.Option("tier1", "--audience", help="When to post: tier1 | us | uk | au | local"),
 ) -> None:
     """Create a channel (its bot browser folder is browser/<slug>)."""
     from samclips.core.models import Channel
@@ -651,7 +652,7 @@ def channel_add(
 
     slug = slugify(name)
     with session_scope() as s:
-        s.add(Channel(slug=slug, name=name, niche=niche, posts_per_day=per_day))
+        s.add(Channel(slug=slug, name=name, niche=niche, posts_per_day=per_day, audience=audience))
     console.print(f"[green]Channel {name}[/] ({slug}). Next: `samclips channel account {slug} tiktok @handle`, "
                   f"then `samclips browser login {slug}`.")  # fmt: skip
 
@@ -675,19 +676,40 @@ def channel_account(
     console.print(f"[green]{platform} {handle}[/] added to {channel}.")
 
 
+@channel_app.command("audience")
+def channel_audience(
+    channel: str = typer.Argument(..., help="Channel slug"),
+    audience: str = typer.Argument(..., help="tier1 | us | uk | au | local"),
+) -> None:
+    """Choose who a channel posts for (posting windows in that audience's time zones)."""
+    from samclips.core.models import Channel
+    from samclips.services.posting.audiences import PRESETS
+
+    if audience not in PRESETS:
+        raise typer.BadParameter(f"audience must be one of {', '.join(PRESETS)}")
+    with session_scope() as s:
+        ch = s.scalars(select(Channel).where(Channel.slug == channel)).first()
+        if ch is None:
+            raise typer.BadParameter(f"No channel {channel!r}")
+        ch.audience = audience
+    console.print(f"[green]{channel}[/] now posts for: {PRESETS[audience]['label']}")
+
+
 @channel_app.command("list")
 def channel_list() -> None:
     """Channels and their accounts."""
     from samclips.core.models import Account, Channel
+    from samclips.services.posting.audiences import PRESETS
 
     table = Table(title="Channels")
-    for col in ("Channel", "Niche", "Per day", "Hours", "Accounts"):
+    for col in ("Channel", "Niche", "Per day", "Posts for", "Accounts"):
         table.add_column(col)
     with session_scope() as s:
         for ch in s.scalars(select(Channel)).all():
             accs = s.scalars(select(Account).where(Account.channel_id == ch.id)).all()
             table.add_row(
-                f"{ch.name} ({ch.slug})", ch.niche or "-", str(ch.posts_per_day), f"{ch.window_start}–{ch.window_end}",
+                f"{ch.name} ({ch.slug})", ch.niche or "-", str(ch.posts_per_day),
+                PRESETS.get(ch.audience or "tier1", PRESETS["tier1"])["label"],
                 ", ".join(f"{a.platform} {a.handle} [{a.status}]" for a in accs) or "-",
             )  # fmt: skip
     console.print(table)

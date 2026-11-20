@@ -209,6 +209,8 @@ export type Channel = {
   posts_per_day: number
   min_gap_min: number
   window: [number, number]
+  /** Who it posts for, e.g. "Tier 1 (US · UK · CA · AU)" */
+  audience: string
   enabled: boolean
   accounts: { id: number; platform: string; handle: string; status: string; scheduled: number; posted: number }[]
 }

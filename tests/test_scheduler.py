@@ -113,3 +113,37 @@ def test_warming_accounts_post_at_most_two_a_day(setup) -> None:  # noqa: ANN001
         tt = next(p for p in scheduler.schedule_clip(cid, setup["channel"], now=NOW) if p.platform == "tiktok")
         days.add(tt.scheduled_at.astimezone().date())
     assert len(days) >= 2  # 4 clips at 2/day → at least 2 different days
+
+
+def test_us_audience_posts_land_in_us_eastern_windows(setup) -> None:  # noqa: ANN001
+    """Audience 'us' → every post inside 7–10 / 12–14 / 18–23 New York time, whatever the laptop's zone."""
+    from zoneinfo import ZoneInfo
+
+    with db.session_scope() as s:
+        s.get(Channel, setup["channel"]).audience = "us"
+    times = []
+    for cid in (setup["clips"][0], setup["clips"][2]):
+        times += [
+            p.scheduled_at for p in scheduler.schedule_clip(cid, setup["channel"], now=NOW) if p.status == "scheduled"
+        ]
+    assert times
+    for t in times:
+        ny = t.astimezone(ZoneInfo("America/New_York"))
+        h = ny.hour + ny.minute / 60
+        assert 7 <= h < 10 or 12 <= h < 14 or 18 <= h < 23, ny
+
+
+def test_tier1_windows_cover_uk_and_australia_evenings() -> None:
+    """The Tier-1 preset also posts in UK and Sydney evenings (not only US hours)."""
+    from datetime import datetime as dt
+    from zoneinfo import ZoneInfo
+
+    from samclips.services.posting import audiences
+
+    w = audiences.windows_for("tier1")
+    uk_evening = dt(2026, 11, 21, 20, 0, tzinfo=ZoneInfo("Europe/London"))  # 3 pm New York: no US window
+    syd_evening = dt(2026, 11, 22, 19, 30, tzinfo=ZoneInfo("Australia/Sydney"))
+    us_night = dt(2026, 11, 21, 3, 0, tzinfo=ZoneInfo("America/New_York"))  # 8 am London, 7 pm Sydney
+    assert audiences.in_window(uk_evening, w) and audiences.in_window(syd_evening, w)
+    assert audiences.in_window(us_night, w)  # Sydney evening → still a Tier-1 slot
+    assert not audiences.in_window(us_night, audiences.windows_for("us"))

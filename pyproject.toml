@@ -44,6 +44,7 @@ dependencies = [
     "torch==2.8.*",
     "torchaudio==2.8.*",
     "demucs>=4.0.1",
+    "tzdata>=2026.6",
 ]
 
 # --- `samclips` terminal command → samclips/cli.py ---------------------------

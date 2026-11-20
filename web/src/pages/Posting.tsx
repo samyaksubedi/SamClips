@@ -115,7 +115,7 @@ export function PostingPage() {
                   {ch.name} {ch.niche && <Badge variant="secondary">{ch.niche}</Badge>}
                 </CardTitle>
                 <CardDescription>
-                  {ch.posts_per_day} posts/day per account · ≥ {ch.min_gap_min} min apart · {ch.window[0]}:00–{ch.window[1]}:00
+                  {ch.posts_per_day} posts/day per account · ≥ {ch.min_gap_min} min apart · posts for {ch.audience}
                 </CardDescription>
               </CardHeader>
               <CardContent className="grid gap-2">

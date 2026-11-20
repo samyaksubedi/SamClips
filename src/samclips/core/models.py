@@ -279,7 +279,9 @@ class Channel(Base):
     posts_per_day: Mapped[int] = mapped_column(Integer, default=4)  # per account
     min_gap_min: Mapped[int] = mapped_column(Integer, default=90)  # between two posts on one account
     window_start: Mapped[int] = mapped_column(Integer, default=10)  # posting hours (local), 10:00 …
-    window_end: Mapped[int] = mapped_column(Integer, default=23)  # … 23:00
+    window_end: Mapped[int] = mapped_column(Integer, default=23)  # … 23:00 (only for audience "local")
+    # Who we post for → posting windows in THEIR time zones (posting/audiences.py): tier1 | us | uk | au | local
+    audience: Mapped[str | None] = mapped_column(String(20), nullable=True, default="tier1")
     enabled: Mapped[bool] = mapped_column(default=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 

@@ -664,6 +664,7 @@ def campaign_action(campaign_id: int, action: str) -> dict:
 def list_channels() -> list[dict]:
     """Channels with their accounts and post counts."""
     from samclips.core.models import Account, Channel, Post
+    from samclips.services.posting.audiences import PRESETS
 
     with session_scope() as s:
         out = []
@@ -694,6 +695,7 @@ def list_channels() -> list[dict]:
                     "posts_per_day": ch.posts_per_day,
                     "min_gap_min": ch.min_gap_min,
                     "window": [ch.window_start, ch.window_end],
+                    "audience": PRESETS.get(ch.audience or "tier1", PRESETS["tier1"])["label"],
                     "enabled": ch.enabled,
                     "accounts": accounts,
                 }

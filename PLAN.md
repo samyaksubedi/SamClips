@@ -711,6 +711,12 @@ Tracker: views (30 min → 3 h → daily), approval / rejection (+ reason), earn
 | Instagram Reels | first choice: Instagram API (professional account) content publishing — 50 posts / 24 h; fallback: Playwright web upload | needs a Creator/Business account; API avoids browser automation |
 | X | later (Playwright) | few campaigns need it |
 
+**When to post (audience presets, posting/audiences.py — 2026-11-20)**: windows in the VIEWERS' local
+time, from 2026 studies (Buffer 7.1M TikTok posts / 1.8M YouTube videos, Sprout Social, SocialPilot):
+evenings ~6–11 pm strongest; morning ~7–10 am and lunch ~12–2 pm second; Shorts peak Friday evening,
+TikTok weekends. Presets: **tier1** (default: US Eastern 7–10, 12–14, 18–23 · UK 18–23 · Sydney 18–22),
+us, uk, au, local. Daily limits count per day in the preset's main zone. `samclips channel audience <slug> <preset>`.
+
 **Safety rules**
 - Nothing posts without approval at first (Telegram Approve → channel). Later per campaign: "auto-post approved style" switch.
 - Human pace: random waits/typing, posting windows (e.g. 10:00–23:00 local), max 3–6 posts/account/day, ≥ 45 min between posts on one account, never the same clip on two accounts at the same time.

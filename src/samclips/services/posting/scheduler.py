@@ -15,12 +15,14 @@ times don't look machine-made.
 import logging
 import random
 import re
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
 from samclips.core.db import session_scope
 from samclips.core.models import Account, Campaign, Channel, Clip, Moment, Post
+from samclips.services.posting import audiences
 
 log = logging.getLogger(__name__)
 
@@ -134,34 +136,35 @@ def _guard(s, clip: Clip, moment: Moment, platform: str, campaign_id: int | None
 
 
 def _next_slot(s, acc: Account, channel: Channel, now: datetime) -> datetime:  # noqa: ANN001
-    """The account's next free posting time (UTC), honouring hours, daily limit and spacing."""
+    """
+    The account's next free posting time (UTC): inside the channel's audience windows (each in its
+    own time zone, see posting/audiences.py), under the daily limit, at least `min_gap_min` from any
+    other post on this account, plus a random 0–15 min offset.
+    """
+    windows = audiences.windows_for(channel.audience, channel.window_start, channel.window_end)
     per_day = WARMING_PER_DAY if acc.status == "warming" else channel.posts_per_day
     gap = timedelta(minutes=channel.min_gap_min)
-    taken = sorted(
-        p for p in s.scalars(
+    taken = [
+        t.replace(tzinfo=UTC) if t.tzinfo is None else t
+        for t in s.scalars(
             select(Post.scheduled_at).where(Post.account_id == acc.id, Post.status.in_(ACTIVE_STATUSES))
         ).all()
-    )  # fmt: skip
-    taken = [t.replace(tzinfo=UTC) if t.tzinfo is None else t for t in taken]
-    local_now = now.astimezone()  # the laptop's time zone = the posting-hours time zone
-    for day in range(14):
-        d = (local_now + timedelta(days=day)).date()
-        # Day start + N hours (so a window ending at 24 = midnight works)
-        midnight = datetime(d.year, d.month, d.day, tzinfo=local_now.tzinfo)
-        start = midnight + timedelta(hours=channel.window_start)
-        end = midnight + timedelta(hours=channel.window_end)
-        same_day = [t for t in taken if t.astimezone(local_now.tzinfo).date() == d]
-        if len(same_day) >= per_day:
+    ]
+    per_day_count = Counter(audiences.day_key(t, windows) for t in taken)
+    candidate = now + timedelta(minutes=5)
+    for _ in range(3000):  # 10-minute steps → well over 14 days
+        slot = audiences.next_in_window(candidate, windows)
+        if slot is None:
+            break
+        if per_day_count[audiences.day_key(slot, windows)] >= per_day:
+            candidate = slot + timedelta(minutes=30)  # day full → move on towards the next day
             continue
-        candidate = max(start, local_now + timedelta(minutes=5))
-        if same_day:
-            candidate = max(candidate, max(same_day) + gap)
-        # Also keep the gap to anything scheduled right after (posts added out of order)
-        while any(abs(t - candidate) < gap for t in taken):
-            candidate += timedelta(minutes=10)
-        candidate += timedelta(minutes=random.randint(0, JITTER_MIN))
-        if candidate < end:
-            return candidate.astimezone(UTC)
+        if any(abs(t - slot) < gap for t in taken):
+            candidate = slot + timedelta(minutes=10)
+            continue
+        jittered = slot + timedelta(minutes=random.randint(0, JITTER_MIN))
+        final = jittered if audiences.in_window(jittered, windows) else slot
+        return final.astimezone(UTC)
     raise Blocked("no free slot in the next 14 days")
 
 
