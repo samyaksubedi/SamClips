@@ -320,3 +320,19 @@ class Post(Base):
     caption: Mapped[str] = mapped_column(Text, default="")  # post text incl. hashtags
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class Submission(Base):
+    """A posted clip's link submitted to its campaign on the clipping site (PLAN Phase 6g)."""
+
+    __tablename__ = "submissions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    post_id: Mapped[int] = mapped_column(ForeignKey("posts.id", ondelete="CASCADE"))
+    campaign_id: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending | submitted | failed | manual
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    submitted_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    # Filled by the tracker later: the site's verdict on the clip
+    review_status: Mapped[str | None] = mapped_column(String(20), nullable=True)  # approved | rejected | …

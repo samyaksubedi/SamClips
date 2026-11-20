@@ -90,6 +90,10 @@ def publish(post_id: int, dry_run: bool | None = None) -> str | None:
         log.exception("Post #%d failed", post_id)
         return None
     _finish(post_id, "posted", url=url)
+    # Made for a campaign → submit the link right away (Content Rewards: within 30 min)
+    from samclips.services.posting import submitter
+
+    submitter.queue(post_id)
     notify(messages.build("✅", f"Posted · {job['platform']} {job['handle']}",
                           facts=[("🎬", f"Clip #{job['clip_id']}")], link=("Open post", url)))  # fmt: skip
     return url

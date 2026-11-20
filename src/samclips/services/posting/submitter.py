@@ -1,0 +1,123 @@
+"""
+posting/submitter.py — submit a posted clip's link to its campaign (PLAN Phase 6g).
+
+Clipping sites only pay for views on posts you SUBMIT — Content Rewards wants the link within
+30 minutes of posting, Vyro counts views only from submission. So right after the publisher posts
+a clip that was made for a campaign:
+
+    queue(post_id)        → `submit_post` job (high priority)
+    submit(post_id)       hub bot browser: campaign page → Submit → paste link → confirm
+
+If the site can't be automated (not joined, account not connected, page changed), the user gets a
+Telegram message with the post link + campaign link to submit by hand inside the time limit.
+
+Status of the site-specific form: Content Rewards' Submit form only shows on JOINED campaigns —
+the selectors below are a best guess until the first joined campaign is inspected (then refined).
+"""
+
+import logging
+import re
+from datetime import UTC, datetime
+
+from samclips.core.db import session_scope
+from samclips.core.jobs import enqueue, job_handler
+from samclips.core.models import Campaign, Post, Submission
+from samclips.services.browser.session import human_click, human_type, open_browser, pause
+from samclips.services.notify import messages
+from samclips.services.notify.telegram import notify
+from samclips.services.posting.instagram import PostError, _screenshot
+from samclips.services.scout.sites import BY_KEY
+
+log = logging.getLogger(__name__)
+
+DEADLINE_MIN = 30  # Content Rewards: submit within 30 minutes of posting
+
+
+def queue(post_id: int) -> int | None:
+    """After a post goes live: queue its submission if it was made for a campaign."""
+    with session_scope() as s:
+        post = s.get(Post, post_id)
+        if post is None or not post.campaign_id or not post.post_url:
+            return None
+        sub = Submission(post_id=post_id, campaign_id=post.campaign_id)
+        s.add(sub)
+        s.flush()
+        sub_id = sub.id
+    enqueue("submit_post", {"submission_id": sub_id}, priority=25, max_attempts=2)
+    return sub_id
+
+
+@job_handler("submit_post")
+def submit_job(payload: dict) -> None:
+    submit(int(payload["submission_id"]))
+
+
+def submit(submission_id: int) -> bool:
+    """Submit one post link to its campaign. Falls back to a 'submit by hand' Telegram message."""
+    with session_scope() as s:
+        sub = s.get(Submission, submission_id)
+        post = s.get(Post, sub.post_id)
+        camp = s.get(Campaign, sub.campaign_id)
+        info = {"link": post.post_url, "platform": post.platform, "campaign_url": camp.url,
+                "title": camp.title, "site": camp.site, "joined": camp.joined_at is not None}  # fmt: skip
+    try:
+        if not info["joined"]:
+            raise PostError("the campaign isn't joined yet (tap Join on its alert first)")
+        if info["site"] != "contentrewards":
+            site_name = BY_KEY[info["site"]].name if info["site"] in BY_KEY else info["site"]
+            raise PostError(f"auto-submit for {site_name} isn't built yet")
+        _contentrewards(info["campaign_url"], info["link"])
+    except Exception as exc:
+        reason = str(exc).splitlines()[0][:300]
+        _done(submission_id, "manual", reason)
+        notify(
+            messages.build(
+                "📨", "Submit this post by hand",
+                headline=info["title"][:100],
+                facts=[("🔗", info["link"]), ("⏰", f"within {DEADLINE_MIN} min of posting"), ("💬", reason)],
+                link=("Open campaign", info["campaign_url"] or ""),
+            )
+        )  # fmt: skip
+        log.warning("Submission #%d needs a manual submit: %s", submission_id, reason)
+        return False
+    _done(submission_id, "submitted", None)
+    notify(messages.build("📨", "Submitted to the campaign", headline=info["title"][:100],
+                          facts=[("🔗", info["link"]), ("⏳", "waiting for the campaign's review")]))  # fmt: skip
+    return True
+
+
+def _contentrewards(campaign_url: str, link: str) -> None:
+    """Content Rewards: campaign page → Submit → paste the post link → confirm (best guess, see top)."""
+    with open_browser("hub") as ctx:
+        page = ctx.pages[0]
+        page.goto(campaign_url, wait_until="domcontentloaded", timeout=60_000)
+        pause(4, 6)
+        submit_btn = page.get_by_role(
+            "button", name=re.compile(r"submit( (a )?(clip|post|content|video))?", re.I)
+        ).first
+        if not submit_btn.count():
+            shot = _screenshot(page, "submit_no_button")
+            raise PostError(f"no Submit button on the campaign page — screenshot: {shot}")
+        human_click(submit_btn)
+        pause(1.5, 3)
+        box = page.locator("input[type='url'], input[placeholder*='link' i], input[placeholder*='url' i]").first
+        if not box.count():
+            shot = _screenshot(page, "submit_no_input")
+            raise PostError(f"no link box in the Submit form — screenshot: {shot}")
+        human_type(box, link)
+        pause(1, 2)
+        confirm = page.get_by_role("button", name=re.compile(r"^(submit|confirm|send)", re.I)).last
+        human_click(confirm)
+        pause(4, 6)
+        body = page.inner_text("body").lower()
+        if any(w in body for w in ("error", "not connected", "invalid", "already submitted")):
+            shot = _screenshot(page, "submit_error")
+            raise PostError(f"the site showed an error after submitting — screenshot: {shot}")
+
+
+def _done(submission_id: int, status: str, error: str | None) -> None:
+    with session_scope() as s:
+        sub = s.get(Submission, submission_id)
+        sub.status, sub.error = status, error
+        if status == "submitted":
+            sub.submitted_at = datetime.now(UTC)
