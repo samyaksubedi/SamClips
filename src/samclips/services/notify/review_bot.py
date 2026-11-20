@@ -1,0 +1,302 @@
+"""
+notify/review_bot.py — review clips from Telegram (PLAN 7b).
+
+Every clip that lands in Review is also sent to the user's Telegram as a small preview video with
+buttons:
+
+    [✅ Approve] [❌ Reject]
+    [🔁 Re-render]
+
+Reject asks for a reason (one tap): weak moment / bad crop / captions / hook / duplicate.
+The message is then edited to show the result ("✅ Approved"), so the chat doubles as a log.
+
+Two halves:
+    send_preview(clip_id)   called by the worker right after a clip renders (in a background thread,
+                            so a slow upload never holds up rendering)
+    run_bot()               long-polls Telegram for button presses; runs inside `samclips api`
+                            (or alone: `samclips telegram bot`). Only the configured chat can act.
+"""
+
+import json
+import logging
+import threading
+import time
+from pathlib import Path
+
+import httpx
+
+from samclips import paths
+from samclips.config import get_settings
+from samclips.core import ffmpeg
+from samclips.core.db import session_scope
+from samclips.core.models import Clip, Moment, Source
+
+log = logging.getLogger(__name__)
+
+_API = "https://api.telegram.org/bot{token}/{method}"
+
+# One-tap reject reasons (code → text saved on the clip; they feed the learning loop later)
+REASONS = {
+    "weak": "Weak moment",
+    "crop": "Bad crop / layout",
+    "caps": "Caption problems",
+    "hook": "Bad hook / title",
+    "dup": "Duplicate",
+}
+
+PREVIEW_HEIGHT = 854  # 480×854 preview: ~1–3 MB, uploads fast on a slow connection
+
+
+# ---------------------------------------------------------------- sending previews
+
+
+def send_preview_async(clip_id: int) -> None:
+    """Send the preview in the background (the worker goes on rendering)."""
+    if _enabled():
+        threading.Thread(target=_safe_send, args=(clip_id,), daemon=True, name=f"tg-preview-{clip_id}").start()
+
+
+def _safe_send(clip_id: int) -> None:
+    try:
+        send_preview(clip_id)
+    except Exception:  # never let an alert crash anything
+        log.warning("Telegram preview for clip #%d failed", clip_id, exc_info=True)
+
+
+def send_preview(clip_id: int) -> None:
+    """Upload a small preview of the clip with Approve / Reject / Re-render buttons."""
+    info = _clip_info(clip_id)
+    if info is None or not info["file"] or not Path(info["file"]).exists():
+        return
+    preview = _make_preview(Path(info["file"]), clip_id)
+    settings = get_settings()
+    with preview.open("rb") as fh:
+        resp = httpx.post(
+            _API.format(token=settings.telegram_bot_token, method="sendVideo"),
+            data={
+                "chat_id": settings.telegram_chat_id,
+                "caption": _caption(info),
+                "supports_streaming": "true",
+                "reply_markup": json.dumps(_buttons(clip_id)),
+            },
+            files={"video": (f"clip_{clip_id}.mp4", fh, "video/mp4")},
+            timeout=180,
+        )
+    resp.raise_for_status()
+    log.info("Telegram: preview of clip #%d sent", clip_id)
+
+
+def _make_preview(clip: Path, clip_id: int) -> Path:
+    """A 480p copy for the phone (the full 1080×1920 file can be 20+ MB)."""
+    out = paths.tmp_dir() / f"tg_preview_{clip_id}.mp4"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    ffmpeg.run_ffmpeg(
+        [
+            "-y",
+            "-i",
+            str(clip),
+            "-vf",
+            f"scale=-2:{PREVIEW_HEIGHT}",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "28",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "96k",
+            "-movflags",
+            "+faststart",
+            str(out),
+        ]  # fmt: skip
+    )
+    return out
+
+
+def _clip_info(clip_id: int) -> dict | None:
+    """What the caption needs, read in one DB session."""
+    from samclips.services.pipeline import load_options
+
+    with session_scope() as s:
+        clip = s.get(Clip, clip_id)
+        if clip is None:
+            return None
+        m = s.get(Moment, clip.moment_id)
+        src = s.get(Source, m.source_id)
+        info = {
+            "id": clip.id,
+            "file": clip.file_path,
+            "duration": clip.duration_sec or 0,
+            "hook": m.hook,
+            "title": m.title,
+            "score": m.score,
+            "picked_by": m.picked_by,
+            "source": src.title or src.url,
+            "source_id": src.id,
+        }
+    info["detector"] = load_options(info["source_id"]).get("detector")
+    return info
+
+
+def _caption(info: dict, status: str | None = None) -> str:
+    """Caption text under the preview (status line added after a button press)."""
+    tags = []
+    if info.get("detector"):
+        tags.append({"chat": "chat spike", "audio": "audio spike", "sweep": "Claude sweep"}.get(info["detector"], ""))
+    if info.get("picked_by") == "gemini":
+        tags.append("Gemini pick")
+    lines = [
+        f"🎬 #{info['id']} — {info['hook']}",
+        f"Score {info['score']:.0f} · {info['duration']:.0f}s"
+        + (f" · {', '.join(t for t in tags if t)}" if tags else ""),
+        f"Title: {info['title']}" if info.get("title") else "",
+        f"From: {info['source'][:90]}",
+        status or "",
+    ]
+    return "\n".join(line for line in lines if line)[:1000]
+
+
+def _buttons(clip_id: int) -> dict:
+    """The main keyboard."""
+    rows = [
+        [
+            {"text": "✅ Approve", "callback_data": f"a:{clip_id}"},
+            {"text": "❌ Reject", "callback_data": f"r:{clip_id}"},
+        ],
+        [{"text": "🔁 Re-render", "callback_data": f"rr:{clip_id}"}],
+    ]
+    return {"inline_keyboard": rows}
+
+
+def _reason_buttons(clip_id: int) -> dict:
+    """The 'why reject?' keyboard."""
+    rows = [[{"text": text, "callback_data": f"rj:{clip_id}:{code}"}] for code, text in REASONS.items()]
+    rows.append([{"text": "↩ Back", "callback_data": f"b:{clip_id}"}])
+    return {"inline_keyboard": rows}
+
+
+# ---------------------------------------------------------------- receiving button presses
+
+
+def run_bot(stop: threading.Event | None = None) -> None:
+    """Long-poll Telegram for button presses until `stop` is set (runs forever by default)."""
+    if not _enabled():
+        log.info("Telegram review bot not started (no token/chat id)")
+        return
+    log.info("Telegram review bot listening")
+    offset = _load_offset()
+    while not (stop and stop.is_set()):
+        try:
+            updates = _call("getUpdates", {"offset": offset, "timeout": 25, "allowed_updates": ["callback_query"]}, 35)
+        except Exception as exc:  # network down → wait and retry
+            log.debug("Telegram poll failed: %s", exc)
+            time.sleep(10)
+            continue
+        for upd in updates.get("result", []):
+            offset = upd["update_id"] + 1
+            _save_offset(offset)
+            if "callback_query" in upd:
+                try:
+                    handle_press(upd["callback_query"])
+                except Exception:
+                    log.exception("Telegram button handling failed")
+
+
+def start_bot_thread() -> threading.Thread | None:
+    """Start the bot next to the API server (daemon thread)."""
+    if not _enabled():
+        return None
+    thread = threading.Thread(target=run_bot, daemon=True, name="telegram-review-bot")
+    thread.start()
+    return thread
+
+
+def handle_press(cq: dict) -> None:
+    """Apply one button press (only from the configured chat — anyone else is ignored)."""
+    settings = get_settings()
+    chat_id = str(((cq.get("message") or {}).get("chat") or {}).get("id"))
+    if chat_id != str(settings.telegram_chat_id):
+        _call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": "Not allowed"})
+        return
+    msg = cq["message"]
+    parts = (cq.get("data") or "").split(":")
+    action, clip_id = parts[0], int(parts[1])
+    info = _clip_info(clip_id)
+    if info is None:
+        _call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": "Clip not found"})
+        return
+
+    if action == "a":
+        set_clip_status(clip_id, "approved")
+        _edit(msg, _caption(info, "✅ Approved"), None)
+        toast = "Approved"
+    elif action == "r":
+        _edit(msg, None, _reason_buttons(clip_id))  # ask why
+        toast = "Why reject?"
+    elif action == "rj":
+        reason = REASONS.get(parts[2], "Rejected")
+        set_clip_status(clip_id, "rejected", reason)
+        _edit(msg, _caption(info, f"❌ Rejected — {reason}"), None)
+        toast = "Rejected"
+    elif action == "b":
+        _edit(msg, None, _buttons(clip_id))
+        toast = ""
+    elif action == "rr":
+        from samclips.core.jobs import enqueue
+
+        enqueue("rerender_clip", {"clip_id": clip_id}, priority=20)
+        _edit(msg, _caption(info, "🔁 Re-rendering… (a new preview will arrive)"), None)
+        toast = "Re-render queued"
+    else:
+        toast = "Unknown button"
+    _call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": toast})
+
+
+def set_clip_status(clip_id: int, status: str, reason: str | None = None) -> None:
+    """Same effect as the dashboard's Approve / Reject buttons."""
+    with session_scope() as s:
+        clip = s.get(Clip, clip_id)
+        if clip is not None:
+            clip.status, clip.reject_reason = status, reason
+
+
+# ---------------------------------------------------------------- small helpers
+
+
+def _enabled() -> bool:
+    settings = get_settings()
+    return bool(settings.telegram_bot_token and settings.telegram_chat_id and settings.telegram_clip_previews)
+
+
+def _call(method: str, payload: dict, timeout: float = 20) -> dict:
+    resp = httpx.post(
+        _API.format(token=get_settings().telegram_bot_token, method=method), json=payload, timeout=timeout
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _edit(msg: dict, caption: str | None, keyboard: dict | None) -> None:
+    """Change the preview's caption and/or buttons (keyboard None = remove buttons)."""
+    base = {"chat_id": msg["chat"]["id"], "message_id": msg["message_id"]}
+    if caption is not None:
+        _call("editMessageCaption", {**base, "caption": caption, "reply_markup": keyboard or {"inline_keyboard": []}})
+    else:
+        _call("editMessageReplyMarkup", {**base, "reply_markup": keyboard or {"inline_keyboard": []}})
+
+
+def _offset_file() -> Path:
+    return paths.data_dir() / "telegram_offset.json"
+
+
+def _load_offset() -> int:
+    try:
+        return int(json.loads(_offset_file().read_text(encoding="utf-8"))["offset"])
+    except (OSError, ValueError, KeyError):
+        return 0
+
+
+def _save_offset(offset: int) -> None:
+    _offset_file().write_text(json.dumps({"offset": offset}), encoding="utf-8")

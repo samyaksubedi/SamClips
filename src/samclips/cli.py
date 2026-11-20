@@ -497,6 +497,23 @@ def telegram_setup(token: str = typer.Option(None, "--token", help="Bot token fr
     console.print("[red]No message seen.[/] Send your bot a message and run this again.")
 
 
+@telegram_app.command("bot")
+def telegram_bot() -> None:
+    """Handle Telegram review buttons (normally runs inside `samclips api`; use this if the API is off)."""
+    from samclips.services.notify.review_bot import run_bot
+
+    run_bot()
+
+
+@telegram_app.command("preview")
+def telegram_preview(clip_id: int = typer.Argument(..., help="Clip number")) -> None:
+    """Send one clip's preview with buttons to Telegram (e.g. to test)."""
+    from samclips.services.notify.review_bot import send_preview
+
+    send_preview(clip_id)
+    console.print("[green]Sent.[/]")
+
+
 @telegram_app.command("test")
 def telegram_test(text: str = typer.Argument("SamClips test alert ✅")) -> None:
     """Send a test alert."""

@@ -22,6 +22,7 @@ from samclips.core.jobs import PermanentError, enqueue, job_handler
 from samclips.core.models import Clip, Moment, Source
 from samclips.services.ingest import service as ingest
 from samclips.services.moments import service as moments
+from samclips.services.notify import review_bot
 from samclips.services.render import service as render
 from samclips.services.styles.default import get_template
 from samclips.services.transcribe import service as transcribe
@@ -96,6 +97,8 @@ def _alert_clips_ready(source_id: int, title: str, picks: list, options: dict) -
     best = max(picks, key=lambda p: p.score) if picks else None
     hook = f"\nBest: “{best.hook}” (score {best.score:.0f})" if best and best.hook else ""
     if options.get("live"):
+        if review_bot._enabled():
+            return  # every live clip already arrives as its own preview with buttons
         notify(
             f"🔴 New live clips — {title.split(' · ')[0]}{hook}\n{waiting} clip(s) waiting for review: {review}",
             key=f"live_clips_{options.get('session_id')}",
@@ -494,6 +497,7 @@ def rerender_clip(clip_id: int) -> None:
             c = s.get(Clip, clip_id)
             c.file_path, c.duration_sec = str(result.path), result.duration
             c.status, c.error, c.template_name = "pending_review", None, template.name
+        review_bot.send_preview_async(clip_id)
     except Exception as exc:
         with session_scope() as s:
             c = s.get(Clip, clip_id)
@@ -543,6 +547,8 @@ def _render_moment(  # noqa: ANN001 - template/facecam types are imported lazily
         with session_scope() as s:
             c = s.get(Clip, clip_id)
             c.file_path, c.duration_sec, c.status = str(result.path), result.duration, "pending_review"
+        # Phone preview with Approve / Reject buttons (background upload)
+        review_bot.send_preview_async(clip_id)
     except render.ClipTooShort as exc:
         # Not an error: the moment just doesn't have enough video → skipped, not shown for review
         log.info("Clip #%d skipped: %s", clip_id, exc)

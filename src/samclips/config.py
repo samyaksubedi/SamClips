@@ -84,6 +84,7 @@ class Settings(BaseSettings):
     # --- Telegram alerts (PLAN 7b). Token from @BotFather; chat id found by `samclips telegram setup` ---
     telegram_bot_token: str | None = None
     telegram_chat_id: str | None = None
+    telegram_clip_previews: bool = True  # each new clip → phone preview with Approve/Reject buttons
 
     # --- RAM guard (PLAN 4.2b): alert when free RAM is low; browser jobs wait for enough RAM ---
     low_ram_alert_gb: float = 1.5  # Telegram alert below this much free RAM (at most every 30 min)

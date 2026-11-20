@@ -38,6 +38,11 @@ def create_app() -> FastAPI:
     app.include_router(dashboard.router)
     app.include_router(review.router, prefix="/legacy")
 
+    # Telegram review buttons (Approve / Reject / Re-render) are handled while the API runs
+    from samclips.services.notify.review_bot import start_bot_thread
+
+    start_bot_thread()
+
     # Serve C:\SamClipsData\clips\ at /media so <video> tags can stream the clips
     app.mount("/media", StaticFiles(directory=paths.clips_dir()), name="media")
 
