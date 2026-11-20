@@ -74,6 +74,12 @@ class Settings(BaseSettings):
     # Set live_keep_recordings=true to keep everything for `samclips live to-source` (full-VOD processing).
     live_keep_recordings: bool = False
     live_buffer_min: int = 30
+    # Multi-detector live (PLAN Phase 5b). Chat spikes alone miss moments chat doesn't react to:
+    # audio spikes = sustained screaming/laughing vs the stream's last 10 min (no Claude cost);
+    # sweep = every N minutes the newest N minutes go through the full Whisper + Claude flow
+    # (≈ 6 Claude calls/hour/stream at 10; 0 = off; use 15 when recording 3 streams).
+    live_audio_spikes: bool = True
+    live_sweep_min: int = 10
 
     # --- Video encoding ---
     video_encoder: str = "auto"  # auto | h264_nvenc | libx264

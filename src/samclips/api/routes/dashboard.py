@@ -286,8 +286,12 @@ def list_clips(status: str = "pending_review", limit: int = 200) -> list[dict]:
             for c, m, src in rows
         ]
     # Add renderer details (layout.json) + poster thumbnail, outside the DB session
+    from samclips.services.pipeline import load_options
+
     for clip in clips:
         clip.update(_clip_layout(clip["id"]))
+        # Which live detector found it (chat / audio / sweep); None for normal videos
+        clip["detector"] = load_options(clip["source_id"]).get("detector")
         clip["thumb"] = _thumb_url(clip["id"], clip.pop("file_path"))
     return clips
 

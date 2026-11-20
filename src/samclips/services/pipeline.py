@@ -251,7 +251,16 @@ def process_source(source_id: int) -> list[int]:
         )
         # Nothing clip-worthy (e.g. gameplay with almost no talking) is a normal result, not an
         # error: finish as "skipped" so the job isn't retried (retries would just re-ask Claude)
-        is_live = bool(load_options(source_id).get("live"))
+        options = load_options(source_id)
+        is_live = bool(options.get("live"))
+        # Live sweep cuts: drop moments already clipped by a chat/audio spike in this window
+        # ("exclude" = [[start, end], ...] in this video's seconds) → no duplicate clips
+        exclude = options.get("exclude") or []
+        if exclude:
+            before = len(picks)
+            picks = [p for p in picks if not any(a <= (p.start + p.end) / 2 <= b for a, b in exclude)]
+            if len(picks) < before:
+                log.info("Source #%d: %d pick(s) dropped (already clipped by a spike)", source_id, before - len(picks))
         strong = [p for p in picks if p.score >= settings.min_clip_score]
         if not picks or (is_live and not strong):
             reason = "no usable moments" if not picks else f"no moment scored ≥ {settings.min_clip_score}"

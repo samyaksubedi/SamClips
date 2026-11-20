@@ -58,6 +58,8 @@ export type Clip = {
   created_at: string
   layouts?: Record<string, number>
   cold_open?: boolean
+  /** Live clips: which detector found the moment (chat / audio / sweep) */
+  detector?: 'chat' | 'audio' | 'sweep' | null
 }
 
 export type Job = {

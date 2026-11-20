@@ -18,6 +18,9 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { useApprove, useClips, useOverview, useRerender, useReject } from '@/hooks/queries'
 import type { Clip } from '@/lib/api'
+
+/** Short labels for the live detector that found a clip */
+const DETECTOR_LABEL: Record<string, string> = { chat: 'Chat spike', audio: 'Audio spike', sweep: 'Claude sweep' }
 import { duration } from '@/lib/format'
 
 // Tabs shown above the grid (count = key in the overview numbers)
@@ -74,6 +77,8 @@ function ClipCard({ clip, onOpen, onApprove, onReject, onRerender }: CardProps) 
           <StatusBadge status={clip.status} />
           <Badge variant="secondary">Score {Math.round(clip.score)}</Badge>
           {clip.cold_open && <Badge variant="secondary">Cold open</Badge>}
+          {/* Live clips: which detector found it (chat spike / audio spike / Claude sweep) */}
+          {clip.detector && <Badge variant="outline">{DETECTOR_LABEL[clip.detector]}</Badge>}
         </div>
         <p className="text-muted-foreground line-clamp-2 text-sm">{clip.caption}</p>
         <p className="text-muted-foreground truncate text-xs">

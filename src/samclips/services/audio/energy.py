@@ -98,7 +98,7 @@ def measure(video: Path) -> Energy:
     finally:
         proc.stdout.close()
         proc.wait()
-    log.info("Audio energy measured: %.0f min", len(db) * HOP / 60)
+    log.debug("Audio energy measured: %.0f min", len(db) * HOP / 60)
     return Energy(hop=HOP, db=db, centroid=centroid)
 
 

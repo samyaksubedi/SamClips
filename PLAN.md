@@ -504,7 +504,58 @@ C:\SamClipsData\                  # heavy data, NOT synced (see Infrastructure)
 | Live test 1 (old code) | 3 Twitch streams × 30 min: 14.7k chat msgs, 14 spikes, 13 jobs; clips 8–25 s, one scored 55; 5.8 GB raw | found: short clips, weak clip, no-moment retries, disk use |
 | Live test 2 (fixes) | 3 streams × 15 min, 1-min pieces, 3-min buffer: 9 clips 19–48 s, scores 78–92; rolling buffer deleting pieces every scan; facecam reused per channel; <1 MB left per session after end | ✅ |
 | Rolling buffer | keep last `LIVE_BUFFER_MIN` (30) min of raw pieces while recording unless `LIVE_KEEP_RECORDINGS=true`; emergency stop below half the min free disk | ✅ |
-| Still open | Kick chat (Centrifugo), audio-only spikes for chat-less streams, discovery ("who's live in GTA 6"), Twitch VOD chat replay, auto-delete old recordings by age | todo |
+| Still open | Kick chat (Centrifugo), multi-detector live (Phase 5b), discovery ("who's live in GTA 6"), Twitch VOD chat replay, auto-delete old recordings by age | todo |
+
+### Phase 5b — Multi-detector live (planned 2026-11-20, building)
+Problem: on live, only CHAT spikes started a clip. Moments chat doesn't react to (a funny line, a story
+payoff, a scream while chat is slow, YouTube's capped "Top chat") were missed.
+
+```
+                 ┌─ 1. Chat spikes        (built)                 instant
+recording ──────►├─ 2. Audio spikes       (new, cheap, no Claude) ~1 min delay
+ (rolling 30 min)└─ 3. Claude sweep       (new, smart)            ~10 min delay
+                          │
+                          ▼
+     merge overlapping windows → cut → normal clip pipeline (score ≥ 65 gate, max clips/hour)
+```
+
+| Step | What | Status |
+|---|---|---|
+| 1. Audio spikes | every scan, measure loudness of new recording pieces; trigger on SUSTAINED scream/laugh vs the last 10 min of that stream (re-uses the VOD "Hype" energy code) | building |
+| 2. Claude sweep | every `LIVE_SWEEP_MIN` (10) min: cut the newest 10 min (+1 min overlap) → normal process_source flow (Whisper + Claude + judge) with the chat slice → finds funny lines / setups + payoffs / stories | building |
+| 3. Merge + source | a window already cut (any detector) is not cut again; each clip records which detector found it (chat / audio / sweep) → shown in the dashboard | building |
+| 4. Replay test | run the detectors offline on a saved recording; compare with what fan channels clipped from that stream | todo |
+| 5. End-of-stream pass | optional: full VOD pass over the whole stream after it ends (needs `LIVE_KEEP_RECORDINGS` or the VOD) | partly (`live to-source`) |
+| 6. Visual signals | gameplay events (explosions, crashes, police) from scene change/motion; big facecam reactions | later |
+
+Claude budget: sweep ≈ 6 calls/hour/stream (+ judge) → fine for 1–2 streams on Pro; with 3 streams,
+sweep every 15 min.
+
+### Idea — YouTube "Ask" (Gemini) as a second opinion for uploaded videos (planned 2026-11-20)
+Seen on TikTok ("Clipper Destination"): YouTube's built-in **Ask about this video** (Gemini) can be given
+a prompt like *"Find the 10 moments most likely to go viral as a 30–60 s short; start–end timestamp,
+one-line reason (funny / shocking / emotional / big reaction), 5-word hook, strongest first"* and
+returns a ranked timestamp list. Gemini watches the **video frames**, which our transcript + audio flow
+can't fully see (e.g. a plane crash or an alligator with nobody talking).
+
+How it would fit (does NOT replace our flow; adds candidates):
+1. VOD added in the dashboard → (if enabled) a Playwright job opens the video in the user's own
+   logged-in **Brave profile** (persistent context, same as Phase 6 posting), clicks **Ask**, pastes the
+   prompt, waits for the answer, copies the text.
+2. Parse lines like `(0:16:15 - 0:17:00): Shocking - … Hook: …` → candidate moments tagged
+   `source = gemini`.
+3. Merge with our own candidates → Claude judge ranks everything together (Gemini picks get a
+   "GEMINI PICK" tag in the transcript so Claude can weigh visual moments) → normal render.
+4. Dashboard shows which clips came from Gemini → after some weeks we see if they perform.
+
+Limits / risks:
+- Only for videos already on YouTube (not our own live recordings, not Drive files).
+- "Ask" isn't on every video / account / country; the feature and its UI change → selectors in a
+  config + Claude self-heal, graceful skip when the button is missing.
+- Uses the user's logged-in account: low volume (a few videos per day, human pace), one profile,
+  never in parallel; it's automation of a logged-in UI → account-flag risk, keep it opt-in.
+- Timestamps can be off by a few seconds → our silence/sentence snapping still trims each clip.
+- Build after Phase 6's Playwright/Brave-profile base exists (same browser layer).
 
 ### Phase 2 breakdown
 | Step | Solves | Approach |

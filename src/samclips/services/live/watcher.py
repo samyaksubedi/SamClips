@@ -5,11 +5,15 @@ Every few seconds:
     1. CHECK   each enabled watchlist channel every `live_check_every_sec` (one yt-dlp request each)
     2. RECORD  a channel that went live → new LiveSession + Recorder (video pieces + chat log),
                up to `live_max_parallel` at once, only while enough disk is free
-    3. SPIKES  every 30 s per recording: read the chat log, find chat explosions
-    4. CLIP    each new strong spike (score ≥ live_spike_min_score, max N per hour) → cut the window
-               around it (45 s before → 12 s after, because chat reacts late) → it becomes a normal
-               Source with its chat slice → a `process_source` job (the worker transcribes it,
-               Claude picks the best 15–60 s, renders it) → it lands in the Review page
+    3. DETECT  every 30 s per recording, three detectors (PLAN Phase 5b):
+                 chat  — chat explosions (spikes.py)
+                 audio — sustained screaming/laughing vs the stream's last 10 min (audio_spikes.py)
+                 sweep — every `live_sweep_min` minutes the newest minutes go through the full
+                         Whisper + Claude flow (finds funny lines / stories nobody reacted to)
+    4. CLIP    each new strong spike (max N per hour) → cut the window around it → a normal Source
+               (+ chat slice) → a `process_source` job (the worker transcribes it, Claude picks the
+               best 15–60 s, renders it) → Review page. A window already cut by another detector
+               isn't cut again; sweep cuts skip moments a spike already clipped.
     5. FINISH  when a stream ends: session marked ended, recording kept (or deleted) per settings
 
 Run `samclips worker` next to it — the worker does the transcription/Claude/rendering.
@@ -31,6 +35,7 @@ from samclips.core.db import session_scope
 from samclips.core.jobs import enqueue
 from samclips.core.models import LiveChannel, LiveSession, Source
 from samclips.services.live import spikes as spikes_mod
+from samclips.services.live.audio_spikes import LiveAudio
 from samclips.services.live.chat import read_log
 from samclips.services.live.platforms import Channel, check_live, parse_channel
 from samclips.services.live.recorder import Recorder
@@ -39,6 +44,13 @@ log = logging.getLogger(__name__)
 
 TICK_SEC = 5  # main loop pace
 SPIKE_EVERY_SEC = 30  # how often each recording's chat is scanned for spikes
+SWEEP_OVERLAP_SEC = 60  # each Claude sweep starts 1 min before the previous one ended (edge moments)
+
+
+def _overlap_share(w0: float, w1: float, windows: list[tuple[float, float]]) -> float:
+    """Largest share of [w0, w1] already covered by one earlier cut window (0–1)."""
+    length = max(1e-9, w1 - w0)
+    return max((max(0.0, min(w1, b) - max(w0, a)) / length for a, b in windows), default=0.0)
 
 
 class _Active:
@@ -49,10 +61,13 @@ class _Active:
         self.channel_row_id = channel_row_id
         self.recorder = recorder
         self.opts = opts  # niche / creator / language for clips
-        self.handled: set[float] = set()  # spike start times already clipped (or skipped)
+        self.handled: set[tuple[str, float]] = set()  # (detector, spike start) already clipped/skipped
         self.clip_times: list[float] = []  # wall times clips were made (for the per-hour cap)
         self.clips_made = 0  # total clips queued from this recording
         self.last_scan = 0.0
+        self.cut_windows: list[tuple[float, float]] = []  # wall-time windows already cut (any detector)
+        self.audio: LiveAudio | None = None  # growing loudness curve (created with the first piece)
+        self.swept_until: float | None = None  # wall time up to which the Claude sweep has looked
 
 
 def add_channel(url: str, *, niche: str | None = None, creator: str | None = None, language: str | None = None) -> int:
@@ -183,7 +198,7 @@ class Watcher:
     # ------------------------------------------------------------------ 3+4. spikes → clips
 
     def _scan_spikes(self, act: _Active, force: bool = False) -> None:
-        """Find chat spikes in this recording and turn new strong ones into clip jobs."""
+        """Run the chat + audio detectors (and the sweep) and turn new strong hits into clip jobs."""
         if not force and time.time() - act.last_scan < SPIKE_EVERY_SEC:
             return
         act.last_scan = time.time()
@@ -191,55 +206,128 @@ class Watcher:
         if not rec.parts:
             return
         origin = rec.parts[0]["wall_start"]
-        messages = read_log(rec.folder / "chat.jsonl")
-        found = spikes_mod.detect(messages, origin=origin)
         recorded_until = rec.recorded_until()
 
-        for spike in found:
-            key = spike.start
-            if key in act.handled or spike.score < self.settings.live_spike_min_score:
+        # --- Detector 1: chat explosions ---
+        messages = read_log(rec.folder / "chat.jsonl")
+        found = spikes_mod.detect(messages, origin=origin)
+        hits: list[tuple[str, float, float, float, str]] = []  # (detector, key, w0, w1, title label)
+        for sp in found:
+            if sp.score >= self.settings.live_spike_min_score:
+                w0, w1 = (origin + t for t in sp.clip_window())
+                hits.append(("chat", sp.start, w0, w1, f"chat {sp.ratio:.1f}x · {', '.join(sp.top[:3])}"))
+
+        # --- Detector 2: sustained screaming / laughing in the stream audio ---
+        audio_found = []
+        if self.settings.live_audio_spikes:
+            if act.audio is None:
+                act.audio = LiveAudio(origin)
+            act.audio.update(rec, time.time())
+            audio_found = act.audio.spikes()
+            for sp in audio_found:
+                w0, w1 = (origin + t for t in sp.clip_window())
+                kind = "screaming" if sp.screaming else "loud"
+                hits.append(("audio", sp.start, w0, w1, f"audio {kind} {sp.density:.0%}"))
+
+        # Handle hits in time order; each window is cut once, whichever detector saw it first
+        for detector, key, w0, w1, label in sorted(hits, key=lambda h: h[2]):
+            if (detector, key) in act.handled:
                 continue
-            # Wall-clock window around the spike (chat reacts AFTER the moment)
-            w0, w1 = (origin + t for t in spike.clip_window())
             if w1 > recorded_until and not force:
                 continue  # the video after the spike isn't on disk yet → try again next scan
-            act.handled.add(key)
+            act.handled.add((detector, key))
+            # Mostly cut already (by the other detector, or an earlier version of this spike)? → skip
+            if _overlap_share(w0, w1, act.cut_windows) > 0.5:
+                continue
             # Per-hour cap so one hype stream can't flood the review queue
             act.clip_times = [t for t in act.clip_times if t > time.time() - 3600]
             if len(act.clip_times) >= self.settings.live_max_clips_per_hour:
-                log.info("Session #%d: spike at %.0fs skipped (hourly cap reached)", act.session_id, spike.start)
+                log.info("Session #%d: %s spike skipped (hourly cap reached)", act.session_id, detector)
                 continue
-            if self._clip_spike(act, spike, w0, w1):
+            if self._queue_cut(act, w0, w1, name=f"{detector}_{int(key):06d}", label=label):
                 act.clip_times.append(time.time())
-                act.clips_made += 1
+
+        # --- Detector 3: the Claude sweep over everything recorded since the last sweep ---
+        self._sweep(act, origin, recorded_until, force)
 
         # Keep the session's counters fresh for the dashboard
         with session_scope() as s:
             sess = s.get(LiveSession, act.session_id)
-            sess.chat_messages, sess.spikes = len(messages), len(found)
+            sess.chat_messages, sess.spikes = len(messages), len(found) + len(audio_found)
             sess.clips_queued = act.clips_made
         (rec.folder / "spikes.json").write_text(json.dumps([sp.to_dict() for sp in found], indent=2), encoding="utf-8")
+        (rec.folder / "audio_spikes.json").write_text(
+            json.dumps([sp.to_dict() for sp in audio_found], indent=2), encoding="utf-8"
+        )
 
-    def _clip_spike(self, act: _Active, spike: spikes_mod.Spike, w0: float, w1: float) -> bool:
-        """Cut the spike window into a file → new Source (+ its chat slice) → process_source job."""
+    def _sweep(self, act: _Active, origin: float, recorded_until: float, force: bool) -> None:
+        """
+        Every `live_sweep_min` minutes: cut the newest minutes (+1 min overlap with the previous
+        sweep) and send them through the normal Whisper + Claude flow. Moments a spike already
+        clipped are excluded, so the sweep only adds what the spikes missed.
+        """
+        every = self.settings.live_sweep_min * 60
+        if every <= 0:
+            return
+        if act.swept_until is None:
+            act.swept_until = origin
+        new = recorded_until - act.swept_until
+        # On stop (force): sweep the remainder too, if there's a meaningful amount
+        if new < every and not (force and new >= 120):
+            return
+        w0 = max(origin, act.swept_until - SWEEP_OVERLAP_SEC)
+        # Never reach back past the rolling buffer (those pieces are deleted)
+        if not self.settings.live_keep_recordings:
+            w0 = max(w0, recorded_until - self.settings.live_buffer_min * 60 + 30)
+        w1 = recorded_until
+        act.swept_until = w1
+        # Spike windows inside this sweep → "exclude" ranges in the cut's own seconds
+        exclude = [[max(0.0, a - w0), min(w1, b) - w0] for a, b in act.cut_windows if b > w0 and a < w1]
+        stamp = datetime.fromtimestamp(w0).strftime("%H:%M")
+        self._queue_cut(
+            act,
+            w0,
+            w1,
+            name=f"sweep_{int(w0 - origin):06d}",
+            label=f"sweep from {stamp} ({(w1 - w0) / 60:.0f} min)",
+            clips_wanted=0,  # auto: ~1 per 6 min; only moments scoring ≥ the cutoff are rendered
+            extra={"exclude": exclude} if exclude else None,
+            priority=10,
+            remember=False,  # a sweep doesn't block later spikes in the same minutes
+        )
+
+    def _queue_cut(
+        self,
+        act: _Active,
+        w0: float,
+        w1: float,
+        *,
+        name: str,
+        label: str,
+        clips_wanted: int = 1,
+        extra: dict | None = None,
+        priority: int = 12,
+        remember: bool = True,
+    ) -> bool:
+        """Cut [w0, w1] into a file → new Source (+ its chat slice) → process_source job."""
+        from samclips.services.ingest.service import write_meta
         from samclips.services.pipeline import create_source
 
         rec = act.recorder
         cut_dir = rec.folder / "cuts"
         cut_dir.mkdir(exist_ok=True)
-        cut = rec.cut(w0, w1, cut_dir / f"spike_{int(spike.start):06d}.mp4")
+        cut = rec.cut(w0, w1, cut_dir / f"{name}.mp4")
         if cut is None:
             return False
-        # The cut becomes a normal Source: 1 clip, with the channel's style/language
-        # "live" = strict mode: only clips scoring above the cutoff, no weak fallback
-        source_id = create_source(str(cut), clips_wanted=1, options={**act.opts, "live": True})
+        # The cut becomes a normal Source with the channel's style/language.
+        # "live" = strict mode: only clips scoring above the cutoff, no weak fallback.
+        # "detector" is kept in the options so the dashboard / stats can show which one found it.
+        detector = name.split("_")[0]
+        options = {**act.opts, "live": True, "detector": detector, **(extra or {})}
+        source_id = create_source(str(cut), clips_wanted=clips_wanted, options=options)
         with session_scope() as s:
-            src = s.get(Source, source_id)
-            src.title = f"{rec.channel.handle} live · chat {spike.ratio:.1f}x · {', '.join(spike.top[:3])}"
+            s.get(Source, source_id).title = f"{rec.channel.handle} live · {label}"
         # Tag the cut with its channel → the facecam is detected once per streamer and reused
-        # (same framing on every clip, and no re-detection for each spike)
-        from samclips.services.ingest.service import write_meta
-
         paths.source_dir(source_id).mkdir(parents=True, exist_ok=True)
         write_meta(
             paths.source_dir(source_id),
@@ -251,13 +339,12 @@ class Watcher:
         )
         # Its chat slice (t = seconds into the cut) → the pipeline adds CHAT EXPLODED tags for Claude
         chat_file = paths.source_dir(source_id) / "chat.jsonl"
-        chat_file.parent.mkdir(parents=True, exist_ok=True)
         chat_file.write_text("".join(m.to_json() + "\n" for m in rec.chat_between(w0, w1)), encoding="utf-8")
-        job_id = enqueue("process_source", {"source_id": source_id}, priority=12)
-        log.info(
-            "Session #%d: chat spike %.1fx (%d msgs, top %s) → source #%d, job #%d",
-            act.session_id, spike.ratio, spike.messages, spike.top[:3], source_id, job_id,
-        )  # fmt: skip
+        job_id = enqueue("process_source", {"source_id": source_id}, priority=priority)
+        if remember:
+            act.cut_windows.append((w0, w1))
+        act.clips_made += 1
+        log.info("Session #%d: %s → source #%d, job #%d", act.session_id, label, source_id, job_id)
         return True
 
     # ------------------------------------------------------------------ disk housekeeping
