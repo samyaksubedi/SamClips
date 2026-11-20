@@ -250,7 +250,81 @@ export type Post = {
   hook: string
   campaign_id: number | null
   creator: string | null
+  /** Tracker numbers (null until the first reading) */
+  views: number | null
+  likes: number | null
+  comments: number | null
+  stats_at: string | null
 }
+
+// ----------------------------------------------------------------- Stats page (tracker, PLAN 6h)
+
+/** Last 24 h in numbers (same as the daily Telegram summary) */
+export type StatsSummary = {
+  clips_made: number
+  approved: number
+  rejected: number
+  top_reject_reason: string | null
+  waiting_review: number
+  posted: number
+  scheduled_next: number
+  post_failures: number
+  views_gained: number
+  views_total: number
+  top_post: { hook: string; views: number; platform: string } | null
+  estimated_usd: number
+  paid_usd: number
+  new_campaigns: number
+  best_campaign: { title: string; score: number } | null
+  claude_calls: number
+  failed_jobs: number
+}
+
+/** A posted clip with its latest numbers */
+export type TrackedPost = {
+  id: number
+  clip_id: number
+  platform: string
+  account: string
+  hook: string
+  duration: number | null
+  posted_at: string | null
+  post_url: string | null
+  views: number | null
+  likes: number | null
+  comments: number | null
+  stats_at: string | null
+  stats_error: string | null
+  campaign: string | null
+  review_status: string | null
+  estimated_usd: number | null
+}
+
+/** "Average views by …" row */
+export type GroupRow = { name: string; posts: number; avg_views: number }
+
+export type Insights = {
+  clips: Record<string, number>
+  approval_rate: number | null
+  reject_reasons: { reason: string; count: number }[]
+  by_detector: GroupRow[]
+  by_length: GroupRow[]
+  by_creator: GroupRow[]
+  by_platform: GroupRow[]
+  judged_posts: number
+}
+
+export type Payout = { id: number; site: string; amount_usd: number; note: string; campaign_id: number | null; paid_at: string }
+
+export type Earnings = {
+  estimated_usd: number
+  paid_usd: number
+  pool_views: number
+  campaigns: { campaign_id: number; title: string; site: string; pay_model: string; posts: number; views: number; estimated_usd: number }[]
+  payouts: Payout[]
+}
+
+export type ControlState = { paused: { by: string; at: string | null } | null; worker_alive: boolean; live_alive: boolean }
 
 export type Templates = Record<'niche' | 'creator', TemplateLayer[]>
 
@@ -313,4 +387,15 @@ export const api = {
   creatorSources: (slug: string) => request<Source[]>(`/api/sources?creator=${encodeURIComponent(slug)}&limit=100`),
   scanCampaigns: () => post<{ job_id: number }>('/api/campaigns/scan'),
   templates: () => request<Templates>('/api/templates'),
+  // Stats page (tracker) + pause / resume
+  statsSummary: () => request<StatsSummary>('/api/stats/summary'),
+  statsViews: (days = 14) => request<{ day: string; views: number }[]>(`/api/stats/views?days=${days}`),
+  statsPosts: () => request<TrackedPost[]>('/api/stats/posts'),
+  insights: () => request<Insights>('/api/stats/insights'),
+  earnings: () => request<Earnings>('/api/stats/earnings'),
+  addPayout: (body: { site: string; amount_usd: number; note?: string }) => post<{ id: number }>('/api/stats/payouts', body),
+  deletePayout: (id: number) => request<{ ok: boolean }>(`/api/stats/payouts/${id}`, { method: 'DELETE' }),
+  trackNow: () => post<{ job_id: number }>('/api/stats/track'),
+  control: () => request<ControlState>('/api/control'),
+  setControl: (action: 'pause' | 'resume') => post<ControlState>(`/api/control/${action}`),
 }

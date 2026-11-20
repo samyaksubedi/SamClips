@@ -503,8 +503,21 @@ C:\SamClipsData\                  # heavy data, NOT synced (see Infrastructure)
 
 ## 10. Build phases
 
-### ▶ Status + what's left (updated 2026-11-21)
-Running: API (dashboard) + worker (jobs, hourly Campaign Scout, posting queue). Posting is in **dry run**.
+### ▶ Status + what's left (updated 2026-11-21, overnight build)
+Running: API (dashboard + Telegram bot) + worker (jobs, hourly Campaign Scout, posting queue, tracker,
+daily summary). Posting is in **dry run**.
+
+**Built overnight 2026-11-21** (all tested: 155 pytest tests, live checks noted):
+- 6h Tracker + Stats page + daily Telegram summary + earnings/payouts + Learning Loop (our best/worst
+  hooks by real views go into the moment prompt) — `services/tracker/`, `api/routes/stats.py`, `/stats`
+- Telegram mini dashboard: /status /review /posts /campaigns /creators /live /earnings /summary /pause
+  /resume /help (+ "/" menu); pause flag + worker/live heartbeats (`core/control.py`); dashboard Pause all
+- Self-healing browser scripts (`browser/healing.py`) — tested end-to-end with Brave + real Claude
+- Kick chat on Centrifugo (`live/kick_chat.py`) — tested live: 126 messages in 40 s
+- Twitch Helix + Kick public API live checks (`live/official_api.py`) — need the user's dev apps
+- Caption Part B "who is speaking" (`transcribe/speakers.py`, pyannote) — needs HF token + extra
+- Long YouTube VODs (≥ 60 min) download ≤ 1080p
+- README rewritten + docs/ (setup, architecture, usage, posting-and-tracking, live, troubleshooting)
 
 **Waiting on the user**
 1. Join a campaign on Content Rewards (a per-views GTA one, e.g. Dasgasd3m / Lucky Latvian $2/1K) → then
@@ -514,14 +527,17 @@ Running: API (dashboard) + worker (jobs, hourly Campaign Scout, posting queue). 
 3. Turn dry run off (`SAMCLIPS_POSTING_DRY_RUN=false` in `.env`) when ready to really post.
 4. Create TikTok later (→ 6e). Delete the private draft of clip #103 in YouTube Studio.
 5. Check the YouTube pictures of NAO and Tokyo Girl (generic names → maybe another person).
+6. Restart `samclips api` + `samclips worker` (+ `live run`) so the overnight code runs.
+7. Optional: Twitch + Kick developer apps → `SAMCLIPS_TWITCH_CLIENT_*` / `SAMCLIPS_KICK_CLIENT_*`;
+   Hugging Face token → `SAMCLIPS_HF_TOKEN` + `SAMCLIPS_CAPTION_SPEAKERS=streamer_only` +
+   `uv sync --extra speakers` (worker stopped). Steps in docs/setup.md.
 
-**To build next (no account needed)**
-- 6h Tracker + Stats page (views per post, approvals, earnings, daily Telegram summary) → Learning Loop.
-- Telegram mini dashboard (/status /review /posts /campaigns /creators /live /earnings /pause /resume + daily summary).
-- Self-healing browser scripts (failure → screenshot + DOM → Claude proposes selector fix → dry-run → retry).
-- Caption Part B "who is speaking" (needs a Hugging Face token), cap long YouTube VODs at 1080p,
-  Twitch + Kick via official developer apps.
-- README + setup guide + docs before making the repo public.
+**To build next**
+- Read campaign verdicts (approved / rejected per submission) from the clipping sites into the tracker
+  (needs a joined campaign with submissions to see the page).
+- Caption Part B steps 5–7: facecam lip check, `all_styled` policy, speaker tags in Claude's transcript.
+- Voice print per creator (instead of "most talking time = streamer").
+- Before going public: scrub personal paths / names from PLAN.md + the dashboard greeting; choose a licence.
 
 
 | Phase | Deliverable | Done when |
@@ -557,7 +573,7 @@ Running: API (dashboard) + worker (jobs, hourly Campaign Scout, posting queue). 
 | Twitch live chat | anonymous IRC (justinfan), read-only | ✅ tested (Kai Cenat ~15 msg/5 s) |
 | YouTube live chat | yt-dlp follows `live_chat` live, file tailed | ✅ tested (~2 msg/s) — chat-downloader 0.2.8 is broken |
 | YouTube chat replay (VODs) | yt-dlp `live_chat` subtitle → CHAT EXPLODED tags in the transcript + judge | ⚠️ code ready, but as of 2026-11-20 YouTube hides VOD chat replays from yt-dlp (tested Speed, Ludwig, NASA, SpaceX: none; web client needs a PO token). Falls back gracefully. Our own live recordings always have chat. |
-| Kick chat | Kick moved Pusher → Centrifugo on 2026-10-13 (token via web.kick.com realtime auth) | ❌ TODO — Kick still records; falls back to audio |
+| Kick chat | Kick moved Pusher → Centrifugo on 2026-10-13 → guest token + Centrifugo websocket (`live/kick_chat.py`) | ✅ 2026-11-21 (126 msgs / 40 s live) |
 | Twitch recording | Streamlink → ffmpeg segments (Streamlink skips ad breaks; plain HLS recorded "Commercial break in progress") | ✅ |
 | YouTube recording | ffmpeg, separate video + audio HLS (YouTube live no longer offers muxed formats) | ✅ |
 | Timeline | segments anchored on file last-write time → stays right across skipped ads/reconnect gaps | ✅ unit-tested |
@@ -765,9 +781,9 @@ us, uk, au, local. Daily limits count per day in the preset's main zone. `samcli
 | 6e | ⬜ TikTok web upload (dry-run first, then real) — waits for the TikTok account | TikTok account logged into the channel browser |
 | 6f | ✅ Instagram Reels via instagram.com in the channel browser (Create → Original crop → caption → Share); dry run passes | IG professional account (+ Facebook page for the API) |
 | 6g | 🟡 Auto-submit: Submission table, posted campaign clips queued, Telegram 'submit by hand' fallback with 30-min deadline; Content Rewards form = best guess until a JOINED campaign's submit form is inspected | — (hub already logged in) |
-| 6h | ⬜ Tracker: views, approvals, earnings, daily Telegram summary, Stats page; feeds the Learning Loop | — |
+| 6h | ✅ Tracker: views (YouTube API / yt-dlp), approvals, estimated earnings + payouts, daily Telegram summary, Stats page; feeds the Learning Loop (2026-11-21) | — |
 
-### Self-healing browser scripts (planned 2026-11-21)
+### Self-healing browser scripts (planned 2026-11-21 · ✅ built: browser/healing.py, fixes in <data>/browser/selector_fixes.json)
 Today: a failing script (Instagram / YouTube Studio / clipping sites) saves a screenshot + reason,
 the post is marked failed, Telegram alerts — a human (or Claude in a chat) fixes the selector.
 Plan:
@@ -786,7 +802,7 @@ Rules: never touches login / captcha / 2FA / payment pages; max 1 self-fix per s
 every change logged + Telegram "🔧 Fixed the Instagram Share button (new selector)"; selectors move
 to versioned JSON files (`assets/selectors/*.json`) so fixes are data, not code edits.
 
-### Telegram as a mini dashboard (planned 2026-11-21)
+### Telegram as a mini dashboard (planned 2026-11-21 · ✅ built: notify/commands.py)
 Bot commands (only the user's chat), answers in the same message layout as the alerts:
 | Command | Shows |
 |---|---|

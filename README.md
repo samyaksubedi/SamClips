@@ -1,91 +1,95 @@
 # SamClips
 
-Local clipping automation. **Phase 1 — Clip Factory:** paste a long video link →
-get vertical 9:16 clips with face-centred framing, word-by-word captions, a hook box,
-silences removed and normalised audio, ready to review in your browser.
+**Local, always-on clipping automation.** Give it a long video, a VOD or a live stream, and
+it makes vertical 9:16 clips with smart framing and word-synced captions. It also finds
+clipping campaigns that pay per view, posts the clips you approve and tracks their views and
+earnings. You can control all of it from a local dashboard or from Telegram.
 
-Full roadmap: [PLAN.md](PLAN.md).
+Everything runs on your own computer. The "brain" is [Claude Code](https://claude.com/claude-code)
+in headless mode (`claude -p`), so it runs on your Claude subscription and needs no API key.
 
-## Setup (once)
+> Status: personal project, in active use. Built and tested on Windows 11 + an RTX 4050 (6 GB).
+> See [PLAN.md](PLAN.md) for the full roadmap and the current status.
+
+## What it does
+
+| Area | What you get |
+|---|---|
+| **Clip Factory** | Link (YouTube / Twitch / Kick / Drive / direct / local file) → download → Whisper transcript on the GPU → Claude picks the moments (judge round ranks all candidates) → 9:16 render with NVENC |
+| **Smart framing** | Face tracking, two-speaker stacking, facecam-on-top split for gaming streams (facecam found automatically and remembered per channel), blurred full-frame for gameplay |
+| **Captions** | Word-by-word captions with a hook box; every word re-timed by voice isolation (Demucs) + forced alignment (wav2vec2). Optional "who is speaking" filter drops game characters / other people (pyannote) |
+| **Live recorder** | Watchlist of YouTube / Twitch / Kick channels; records live streams; chat spikes, audio spikes and a periodic Claude sweep turn moments into clips while the stream runs |
+| **Styles** | Niche + creator style layers, learned from real viral Shorts (Viral Indexer) |
+| **Campaign Scout** | Reads Content Rewards, Vyro, Promote.fun, Clipster and Clipstake every hour, scores campaigns 0–100 for your niche, alerts the good ones as picture cards, reads their rules, joins on one tap |
+| **Posting** | Approved clips are scheduled into your audience's best hours; posted to YouTube (official API, Studio fallback) and Instagram (bot browser); links submitted to the campaign. **Dry run by default** |
+| **Self-healing scripts** | When a site changes a button, Claude finds the new one from a screenshot. The fix is tested on the page and proven by a dry run before a real post uses it |
+| **Tracker** | Views / likes / comments of every post (30 min → 3 h → daily), estimated earnings per campaign, payouts, a daily Telegram summary, and a learning loop: your best and worst hooks feed back into clip picking |
+| **Dashboard** | `http://127.0.0.1:8000` — Home, Review, Videos, Live, Creators, Campaigns, Posting, Stats, Jobs, Styles; pause / resume everything |
+| **Telegram** | Clip previews with Approve / Reject / Re-render, campaign alerts, and commands: `/status /review /posts /campaigns /creators /live /earnings /summary /pause /resume` |
+
+## Requirements
+
+- Windows 10/11 (other systems may work but aren't tested; paths default to `C:\SamClipsData`)
+- Python 3.11 and [uv](https://docs.astral.sh/uv/)
+- FFmpeg on PATH (an NVENC build for GPU encoding), Node.js (yt-dlp uses it for YouTube)
+- An NVIDIA GPU with ≥ 6 GB is strongly recommended (Whisper, Demucs, alignment); CPU works, slowly
+- [Claude Code](https://claude.com/claude-code) installed and logged in (`claude` on PATH)
+- Brave browser, only for the bot-browser features (campaign sites, Instagram, YouTube Studio)
+
+## Quick start
 
 ```powershell
-# 1. Install Python dependencies into .venv (uv reads pyproject.toml)
-uv sync
+uv sync                          # install Python dependencies into .venv
+copy .env.example .env           # optional: settings (all have defaults)
+uv run samclips doctor           # check ffmpeg, NVENC, CUDA and Claude
 
-# 2. Optional: copy the settings template and edit it
-copy .env.example .env
+cd web; npm install; npm run build; cd ..   # build the dashboard once
 
-# 3. Check that ffmpeg, NVENC, CUDA and Claude are all found
-uv run samclips doctor
+uv run samclips api              # terminal 1: dashboard at http://127.0.0.1:8000
+uv run samclips worker           # terminal 2: background jobs (clips, posting, scout, tracker)
+uv run samclips live run         # terminal 3 (optional): live recorder
 ```
 
-Needs: Python 3.11, FFmpeg on PATH, Node (for YouTube downloads via yt-dlp), Claude Code
-logged in (`claude` on PATH). Heavy data goes to `C:\SamClipsData` (change with
-`SAMCLIPS_DATA_DIR`).
-
-## Make clips
+Make clips from a link (or use **Make clips** on the dashboard):
 
 ```powershell
-# Run everything now (download → transcribe → Claude picks moments → render)
-uv run samclips clip "https://www.youtube.com/watch?v=..." -n 5
-
-# Or queue it and let the background worker do it
-uv run samclips clip "https://..." --queue
-uv run samclips worker
+uv run samclips clip "https://www.youtube.com/watch?v=..." --queue
 ```
 
 The first run downloads the Whisper model (~1.6 GB) into `C:\SamClipsData\models`.
 
-## Dashboard
+**Full setup guide** (Telegram, YouTube upload, bot browsers, clipping sites, developer apps,
+Hugging Face token): [docs/setup.md](docs/setup.md).
 
-```powershell
-uv run samclips api       # dashboard + API at http://127.0.0.1:8000
-uv run samclips worker    # second terminal: processes videos/re-renders added from the dashboard
-```
+## Documentation
 
-Pages: Overview (numbers + charts), Review (play / approve / reject / re-render / copy caption),
-Videos (add links, pipeline status), Jobs (background queue), Styles (layers + playbooks).
-The old Phase 1 page is still at `/legacy/`.
-
-The dashboard lives in `web/` (Vite + React + TypeScript, Tailwind v4, shadcn/ui, Recharts,
-TanStack Query). After changing it, rebuild once — FastAPI serves `web/dist`:
-
-```powershell
-cd web
-npm install      # first time only
-npm run build    # → web/dist, served by `samclips api`
-npm run dev      # optional: live-reload dev server on :5173 (proxies /api to :8000)
-```
-
-## Live streams (Phase 5)
-
-```powershell
-uv run samclips live add https://www.twitch.tv/kaicenat --lang en      # watchlist
-uv run samclips live add https://www.youtube.com/@IShowSpeed --creator ishowspeed
-uv run samclips live run          # terminal 1: check channels, record live ones, clip chat spikes
-uv run samclips worker            # terminal 2: turns the spike cuts into clips
-uv run samclips live list         # watchlist + recordings
-uv run samclips live to-source 3  # after a stream: process the whole recording like a long VOD
-```
-
-- Twitch: recorded with Streamlink (skips ad breaks) + live chat via anonymous IRC.
-- YouTube: recorded with ffmpeg (separate video + audio) + live chat followed with yt-dlp.
-- Kick: recorded, but chat is not supported yet (Kick moved chat to Centrifugo in Oct 2026).
-- A chat spike (≥3× the last 10 minutes, lots of LMAO/💀/W) → 45 s before … 12 s after is cut →
-  normal pipeline (Whisper + Claude with CHAT EXPLODED + audio-energy tags) → Review page.
-- Settings: `SAMCLIPS_LIVE_*` in `.env.example` / `config.py` (parallel recordings, quality,
-  disk guard, spike threshold, max clips per hour).
-
-## Other commands
-
-| Command | What it does |
+| Doc | About |
 |---|---|
-| `samclips clips` | List clips and their status |
-| `samclips worker --once` | Process the queue, then exit |
-| `uv run pytest` | Run the tests |
-| `uv run ruff check .` | Lint |
+| [docs/setup.md](docs/setup.md) | Step-by-step local setup, from zero to posting |
+| [docs/architecture.md](docs/architecture.md) | Processes, data flow, folders, database tables |
+| [docs/usage.md](docs/usage.md) | Daily use: the dashboard, the CLI and Telegram commands |
+| [docs/posting-and-tracking.md](docs/posting-and-tracking.md) | Channels, dry run, self-healing, auto-submit, tracker, earnings |
+| [docs/live.md](docs/live.md) | Live recorder: YouTube / Twitch / Kick, chat, spikes, official APIs |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | Common problems and fixes |
+| [.env.example](.env.example) | Every setting, with comments |
+| [PLAN.md](PLAN.md) | Design notes, roadmap and status |
 
-## Project layout
+## Ground rules built in
 
-See PLAN.md §9. Code lives in `src/samclips/` (`api/`, `core/`, `services/`).
-Every file, function and code block is commented — keep it that way.
+- You approve every clip before it's posted; posting starts in **dry run**.
+- Bot browsers act at human pace, one job per browser; logins are always typed by you, never
+  by the app. No captcha solving, no rate-limit tricks, and no unofficial API keys.
+- Gambling campaigns are hidden.
+- Claude usage is logged on every call and paused when the plan limit is reached. Work resumes
+  by itself when the limit resets.
+
+## Development
+
+```powershell
+uv run pytest                    # tests (no network, GPU or real Telegram needed)
+uv run ruff check . ; uv run ruff format .
+cd web; npm run dev              # dashboard with live reload on :5173 (proxies /api to :8000)
+```
+
+Code lives in `src/samclips/` (`api/` thin routes, `core/` db/jobs/claude/ffmpeg, `services/` the
+features). Every file, function and code block is commented — keep it that way.

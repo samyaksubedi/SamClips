@@ -64,6 +64,8 @@ export function PostsTable({ creator }: { creator?: string }) {
                     <Badge variant={STATUS_VARIANT[p.status] ?? 'outline'}>{p.status}</Badge>
                     {p.error && <div className="text-muted-foreground mt-1 max-w-[260px] truncate text-xs" title={p.error}>{p.error}</div>}
                     {p.post_url && <a className="mt-1 block text-xs underline" href={p.post_url} target="_blank" rel="noreferrer">open post</a>}
+                    {/* Tracker numbers (PLAN 6h) once the first reading is in */}
+                    {p.views != null && <div className="text-muted-foreground mt-1 text-xs tabular-nums">{p.views.toLocaleString('en')} views</div>}
                   </TableCell>
                   <TableCell className="pr-4 text-right">
                     {p.status === 'scheduled' && (

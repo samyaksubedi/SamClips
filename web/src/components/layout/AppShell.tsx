@@ -3,6 +3,9 @@
 // a status card at the bottom, and a quiet top bar (page title left, theme + user pill right).
 import {
   CalendarClock,
+  ChartColumn,
+  Pause,
+  Play,
   Clapperboard,
   House,
   ListChecks,
@@ -35,7 +38,7 @@ import {
   SidebarProvider,
   SidebarTrigger,
 } from '@/components/ui/sidebar'
-import { useOverview } from '@/hooks/queries'
+import { useControl, useOverview, useSetControl } from '@/hooks/queries'
 
 type NavItem = { to: string; label: string; icon: LucideIcon }
 
@@ -56,6 +59,7 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
       { to: '/creators', label: 'Creators', icon: Users },
       { to: '/campaigns', label: 'Campaigns', icon: Target },
       { to: '/posting', label: 'Posting', icon: CalendarClock },
+      { to: '/stats', label: 'Stats', icon: ChartColumn },
     ],
   },
   {
@@ -82,8 +86,17 @@ function ThemeToggle() {
 /** Bottom-of-sidebar card: posting mode, live recordings, disk (like a small status widget). */
 function StatusCard() {
   const { data: o } = useOverview()
+  const { data: ctl } = useControl()
+  const setControl = useSetControl()
   if (!o) return null
+  const paused = !!ctl?.paused
   const rows = [
+    // Worker heartbeat (core/control.py): is the background worker running at all?
+    {
+      label: 'Worker',
+      value: paused ? 'Paused' : ctl?.worker_alive ? 'Running' : 'Stopped',
+      tone: paused ? 'text-tint-orange-fg' : ctl?.worker_alive ? 'text-tint-green-fg' : 'text-destructive',
+    },
     { label: 'Posting', value: o.dry_run ? 'Dry run' : 'Live', tone: o.dry_run ? 'text-tint-orange-fg' : 'text-tint-green-fg' },
     { label: 'Recording', value: o.recording ? `${o.recording} stream${o.recording > 1 ? 's' : ''}` : 'Off', tone: o.recording ? 'text-tint-green-fg' : 'text-muted-foreground' },
     { label: 'Disk', value: `${Math.round(o.disk_free_gb)} GB free`, tone: 'text-muted-foreground' },
@@ -99,6 +112,16 @@ function StatusCard() {
           </div>
         ))}
       </div>
+      {/* Pause / resume everything (same as Telegram /pause /resume) */}
+      <Button
+        variant="secondary"
+        size="sm"
+        className="mt-3 w-full rounded-full"
+        disabled={setControl.isPending}
+        onClick={() => setControl.mutate(paused ? 'resume' : 'pause')}
+      >
+        {paused ? <Play /> : <Pause />} {paused ? 'Resume' : 'Pause all'}
+      </Button>
     </div>
   )
 }

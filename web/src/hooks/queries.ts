@@ -42,6 +42,32 @@ export function useCancelPost() {
   const qc = useQueryClient()
   return useMutation({ mutationFn: (id: number) => api.cancelPost(id), onSuccess: () => qc.invalidateQueries({ queryKey: ['posts'] }) })
 }
+// --- Stats page (tracker) + pause / resume ---
+export const useStatsSummary = () => useQuery({ queryKey: ['stats-summary'], queryFn: api.statsSummary, refetchInterval: SLOW })
+export const useStatsViews = (days = 14) =>
+  useQuery({ queryKey: ['stats-views', days], queryFn: () => api.statsViews(days), refetchInterval: SLOW })
+export const useStatsPosts = () => useQuery({ queryKey: ['stats-posts'], queryFn: api.statsPosts, refetchInterval: SLOW })
+export const useInsights = () => useQuery({ queryKey: ['insights'], queryFn: api.insights, refetchInterval: SLOW })
+export const useEarnings = () => useQuery({ queryKey: ['earnings'], queryFn: api.earnings, refetchInterval: SLOW })
+export function usePayoutChange() {
+  const qc = useQueryClient()
+  const refresh = () => {
+    for (const key of ['earnings', 'stats-summary']) qc.invalidateQueries({ queryKey: [key] })
+  }
+  return {
+    add: useMutation({ mutationFn: api.addPayout, onSuccess: refresh }),
+    remove: useMutation({ mutationFn: api.deletePayout, onSuccess: refresh }),
+  }
+}
+export const useTrackNow = () => useMutation({ mutationFn: api.trackNow })
+export const useControl = () => useQuery({ queryKey: ['control'], queryFn: api.control, refetchInterval: LIVE })
+export function useSetControl() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (action: 'pause' | 'resume') => api.setControl(action),
+    onSuccess: (data) => qc.setQueryData(['control'], data),
+  })
+}
 export const useCreators = () => useQuery({ queryKey: ['creators'], queryFn: api.creators, refetchInterval: SLOW })
 export const useCreator = (slug: string) =>
   useQuery({ queryKey: ['creator', slug], queryFn: () => api.creator(slug), refetchInterval: LIVE })

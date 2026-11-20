@@ -51,6 +51,12 @@ dependencies = [
     "google-auth-oauthlib>=1.5.0",
 ]
 
+# --- Optional extras (install with `uv sync --extra <name>`) ------------------
+[project.optional-dependencies]
+# "Who is speaking" captions (transcribe/speakers.py): pyannote speaker diarization.
+# Also needs SAMCLIPS_HF_TOKEN (free Hugging Face token, model terms accepted).
+speakers = ["pyannote.audio>=3.3,<4"]
+
 # --- `samclips` terminal command → samclips/cli.py ---------------------------
 [project.scripts]
 samclips = "samclips.cli:app"
