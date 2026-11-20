@@ -9,6 +9,7 @@ that are already done (e.g. it won't download or transcribe the same video twice
 
 import json
 import logging
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import select
@@ -168,6 +169,32 @@ def queue_source(url: str, clips_wanted: int | None = None, options: dict | None
     return source_id, job_id
 
 
+def _live_clipped(options: dict) -> list[tuple[float, float]]:
+    """
+    Wall-clock ranges of moments already clipped from the same live session (other cuts).
+    Only clips that weren't rejected/failed count. Cheap: a session has a few dozen sources at most.
+    """
+    session = options.get("session_id")
+    if session is None:
+        return []
+    ranges: list[tuple[float, float]] = []
+    since = datetime.now(UTC) - timedelta(days=2)  # a live session never runs longer than this
+    with session_scope() as s:
+        rows = s.execute(
+            select(Moment.source_id, Moment.start_sec, Moment.end_sec)
+            .join(Clip, Clip.moment_id == Moment.id)
+            .join(Source, Source.id == Moment.source_id)
+            .where(Clip.status.notin_(("rejected", "failed", "skipped")))
+            .where(Source.created_at >= since)
+        ).all()
+    cache: dict[int, dict] = {}
+    for source_id, start, end in rows:
+        opts = cache.setdefault(source_id, load_options(source_id))
+        if opts.get("session_id") == session and opts.get("wall_start") is not None:
+            ranges.append((opts["wall_start"] + start, opts["wall_start"] + end))
+    return ranges
+
+
 def _set_status(source_id: int, status: str, error: str | None = None) -> None:
     """Update a source's pipeline status (shown in the UI)."""
     with session_scope() as s:
@@ -256,6 +283,12 @@ def process_source(source_id: int) -> list[int]:
         # Live sweep cuts: drop moments already clipped by a chat/audio spike in this window
         # ("exclude" = [[start, end], ...] in this video's seconds) → no duplicate clips
         exclude = options.get("exclude") or []
+        # Live cuts of the same stream overlap (two spikes 50 s apart, or a sweep) → Claude can pick
+        # the SAME moment twice. Drop picks already clipped from another cut, compared in stream time.
+        if is_live and options.get("wall_start") is not None:
+            exclude = exclude + [
+                [a - options["wall_start"], b - options["wall_start"]] for a, b in _live_clipped(options)
+            ]
         if exclude:
             before = len(picks)
             picks = [p for p in picks if not any(a <= (p.start + p.end) / 2 <= b for a, b in exclude)]

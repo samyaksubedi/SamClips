@@ -45,3 +45,32 @@ def test_overlap_share() -> None:
     assert _overlap_share(120, 190, cuts) == 1.0
     assert _overlap_share(180, 280, cuts) == 0.2
     assert _overlap_share(300, 400, cuts) == 0.0
+
+
+def test_live_clipped_finds_same_session_moments_in_stream_time(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    """Two overlapping spike cuts: the 2nd sees the 1st's clipped moment in wall time (no duplicate)."""
+    from samclips import config
+    from samclips.core import db
+    from samclips.core.models import Clip, Moment
+    from samclips.services import pipeline
+
+    # Throw-away database + data folder (never the real one)
+    monkeypatch.setenv("SAMCLIPS_DATA_DIR", str(tmp_path))
+    config.get_settings.cache_clear()
+    monkeypatch.setattr(db, "_engine", None)
+    monkeypatch.setattr(db, "_SessionLocal", None)
+    db.init_db()
+    try:
+        first = pipeline.create_source("a.mp4", 1, {"live": True, "session_id": 7, "wall_start": 1000.0})
+        other = pipeline.create_source("b.mp4", 1, {"live": True, "session_id": 8, "wall_start": 1000.0})
+        with db.session_scope() as s:
+            for src in (first, other):
+                m = Moment(source_id=src, start_sec=40.0, end_sec=70.0)
+                s.add(m)
+                s.flush()
+                s.add(Clip(moment_id=m.id, status="pending_review"))
+        # Only session 7's clip counts, at wall time 1040–1070
+        assert pipeline._live_clipped({"session_id": 7}) == [(1040.0, 1070.0)]
+    finally:
+        db.get_engine().dispose()
+        config.get_settings.cache_clear()

@@ -323,7 +323,15 @@ class Watcher:
         # "live" = strict mode: only clips scoring above the cutoff, no weak fallback.
         # "detector" is kept in the options so the dashboard / stats can show which one found it.
         detector = name.split("_")[0]
-        options = {**act.opts, "live": True, "detector": detector, **(extra or {})}
+        # session_id + wall_start let the pipeline compare picks across cuts in stream time (no duplicates)
+        options = {
+            **act.opts,
+            "live": True,
+            "detector": detector,
+            "session_id": act.session_id,
+            "wall_start": w0,
+            **(extra or {}),
+        }
         source_id = create_source(str(cut), clips_wanted=clips_wanted, options=options)
         with session_scope() as s:
             s.get(Source, source_id).title = f"{rec.channel.handle} live · {label}"
