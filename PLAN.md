@@ -359,19 +359,24 @@ Campaign rules always win. Manual mode: paste any reference clip → template in
 
 ---
 
-## 7. Web UI (localhost:3000)
+## 7. Web UI (127.0.0.1:8000, served by the API)
 
-| Page | Content |
+Look (redesigned 2026-11-21, inspired by Content Rewards' dashboard): Inter, light-grey canvas + white
+rounded cards, ONE orange accent, pill buttons/tabs, soft tinted chips, matching dark mode.
+Sidebar groups: **Clips** (Home, Review, Videos, Live) · **Grow** (Creators, Campaigns, Posting) ·
+**System** (Jobs, Styles) + a status card (posting dry-run/live, recordings, disk).
+
+| Page | Content (built) |
 |---|---|
-| 🏠 Home | Today's earnings, clips posted, waiting review, live recordings, job queue, Claude usage, alerts |
-| 🎯 Campaigns | Ranked list across all sites, filters, brief summary (Claude-parsed rules), source links, assigned Channel, template |
-| 🔴 Live | Watchlist status, discovery suggestions, chat-rate graph with spikes, recordings |
-| ✂️ Review | Clip cards with approve / edit / re-render / reject |
-| 📈 Stats | Earnings per campaign / site / Channel / account, pending vs paid, approval rate, best templates/hooks/times |
-| 🎨 Styles | Templates per niche/creator, variants, playbooks, "make template from reference clip" |
-| ⚙️ Settings | Channels & accounts, browser profiles ("Open browser to log in"), clipping-site accounts, limits, disk, Telegram |
-
-Telegram bot: alerts + quick approve/reject from phone.
+| 🏠 Home | Greeting, "Finish setting up" checklist from the real state (`/api/setup`: Telegram, channel, YouTube API, IG login, hub login, joined campaign, dry run off), tiles (to review, approved, posted, processing), charts, recent videos |
+| ✂️ Review | Tabs by status, clip cards, approve / reject-with-reason / re-render, big player |
+| 🎞 Videos | Sources + all found moments (render saved candidates) |
+| 🔴 Live | Live now in GTA 6 (YouTube discovery, Record button), watchlist, recordings (latest 5 + show all; stale ones = stopped) |
+| 👤 Creators | Cards (banner + real YouTube picture, clips / approval % / campaigns, best pay); creator page with banner header, KPIs, tabs Campaigns / Clips / Posts / Videos |
+| 🎯 Campaigns | Discover feed: hero carousel (top 3), theme rows (GTA 6 · Streamer clipping · Music · Brand & UGC), image cards with fit score + pay chips; campaign page `/campaigns/:id` (hero, chips, Read rules / Join → Make clips, pay + budget bar, fit, brief, Do / Don't, footage) |
+| 📤 Posting | Channels + accounts (platform icons, warming), upcoming / done posts, cancel |
+| ⚙️ Jobs, 🎨 Styles | Worker queue; style layers |
+| 📈 Stats / ⚙️ Settings | **Not built** — Stats comes with the Tracker (6h); settings are CLI + `.env` for now |
 
 ---
 
@@ -379,6 +384,10 @@ Telegram bot: alerts + quick approve/reject from phone.
 
 - Bot created with @BotFather → token in `.env`; my chat ID whitelisted (bot ignores everyone else).
 - `python-telegram-bot` with **long polling** (laptop calls Telegram; no public URL/webhook needed).
+- Campaign alerts (2026-11-21) = a **picture card** (notify/cards.py, Pillow: campaign banner + creator
+  picture + pay chips + budget bar) with caption (pay per 100K views after fee, $ left or pool rules,
+  creator, type, platforms, site fee, fit score in plain words) + buttons Read rules · Join · Open on site.
+  Only NEW campaigns with fit ≥ 60, once each, max 5 per site per hourly scan.
 - Message types: campaign alerts, "N clips waiting review", clip preview (low-bitrate MP4,
   under the 50 MB Bot API upload limit) with inline buttons **[✅ Approve] [🔁 Re-render] [❌ Reject]**,
   approved/rejected/flagged, cap hit, budget low, payout ready, logged out, script broken, job errors.
@@ -494,14 +503,35 @@ C:\SamClipsData\                  # heavy data, NOT synced (see Infrastructure)
 
 ## 10. Build phases
 
+### ▶ Status + what's left (updated 2026-11-21)
+Running: API (dashboard) + worker (jobs, hourly Campaign Scout, posting queue). Posting is in **dry run**.
+
+**Waiting on the user**
+1. Join a campaign on Content Rewards (a per-views GTA one, e.g. Dasgasd3m / Lucky Latvian $2/1K) → then
+   inspect its submit form and finish 6g auto-submit.
+2. Connect @clippedinvix (YouTube + Instagram) on Content Rewards; connect Whop for payouts; set up
+   Vyro + Promote.fun accounts.
+3. Turn dry run off (`SAMCLIPS_POSTING_DRY_RUN=false` in `.env`) when ready to really post.
+4. Create TikTok later (→ 6e). Delete the private draft of clip #103 in YouTube Studio.
+5. Check the YouTube pictures of NAO and Tokyo Girl (generic names → maybe another person).
+
+**To build next (no account needed)**
+- 6h Tracker + Stats page (views per post, approvals, earnings, daily Telegram summary) → Learning Loop.
+- Telegram mini dashboard (/status /review /posts /campaigns /creators /live /earnings /pause /resume + daily summary).
+- Self-healing browser scripts (failure → screenshot + DOM → Claude proposes selector fix → dry-run → retry).
+- Caption Part B "who is speaking" (needs a Hugging Face token), cap long YouTube VODs at 1080p,
+  Twitch + Kick via official developer apps.
+- README + setup guide + docs before making the repo public.
+
+
 | Phase | Deliverable | Done when |
 |---|---|---|
 | **1. Clip Factory** ✅ built 2026-11-19 (tested: 14-min TED talk → 2 clips; transcribe 26s on GPU, Claude 11s, render ~7s/clip) | Backend skeleton, DB, job queue, Claude client; Ingest (YouTube/Drive/direct); Whisper; Moment Finder; Renderer (9:16, face crop, captions, silence cut); basic Review page | Paste a YouTube link → 5–10 captioned 9:16 clips appear in Review |
 | **2a. Smart Cropping + Layouts** ✅ built + tested 2026-11-19 (TED: track + fit_blur per shot; GTA stream: facecam bottom-left found via Claude, split layout; edited Hinglish video: per-shot switching between split / face_track / fit_blur; language fix `--lang`) | YuNet face detector, per-shot analysis (PySceneDetect), smooth face tracking, auto layout per shot: `face_track`, `dual` (2 speakers stacked), `facecam_split` (facecam top + gameplay bottom), `fit_blur` (no face → full frame on blurred bg); facecam auto-detect (static face + persistent border edges, Claude vision fallback) cached per channel; 1440p downloads; captions on the seam | TED: faces tracked + slides shown fully; GTA facecam stream: cam on top, gameplay below |
 | **2. Viral Index + Styles** | Indexer, style fingerprints, template generation + layering, beat-sync engine, HyperFrames captions, manual "reference clip → template" | Speed + GTA templates generated and applied to new clips |
-| **3a. Dashboard UI** ✅ built 2026-11-19 | `web/`: Vite + React + TS, Tailwind v4, **shadcn/ui** (radix-nova) + shadcn charts (Recharts), TanStack Query, React Router; served by FastAPI from `web/dist`. Pages: Overview (hero number + stat tiles, clips/day + Claude calls/day column charts, layout screen-time segmented bar — dataviz-validated palette, tooltips, table twins, dark mode), Review (thumbnails, approve/reject-with-reason/re-render/copy caption), Videos (add link dialog with lang/niche/creator), Jobs, Styles. JSON API in `api/routes/dashboard.py` | Done |
+| **3a. Dashboard UI** ✅ built 2026-11-19, redesigned 2026-11-21 (see §7) | `web/`: Vite + React + TS, Tailwind v4, **shadcn/ui** (radix-nova) + shadcn charts (Recharts), TanStack Query, React Router; served by FastAPI from `web/dist`. Pages: Overview (hero number + stat tiles, clips/day + Claude calls/day column charts, layout screen-time segmented bar — dataviz-validated palette, tooltips, table twins, dark mode), Review (thumbnails, approve/reject-with-reason/re-render/copy caption), Videos (add link dialog with lang/niche/creator), Jobs, Styles. JSON API in `api/routes/dashboard.py` | Done |
 | **3. Review + Tracker** (rest) | Full Review UI, Telegram bot (alerts + approve buttons), Channels/accounts, social stats tracking, snapshots, Stats page | Posted clips (posted manually) are tracked per account |
-| **4. Campaign Scout** ✅ scout built + tested 2026-11-20 (5 sites in the `hub` bot browser: Content Rewards 71, Clipster 140, Clipstake 34, Promote.fun 20, Vyro 7 campaigns; Claude reads the cards, our code scores 0–100 by niche fit / type / pay after fee / budget left / freshness; 47 gambling hidden; Telegram alert for new ones ≥ 60; every 3 h; dashboard Campaigns page). Still todo: brief parsing, join/submit, earnings | SC-Hub profile, Content Rewards + Clipster adapters, brief parsing, scoring, alerts, submission/balance tracking | Ranked campaign list + Telegram alerts + earnings view |
+| **4. Campaign Scout** ✅ scout built + tested 2026-11-20 (5 sites in the `hub` bot browser: Content Rewards 71, Clipster 140, Clipstake 34, Promote.fun 20, Vyro 7 campaigns; Claude reads the cards, our code scores 0–100 by niche fit / type / pay after fee / budget left / freshness; 47 gambling hidden; Telegram alert for new ones ≥ 60 as picture cards; every hour (was 3 h, changed 2026-11-21); dashboard Campaigns page; card pictures for all 5 sites saved locally (scout/pictures.py — Vyro/Promote.fun/Clipstake read per card link = real campaign URLs, Clipster pictures matched by title); brief reading + Join built (6b)). Still todo: earnings (6h) | SC-Hub profile, Content Rewards + Clipster adapters, brief parsing, scoring, alerts, submission/balance tracking | Ranked campaign list + Telegram alerts + earnings view |
 | **5. Live Recorder** ✅ built 2026-11-20 (see "Phase 5 details") | Watchlist, multi-stream recording, chat capture, spike detection → clips; chat replay tags for VODs; dashboard Live page | A live stream produces clips in Review automatically |
 | **6. Poster + Learning** | YouTube API upload, TikTok/IG Playwright posting, auto-submit <30 min, scheduler, Uniqueness Ledger enforcement, self-healing scripts, learning loop | Approve → posted on all apps → submitted → tracked → scores update |
 | 7. Later (optional) | **Remote dashboard via Hostinger VPS (WireGuard + Caddy + heartbeat watchdog) — only if needed**, more clipping adapters, Tauri desktop wrapper, more ideas | Decided after Phase 6 |
@@ -728,14 +758,14 @@ us, uk, au, local. Daily limits count per day in the preset's main zone. `samcli
 **Build order**
 | Step | What | Needs from the user |
 |---|---|---|
-| 6a | ✅ (part) Channel + Account tables, `samclips channel add/account/list`, `browser login <channel>`; todo: Post/Submission tables, dashboard Channels page | channel names + niches (start with ONE: e.g. "GTA 6 / streamer clips") |
-| 6b | ✅ (part) Brief reader (page + linked Google Docs rules → Claude checklist; tested on the Kai Cenat pool: #KAICENAT, no logos, 1K views/clip, 750K to qualify, footage links) + Join (clicks Join only on the user's tap); Telegram [📋 Read rules] [✅ Join] on campaign alerts; todo: dashboard buttons, sources from the brief → clips rendered to the brief | — |
+| 6a | ✅ Channel + Account + Post + Submission tables, `samclips channel add/account/list/audience`, `browser login <channel>`, Posting page | channel names + niches (start with ONE: e.g. "GTA 6 / streamer clips") |
+| 6b | ✅ (part) Brief reader (page + linked Google Docs rules → Claude checklist; tested on the Kai Cenat pool: #KAICENAT, no logos, 1K views/clip, 750K to qualify, footage links) + Join (clicks Join only on the user's tap); Telegram [📋 Read rules] [✅ Join] on campaign alerts; dashboard campaign page buttons (Read rules / Join / Make clips → footage from the brief, clips made to its rules) | — |
 | 6c | ✅ Post table; scheduler (posting hours, per-day limit, warming accounts 2/day, ≥ min gap, random 0–15 min offset, campaign's platforms only); duplicate guard (same clip / same moment per platform, one clip = one campaign, approved only); approve on Telegram or dashboard → scheduled (several channels → Telegram channel picker) | posting windows + daily limits |
-| 6d | YouTube Shorts upload (API) | YouTube channel + Google Cloud project OAuth client (guided) |
-| 6e | TikTok web upload (dry-run first, then real) | TikTok account logged into the channel browser |
-| 6f | Instagram Reels (API, fallback web) | IG professional account (+ Facebook page for the API) |
-| 6g | Auto-submit to Content Rewards (then Vyro / Clipster) within 30 min | — (hub already logged in) |
-| 6h | Tracker: views, approvals, earnings, daily Telegram summary; feeds the Learning Loop | — |
+| 6d | ✅ YouTube Shorts upload: official API (connected to Clipped Invix) + YouTube Studio browser fallback; dry runs pass | YouTube channel + Google Cloud project OAuth client (guided) |
+| 6e | ⬜ TikTok web upload (dry-run first, then real) — waits for the TikTok account | TikTok account logged into the channel browser |
+| 6f | ✅ Instagram Reels via instagram.com in the channel browser (Create → Original crop → caption → Share); dry run passes | IG professional account (+ Facebook page for the API) |
+| 6g | 🟡 Auto-submit: Submission table, posted campaign clips queued, Telegram 'submit by hand' fallback with 30-min deadline; Content Rewards form = best guess until a JOINED campaign's submit form is inspected | — (hub already logged in) |
+| 6h | ⬜ Tracker: views, approvals, earnings, daily Telegram summary, Stats page; feeds the Learning Loop | — |
 
 ### Self-healing browser scripts (planned 2026-11-21)
 Today: a failing script (Instagram / YouTube Studio / clipping sites) saves a screenshot + reason,
@@ -824,4 +854,10 @@ cam appearing twice (gameplay crop avoids the cam corner); HUD cut off (`fit_blu
   fix = opt-in browser login (`SAMCLIPS_YTDLP_COOKIES_BROWSER`) + low request volume.
 - Edge cases tested (2026-11-20): vertical source, unicode/space file names, silent audio, 10-s video,
   no audio track, missing file, unavailable YouTube video → all handled (clips / skipped / permanent fail).
+- Campaign pictures (2026-11-21): all 5 sites have card pictures; saved locally because Promote.fun's links
+  expire. Promote.fun cards have no names → titles from the link ("the-weeknd" → "The Weeknd", random id →
+  "Movie campaign"). Clipstake = all gambling → hidden.
+- Creator pictures: YouTube channel picture when the channel name matches (16/27 creators), else the best
+  campaign's picture (refreshed each scan). Tried once per creator.
+- "Live" campaign data isn't possible (no site API/feed; constant page loads look like a bot) → hourly scan.
 - (add new ideas here)
