@@ -40,6 +40,7 @@ from samclips.services.live.audio_spikes import LiveAudio
 from samclips.services.live.chat import read_log
 from samclips.services.live.platforms import Channel, check_live, parse_channel
 from samclips.services.live.recorder import Recorder
+from samclips.services.notify.telegram import notify
 
 log = logging.getLogger(__name__)
 
@@ -117,7 +118,7 @@ class Watcher:
                     self._scan_spikes(act)
                     self._housekeep(act)
                     if act.recorder.finished:
-                        self._finish(act)
+                        self._finish(act, stream_ended=True)
                 self.stop_event.wait(TICK_SEC)
         finally:
             # Stop all recordings cleanly (last segments closed, sessions marked ended)
@@ -200,6 +201,7 @@ class Watcher:
         recorder.start()
         self.active[row_id] = _Active(session_id, row_id, recorder, opts)
         log.info("Session #%d: recording %s — %s", session_id, channel.handle, live.title)
+        notify(f"🔴 {channel.handle} is live — recording + clipping.\n{live.title}")
 
     # ------------------------------------------------------------------ 3+4. spikes → clips
 
@@ -382,11 +384,19 @@ class Watcher:
                 "Session #%d: only %.0f GB free — stopping this recording to protect the disk", act.session_id, free_gb
             )
             act.recorder.stop()
+            notify(
+                f"💾 SamClips: only {free_gb:.0f} GB disk free — stopped recording {act.recorder.channel.handle}.",
+                key="disk_low",
+                cooldown_sec=3600,
+            )
 
     # ------------------------------------------------------------------ 5. finish
 
-    def _finish(self, act: _Active) -> None:
-        """Mark a finished recording as ended; optionally delete the raw pieces."""
+    def _finish(self, act: _Active, *, stream_ended: bool = False) -> None:
+        """
+        Mark a finished recording as ended; optionally delete the raw pieces.
+        `stream_ended` = the stream really ended (alert the user) vs. the app is just stopping.
+        """
         self.active.pop(act.channel_row_id, None)
         with session_scope() as s:
             sess = s.get(LiveSession, act.session_id)
@@ -400,6 +410,8 @@ class Watcher:
             for seg in act.recorder.folder.glob("seg_*.ts"):
                 seg.unlink(missing_ok=True)
         log.info("Session #%d ended", act.session_id)
+        if stream_ended:
+            notify(f"⏹ {act.recorder.channel.handle} stream ended — {act.clips_made} clip job(s) from it.")
 
 
 def session_to_source(session_id: int) -> int:

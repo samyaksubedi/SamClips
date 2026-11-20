@@ -72,3 +72,11 @@ def test_crashed_running_job_is_requeued(temp_db) -> None:  # noqa: ANN001
     assert jobs.requeue_interrupted() == 1
     with db.session_scope() as s:
         assert s.get(jobs.Job, job_id).status == "queued"
+
+
+def test_failed_job_sends_one_alert(temp_db, monkeypatch) -> None:  # noqa: ANN001
+    """A job that fails for good → one Telegram alert with the readable reason."""
+    sent = []
+    monkeypatch.setattr(jobs, "_alert", lambda text, key=None: sent.append(text))
+    _run_with(jobs.PermanentError("This video is private"))
+    assert len(sent) == 1 and "This video is private" in sent[0]

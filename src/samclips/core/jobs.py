@@ -95,6 +95,19 @@ def _finish(
             job.run_after = utcnow() + retry_in
         else:
             job.status = "failed"
+            # Tell the user (last line of the error is the readable part)
+            reason = error.strip().splitlines()[-1][:300] if error.strip() else "unknown error"
+            _alert(f"❌ SamClips job #{job.id} ({job.type}) failed: {reason}")
+
+
+def _alert(text: str, key: str | None = None) -> None:
+    """Telegram alert; repeated pause alerts at most once an hour. Never breaks the job loop."""
+    try:
+        from samclips.services.notify.telegram import notify
+
+        notify(text, key=key, cooldown_sec=3600 if key else 0)
+    except Exception:  # pragma: no cover - alerts are best-effort
+        log.debug("alert failed", exc_info=True)
 
 
 def run_job(job: Job) -> None:
@@ -112,10 +125,12 @@ def run_job(job: Job) -> None:
     except ClaudeLimitError as exc:
         # Plan limit: wait and retry, don't burn an attempt
         log.warning("Job #%d paused: Claude limit (%s). Retrying in %s", job.id, exc, CLAUDE_LIMIT_PAUSE)
+        _alert("⏸ SamClips: Claude usage limit reached — jobs paused, retrying every 30 min.", key="claude_limit")
         _finish(job.id, error=str(exc), retry_in=CLAUDE_LIMIT_PAUSE, count_attempt=False)
     except RateLimitedError as exc:
         # YouTube's bot wall: wait and retry like a Claude limit (don't burn an attempt)
         log.warning("Job #%d paused: YouTube rate limit (%s). Retrying in %s", job.id, exc, CLAUDE_LIMIT_PAUSE)
+        _alert("⏸ SamClips: YouTube is rate-limiting downloads — paused, retrying in 30 min.", key="yt_limit")
         _finish(job.id, error=str(exc), retry_in=CLAUDE_LIMIT_PAUSE, count_attempt=False)
     except PermanentError as exc:
         # Will never succeed (private/deleted video, unsupported link, missing file) → fail now, no retries

@@ -12,7 +12,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from samclips import paths
 from samclips.config import get_settings
@@ -80,6 +80,29 @@ def _hype_for(source_id: int, video: Path):  # noqa: ANN202 - returns Hype | Non
         # Energy tags are a bonus — never fail the pipeline because of them
         log.exception("Audio energy measurement failed for source #%d — continuing without", source_id)
         return None
+
+
+def _alert_clips_ready(source_id: int, title: str, picks: list, options: dict) -> None:
+    """
+    Telegram: new clips are waiting in Review. Normal videos: one message each. Live cuts come
+    often, so at most one message per stream every 15 min (it says how many are waiting in total).
+    """
+    from samclips.services.notify.telegram import notify
+
+    settings = get_settings()
+    review = f"http://{settings.api_host}:{settings.api_port}/review"
+    with session_scope() as s:
+        waiting = s.scalar(select(func.count(Clip.id)).where(Clip.status == "pending_review")) or 0
+    best = max(picks, key=lambda p: p.score) if picks else None
+    hook = f"\nBest: “{best.hook}” (score {best.score:.0f})" if best and best.hook else ""
+    if options.get("live"):
+        notify(
+            f"🔴 New live clips — {title.split(' · ')[0]}{hook}\n{waiting} clip(s) waiting for review: {review}",
+            key=f"live_clips_{options.get('session_id')}",
+            cooldown_sec=15 * 60,
+        )
+    else:
+        notify(f"🎬 {len(picks)} clip(s) ready — {title[:80]}{hook}\n{waiting} waiting for review: {review}")
 
 
 def _gemini_for(source_id: int, url: str, duration: float) -> list:
@@ -381,6 +404,7 @@ def process_source(source_id: int) -> list[int]:
         # --- Done: clips are now waiting in the Review page ---
         _set_status(source_id, "done")
         log.info("Source #%d done: %d clips ready for review", source_id, len(clip_ids))
+        _alert_clips_ready(source_id, title or video.stem, render_picks, options)
         return clip_ids
 
     except Exception as exc:
