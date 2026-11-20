@@ -25,7 +25,7 @@ def test_website_text_is_escaped() -> None:
     assert "&lt;script&gt;GTA 6&lt;/script&gt;" in text and "A &amp; B" in text
     # pay after the site's 10 % fee: 100K views × $2/1K × 0.9 = $180
     assert "$2 per 1K views → 100K views ≈ $180" in text and "$750 of $1,000 left (75%)" in text
-    assert "10% fee" in text and "TikTok, YouTube Shorts" in text and "fit 45 (gta)" in text
+    assert "10% fee" in text and "TikTok, YouTube Shorts" in text and "fit 45 (gta)" in text  # unparsed → shown as is
 
 
 def test_campaign_card_draws_without_pictures(tmp_path) -> None:  # noqa: ANN001
@@ -62,3 +62,19 @@ def test_every_line_stays_short() -> None:
     for t in texts:
         assert all(len(line) <= 260 for line in t.splitlines())  # job reason is capped at 250
         assert "\n\n" in t
+
+
+def test_fit_score_in_plain_words() -> None:
+    """The score breakdown reads as sentences, and a pool without a budget says so."""
+    why = "fit 45 (gta, gta 6, kai cenat, streamer) · clipping +15 · pay 20 · left 5 · fresh 10"
+    lines = messages.fit_lines(why, budget_known=False)
+    assert lines[0] == "Your niche: gta, gta 6, kai cenat, streamer — 45/45"
+    assert lines[2] == "Pay (after the site's fee) — 20/20" and "doesn't show it" in lines[3]
+    assert lines[4] == "New (launched ≤ 2 days ago) — 10/10"
+    c = SimpleNamespace(
+        pay_model="pool", pool_usd=10000.0, rate_per_1k=None, budget_usd=None, spent_usd=None, creator="Kai Cenat",
+        organizer=None, title="Kai", score=95.0, age_text="1d", url=None, kind="clipping", platforms=[],
+        score_why=why, brief={"qualify_total_views": 750000},
+    )  # fmt: skip
+    text = messages.campaign("Content Rewards", 0.10, c)
+    assert "All $10,000 still to share · paid out when it ends · needs 750,000 total views to qualify" in text

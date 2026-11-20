@@ -18,6 +18,7 @@ all dynamic text HTML-escaped (titles from websites can contain < & >).
 """
 
 import html
+import re
 from typing import Any
 
 # Facts: (icon, text) — falsy text is skipped, so callers can pass optional facts directly
@@ -226,9 +227,15 @@ def campaign(site_name: str, fee: float, c: Any) -> str:
     else:
         pay = "see campaign page"
     left = ""
+    brief = getattr(c, "brief", None) or {}
     if c.budget_usd:
         remaining = max(0.0, c.budget_usd - (c.spent_usd or 0))
         left = f"{_money(remaining)} of {_money(c.budget_usd)} left ({remaining / c.budget_usd:.0%})"
+    elif c.pay_model == "pool" and c.pool_usd:
+        # pools have no "spent" counter: the whole pot is split by views when the campaign ends
+        left = f"All {_money(c.pool_usd)} still to share · paid out when it ends"
+        if brief.get("qualify_total_views"):
+            left += f" · needs {brief['qualify_total_views']:,.0f} total views to qualify"
     who = " · ".join(x for x in (c.creator, c.organizer) if x)
     kind = {"clipping": "Clipping", "logo": "Logo / brand", "music": "Music", "ugc": "UGC"}.get(c.kind, "Other")
     return build(
@@ -244,9 +251,34 @@ def campaign(site_name: str, fee: float, c: Any) -> str:
             ("🌐", f"{site_name} · {f'{fee:.0%} fee' if fee else 'no fee'}"),
             ("🕒", f"launched {c.age_text} ago" if c.age_text else None),
         ],
-        sections=[("✨ Why it fits", [c.score_why] if c.score_why else [])],
+        sections=[(f"✨ Why fit {c.score:.0f}/100", fit_lines(c.score_why or "", budget_known=bool(c.budget_usd)))],
         note="Tap Read rules and I'll send the Do / Don't list.",
     )
+
+
+_WHY = re.compile(
+    r"fit (?P<fit>\d+) \((?P<words>[^)]*)\) · (?P<kind>\w+) (?P<kpts>[+-]\d+) · pay (?P<pay>\d+)"
+    r" · left (?P<left>\d+) · fresh (?P<fresh>\d+)"
+)
+
+
+def fit_lines(why: str, budget_known: bool = True) -> list[str]:
+    """
+    The fit score's parts in plain words (scout/extract.py `score`):
+    'fit 45 (gta, kai cenat) · clipping +15 · pay 20 · left 5 · fresh 10' →
+    ['Your niche: gta, kai cenat — 45/45', 'Clipping campaign — +15', 'Pay — 20/20', …]
+    """
+    m = _WHY.match(why)
+    if not m:
+        return [why] if why else []
+    left = int(m["left"])
+    return [
+        f"Your niche: {m['words']} — {m['fit']}/45" if m["words"] != "none" else "Not your niche — 0/45",
+        f"{m['kind'].capitalize()} campaign — {m['kpts']}",
+        f"Pay (after the site's fee) — {m['pay']}/20",
+        f"Budget left — {left}/10" if budget_known else "Budget left — 5/10 (the site doesn't show it)",
+        "New (launched ≤ 2 days ago) — 10/10" if m["fresh"] == "10" else "Older than 2 days — 0/10",
+    ]
 
 
 def campaigns_more(count: int, site_name: str) -> str:
