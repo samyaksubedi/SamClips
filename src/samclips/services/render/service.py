@@ -90,7 +90,14 @@ def render_clip(
     if settings.precise_word_timing:
         from samclips.services.transcribe import align
 
-        words = align.refine_words(video_path, words, start, end)
+        refined = align.refine_words(video_path, words, start, end)
+        # The clip's and the teaser's edges were snapped to Whisper's OLD times → re-snap them to the
+        # precise ones, so no word is cut off at an edge (measured: a cold open ended 1 s before its
+        # last word was actually spoken → captions showed words you couldn't hear)
+        start, end = _resnap(words, refined, start, end, video_info.duration)
+        if teaser:
+            teaser = _resnap(words, refined, teaser[0], teaser[1], video_info.duration)
+        words = refined
 
     # --- 1. Which parts to keep (speaking parts only, if silence cutting is on) ---
     min_len = template.clip_min_sec or settings.clip_min_sec
@@ -277,6 +284,19 @@ def _sfx_events(
         jump = sum(p.seg.duration for p in teaser_pieces)
         events.append((max(0.0, jump - 0.35), template.cold_open.sfx, template.cold_open.sfx_volume))
     return sorted(events)
+
+
+def _resnap(old: list[Word], new: list[Word], a: float, b: float, video_duration: float) -> tuple[float, float]:
+    """
+    Widen [a, b] so the words that belonged to it (by their OLD times) fit completely with their
+    NEW precise times: a bit before the first word starts, a bit after the last word ends.
+    Never shrinks the range (the pauses Claude chose stay).
+    """
+    idx = [i for i, w in enumerate(old) if a <= w.start < b]
+    if not idx:
+        return a, b
+    first, last = new[idx[0]], new[idx[-1]]
+    return max(0.0, min(a, first.start - 0.05)), min(video_duration, max(b, last.end + 0.15))
 
 
 def _teaser_pieces(segments: list[Segment], teaser: tuple[float, float]) -> list[_Piece]:

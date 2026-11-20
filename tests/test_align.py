@@ -56,3 +56,13 @@ def test_refine_words_rejects_big_jumps(monkeypatch) -> None:  # noqa: ANN001
     monkeypatch.setattr(align, "_align", lambda texts, audio: [(1.1, 1.35), (5.0, 5.3)])
     out = align.refine_words(Path("x.mp4"), words, 10.0, 11.0)
     assert out[0].start == 10.1 and out[1].start == 10.4
+
+
+def test_resnap_widens_edges_to_precise_word_times() -> None:
+    """A teaser whose last word really ends later is extended; ranges never shrink."""
+    from samclips.services.render.service import _resnap
+
+    old = [Word(text="i", start=4.0, end=4.1), Word(text="take", start=4.6, end=4.9)]
+    new = [Word(text="i", start=4.3, end=4.4), Word(text="take", start=5.4, end=5.8)]
+    assert _resnap(old, new, 3.0, 5.0, video_duration=100) == (3.0, 5.95)
+    assert _resnap(old, new, 3.0, 5.0, video_duration=5.5) == (3.0, 5.5)  # capped at the video end

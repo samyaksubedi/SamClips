@@ -632,6 +632,13 @@ game's characters talk too, which makes captions glitchy.
 | 7. Claude sees speakers | transcript lines tagged [SPEED] / [GAME] / [OTHER] in moment finding + judge | it won't pick a "funny line" an NPC said, and understands the scene |
 | 8. Sync check tool + test | `samclips check-sync <clip>`: re-measures caption vs voice; target ≤ 0.1 s on 95 % of words; run on every new style change | so it stays fixed |
 
+**Part A built + measured (2026-11-20)** — `samclips check-sync` (force-aligns the HIGHLIGHTED caption
+word on the finished clip's own audio). Words lighting up within 0.1 s of being spoken:
+Speed #47 60 % → 98 %, Speed #48 56 % → 99 %, Kai Cenat #40 57 % → 90 %, #41 47 % → 85 %; median offset
+0.08–0.11 s → 0.01–0.03 s. Before, captions mostly came EARLY (the "voice is delayed" report). Also fixed:
+clip/teaser edges re-snapped to the precise times (a cold open had cut off its last words). What's left
+is multi-speaker audio (Kai's streams, GTA characters) → Part B.
+
 Cost per 30-s clip on the RTX 4050: Demucs ~2–4 s, alignment ~1 s, diarization ~2–3 s, second
 encode ~5 s → ≈ +10–15 s per clip. Build order: 1–3 (sync, biggest visible win) → 6–7 → 4–5.
 
