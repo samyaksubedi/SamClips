@@ -642,6 +642,66 @@ is multi-speaker audio (Kai's streams, GTA characters) → Part B.
 Cost per 30-s clip on the RTX 4050: Demucs ~2–4 s, alignment ~1 s, diarization ~2–3 s, second
 encode ~5 s → ≈ +10–15 s per clip. Build order: 1–3 (sync, biggest visible win) → 6–7 → 4–5.
 
+### Phase 6 — Post + Submit + Track: detailed plan (2026-11-20)
+Goal: an approved clip goes out on the right accounts, its link is submitted to the campaign within
+30 min, and views / approval / earnings are tracked — with the user approving every post at first.
+
+**The full flow**
+```
+Campaign Scout finds "Kai Cenat GTA 6 pool"  ──►  Telegram: [Join] [Skip]
+        │ Join (user taps)
+        ▼
+Brief reader (hub browser + Claude): rules → Brief
+   platforms, required tags/@handles, #ad disclosure, min/max length, min views, cap,
+   source videos (Drive / YouTube / Twitch VOD links), sound required?, deadline, posts/day limit
+        │
+        ▼
+Sources from the brief → normal clip flow, rendered TO THE BRIEF (length, captions, required text)
+        │
+        ▼
+Telegram preview: [✅ Approve] → pick channel (default: the campaign's niche channel)
+        │
+        ▼
+Scheduler: posting windows, ≤ N posts/account/day, human spacing, Uniqueness Ledger checks
+        │
+        ▼
+Poster (channel bot browser / official API) → post URL
+        │  < 30 min
+        ▼
+Auto-submit on the campaign site (hub browser) → submission id
+        │
+        ▼
+Tracker: views (30 min → 3 h → daily), approval / rejection (+ reason), earnings → Telegram
+```
+
+**Posting per platform**
+| Platform | How | Notes |
+|---|---|---|
+| YouTube Shorts | official YouTube Data API upload (OAuth per channel, no browser) | quota ≈ 6 uploads/day per Google Cloud project (1,600 units each of 10,000) → one project per 1–2 channels; "contains paid promotion" flag set via API |
+| TikTok | Playwright in the channel's bot browser: TikTok Studio web upload | caption, hashtags, branded-content disclosure toggle on web; **adding a campaign SOUND isn't possible on web** → sound/music campaigns are marked "post from phone" (the app sends the file to Telegram) |
+| Instagram Reels | first choice: Instagram API (professional account) content publishing — 50 posts / 24 h; fallback: Playwright web upload | needs a Creator/Business account; API avoids browser automation |
+| X | later (Playwright) | few campaigns need it |
+
+**Safety rules**
+- Nothing posts without approval at first (Telegram Approve → channel). Later per campaign: "auto-post approved style" switch.
+- Human pace: random waits/typing, posting windows (e.g. 10:00–23:00 local), max 3–6 posts/account/day, ≥ 45 min between posts on one account, never the same clip on two accounts at the same time.
+- New accounts warm up: first week ≤ 1–2 posts/day.
+- Dry-run mode for every new script: fills everything, stops before "Post", screenshot to Telegram.
+- Logged out / captcha / 2FA → stop that account, Telegram alert, never auto-solve.
+- Uniqueness Ledger (4.4) before every post + each campaign's reuse rules.
+
+**Build order**
+| Step | What | Needs from the user |
+|---|---|---|
+| 6a | Data model: Channel, Account, Brief, Post, Submission; dashboard Channels page; `samclips browser login <channel>` | channel names + niches (start with ONE: e.g. "GTA 6 / streamer clips") |
+| 6b | Brief reader + Join from Telegram/dashboard; sources from the brief → clips rendered to the brief | — |
+| 6c | Approve → schedule: Telegram channel picker, scheduler with windows/limits, Uniqueness Ledger | posting windows + daily limits |
+| 6d | YouTube Shorts upload (API) | YouTube channel + Google Cloud project OAuth client (guided) |
+| 6e | TikTok web upload (dry-run first, then real) | TikTok account logged into the channel browser |
+| 6f | Instagram Reels (API, fallback web) | IG professional account (+ Facebook page for the API) |
+| 6g | Auto-submit to Content Rewards (then Vyro / Clipster) within 30 min | — (hub already logged in) |
+| 6h | Tracker: views, approvals, earnings, daily Telegram summary; feeds the Learning Loop | — |
+
 ### Phase 2 breakdown
 | Step | Solves | Approach |
 |---|---|---|
