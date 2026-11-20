@@ -166,6 +166,56 @@ export type Creator = {
   views: number
 }
 
+/** A campaign's rules as read by Claude (scout/brief.py); brief is null until read */
+export type CampaignBrief = {
+  id: number
+  title: string
+  joined: boolean
+  brief_at: string | null
+  brief: {
+    summary: string
+    platforms: string[]
+    required_tags: string[]
+    disclosure: string | null
+    min_clip_sec: number | null
+    max_clip_sec: number | null
+    min_views_per_clip: number | null
+    qualify_total_views: number | null
+    source_videos: string[]
+    must_do: string[]
+    must_not: string[]
+  } | null
+}
+
+/** A channel = our themed group of social accounts */
+export type Channel = {
+  id: number
+  slug: string
+  name: string
+  niche: string | null
+  posts_per_day: number
+  min_gap_min: number
+  window: [number, number]
+  enabled: boolean
+  accounts: { id: number; platform: string; handle: string; status: string; scheduled: number; posted: number }[]
+}
+
+/** One clip going out on one account */
+export type Post = {
+  id: number
+  clip_id: number
+  platform: string
+  account: string
+  status: 'scheduled' | 'posting' | 'posted' | 'failed' | 'blocked' | 'cancelled'
+  scheduled_at: string
+  posted_at: string | null
+  post_url: string | null
+  error: string | null
+  hook: string
+  campaign_id: number | null
+  creator: string | null
+}
+
 export type Templates = Record<'niche' | 'creator', TemplateLayer[]>
 
 /** count undefined = automatic (by video length, only good-scoring clips) */
@@ -213,6 +263,12 @@ export const api = {
   jobs: () => request<Job[]>('/api/jobs'),
   campaigns: (creator?: string) => request<Campaign[]>(`/api/campaigns${creator ? `?creator=${encodeURIComponent(creator)}` : ''}`),
   creators: () => request<Creator[]>('/api/creators'),
+  campaignBrief: (id: number) => request<CampaignBrief>(`/api/campaigns/${id}/brief`),
+  campaignAction: (id: number, action: 'rules' | 'join' | 'clips') => post<{ job_id: number }>(`/api/campaigns/${id}/${action}`),
+  channels: () => request<Channel[]>('/api/channels'),
+  posts: (status: 'upcoming' | 'done' | 'all', creator?: string) =>
+    request<Post[]>(`/api/posts?status=${status}${creator ? `&creator=${encodeURIComponent(creator)}` : ''}`),
+  cancelPost: (id: number) => post<{ ok: boolean }>(`/api/posts/${id}/cancel`),
   creator: (slug: string) => request<Creator>(`/api/creators/${encodeURIComponent(slug)}`),
   creatorSources: (slug: string) => request<Source[]>(`/api/sources?creator=${encodeURIComponent(slug)}&limit=100`),
   scanCampaigns: () => post<{ job_id: number }>('/api/campaigns/scan'),

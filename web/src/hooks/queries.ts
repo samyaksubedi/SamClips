@@ -17,6 +17,18 @@ export const useClips = (status: string, creator?: string) =>
 export const useJobs = () => useQuery({ queryKey: ['jobs'], queryFn: api.jobs, refetchInterval: LIVE })
 export const useCampaigns = (creator?: string) =>
   useQuery({ queryKey: ['campaigns', creator ?? ''], queryFn: () => api.campaigns(creator), refetchInterval: SLOW })
+export const useCampaignBrief = (id: number | null) =>
+  useQuery({ queryKey: ['campaign-brief', id], queryFn: () => api.campaignBrief(id!), enabled: id !== null, refetchInterval: LIVE })
+export function useCampaignAction() {
+  return useMutation({ mutationFn: (v: { id: number; action: 'rules' | 'join' | 'clips' }) => api.campaignAction(v.id, v.action) })
+}
+export const useChannels = () => useQuery({ queryKey: ['channels'], queryFn: api.channels, refetchInterval: SLOW })
+export const usePosts = (status: 'upcoming' | 'done' | 'all', creator?: string) =>
+  useQuery({ queryKey: ['posts', status, creator ?? ''], queryFn: () => api.posts(status, creator), refetchInterval: LIVE })
+export function useCancelPost() {
+  const qc = useQueryClient()
+  return useMutation({ mutationFn: (id: number) => api.cancelPost(id), onSuccess: () => qc.invalidateQueries({ queryKey: ['posts'] }) })
+}
 export const useCreators = () => useQuery({ queryKey: ['creators'], queryFn: api.creators, refetchInterval: SLOW })
 export const useCreator = (slug: string) =>
   useQuery({ queryKey: ['creator', slug], queryFn: () => api.creator(slug), refetchInterval: LIVE })

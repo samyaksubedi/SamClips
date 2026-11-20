@@ -1,9 +1,10 @@
 // pages/Campaigns.tsx — Campaign Scout: clipping campaigns from all logged-in sites, best fit first.
 // Data: GET /api/campaigns (scored 0–100: niche fit, kind, pay after the site's fee, budget left,
 // freshness; gambling hidden). "Scan now" queues a scan in the worker (hub bot browser).
-import { ExternalLink, RefreshCw } from 'lucide-react'
+import { ExternalLink, FileText, RefreshCw } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
+import { CampaignSheet } from '@/components/CampaignSheet'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -31,6 +32,8 @@ function pay(c: Campaign): { main: string; sub: string } {
 export function CampaignsPage({ creator }: { creator?: string } = {}) {
   const { data, isLoading } = useCampaigns(creator)
   const scan = useScanCampaigns()
+  // Campaign whose rules panel is open
+  const [openId, setOpenId] = useState<number | null>(null)
   // Filters: site + free-text search over title / creator / tags
   const [site, setSite] = useState('all')
   const [q, setQ] = useState('')
@@ -85,7 +88,8 @@ export function CampaignsPage({ creator }: { creator?: string } = {}) {
                 <TableHead>Pay</TableHead>
                 <TableHead>Type</TableHead>
                 <TableHead>Site</TableHead>
-                <TableHead className="pr-4">Seen</TableHead>
+                <TableHead>Seen</TableHead>
+                <TableHead className="pr-4" />
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -112,13 +116,16 @@ export function CampaignsPage({ creator }: { creator?: string } = {}) {
                     </TableCell>
                     <TableCell><Badge variant="secondary">{c.kind}</Badge></TableCell>
                     <TableCell className="text-sm">{c.site_name}</TableCell>
-                    <TableCell className="text-muted-foreground pr-4 text-sm">{c.age_text ?? ago(c.first_seen)}</TableCell>
+                    <TableCell className="text-muted-foreground text-sm">{c.age_text ?? ago(c.first_seen)}</TableCell>
+                    <TableCell className="pr-4 text-right">
+                      <Button size="sm" variant="ghost" onClick={() => setOpenId(c.id)}><FileText /> Rules</Button>
+                    </TableCell>
                   </TableRow>
                 )
               })}
               {!isLoading && rows.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-muted-foreground py-8 text-center">
+                  <TableCell colSpan={7} className="text-muted-foreground py-8 text-center">
                     No campaigns yet — press “Scan now” (the hub browser must be logged in).
                   </TableCell>
                 </TableRow>
@@ -127,6 +134,7 @@ export function CampaignsPage({ creator }: { creator?: string } = {}) {
           </Table>
         </CardContent>
       </Card>
+      <CampaignSheet id={openId} onClose={() => setOpenId(null)} />
     </div>
   )
 }

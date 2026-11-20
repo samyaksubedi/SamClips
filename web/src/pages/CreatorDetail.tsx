@@ -12,6 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useCreator, useCreatorSources } from '@/hooks/queries'
 import { ago, compact, duration } from '@/lib/format'
 import { CampaignsPage } from '@/pages/Campaigns'
+import { PostsTable } from '@/pages/Posting'
 import { ReviewPage } from '@/pages/Review'
 
 const TABS = ['campaigns', 'clips', 'posts', 'videos'] as const
@@ -52,15 +53,9 @@ function VideosTab({ slug }: { slug: string }) {
   )
 }
 
-/** Posts tab — filled by Phase 6 (posting + view tracking) */
-function PostsTab() {
-  return (
-    <Card>
-      <CardContent className="text-muted-foreground py-10 text-center text-sm">
-        Posted videos and their reach per platform (TikTok · YouTube · Instagram) appear here once posting starts (Phase 6).
-      </CardContent>
-    </Card>
-  )
+/** Posts tab — this creator's scheduled + finished posts (reach per platform comes with tracking) */
+function PostsTab({ slug }: { slug: string }) {
+  return <PostsTable creator={slug} />
 }
 
 export function CreatorPage() {
@@ -130,7 +125,7 @@ export function CreatorPage() {
         </TabsList>
         <TabsContent value="campaigns" className="mt-4"><CampaignsPage creator={slug} /></TabsContent>
         <TabsContent value="clips" className="mt-4"><ReviewPage creator={slug} /></TabsContent>
-        <TabsContent value="posts" className="mt-4"><PostsTab /></TabsContent>
+        <TabsContent value="posts" className="mt-4"><PostsTab slug={slug} /></TabsContent>
         <TabsContent value="videos" className="mt-4"><VideosTab slug={slug} /></TabsContent>
       </Tabs>
     </div>

@@ -5,6 +5,7 @@ import { CampaignsPage } from '@/pages/Campaigns'
 import { CreatorPage } from '@/pages/CreatorDetail'
 import { CreatorsPage } from '@/pages/Creators'
 import { JobsPage } from '@/pages/Jobs'
+import { PostingPage } from '@/pages/Posting'
 import { LivePage } from '@/pages/Live'
 import { OverviewPage } from '@/pages/Overview'
 import { ReviewPage } from '@/pages/Review'
@@ -22,6 +23,7 @@ export default function App() {
         <Route path="/creators" element={<CreatorsPage />} />
         <Route path="/creators/:slug" element={<CreatorPage />} />
         <Route path="/campaigns" element={<CampaignsPage />} />
+        <Route path="/posting" element={<PostingPage />} />
         <Route path="/jobs" element={<JobsPage />} />
         <Route path="/styles" element={<StylesPage />} />
         {/* Unknown URL → overview */}

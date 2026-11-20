@@ -626,3 +626,129 @@ def get_creator(slug: str) -> dict:
         stats = _creator_stats(s, slug)
         return {"slug": c.slug, "name": c.name, "niche": c.niche, "aliases": c.aliases or [],
                 "mine": stats["videos"] > 0, **stats}  # fmt: skip
+
+
+@router.get("/campaigns/{campaign_id}/brief")
+def campaign_brief(campaign_id: int) -> dict:
+    """The campaign's rules (None until read) + whether we joined it."""
+    from samclips.core.models import Campaign
+
+    with session_scope() as s:
+        c = s.get(Campaign, campaign_id)
+        if c is None:
+            raise HTTPException(404, f"Campaign {campaign_id} not found")
+        return {
+            "id": c.id,
+            "title": c.title,
+            "brief": c.brief,
+            "brief_at": c.brief_at.isoformat() if c.brief_at else None,
+            "joined": c.joined_at is not None,
+        }
+
+
+@router.post("/campaigns/{campaign_id}/{action}")
+def campaign_action(campaign_id: int, action: str) -> dict:
+    """rules → read the rules · join → join on the site · clips → make clips (all run in the worker)."""
+    from samclips.core.jobs import enqueue
+
+    jobs = {"rules": "campaign_brief", "join": "campaign_join", "clips": "campaign_clips"}
+    if action not in jobs:
+        raise HTTPException(404, f"Unknown action {action}")
+    return {"job_id": enqueue(jobs[action], {"campaign_id": campaign_id}, priority=15)}
+
+
+# ---------------------------------------------------------------- Posting (Phase 6)
+
+
+@router.get("/channels")
+def list_channels() -> list[dict]:
+    """Channels with their accounts and post counts."""
+    from samclips.core.models import Account, Channel, Post
+
+    with session_scope() as s:
+        out = []
+        for ch in s.scalars(select(Channel).order_by(Channel.id)).all():
+            accounts = []
+            for a in s.scalars(select(Account).where(Account.channel_id == ch.id)).all():
+                counts = dict(
+                    s.execute(
+                        select(Post.status, func.count(Post.id)).where(Post.account_id == a.id).group_by(Post.status)
+                    ).all()
+                )
+                accounts.append(
+                    {
+                        "id": a.id,
+                        "platform": a.platform,
+                        "handle": a.handle,
+                        "status": a.status,
+                        "scheduled": counts.get("scheduled", 0),
+                        "posted": counts.get("posted", 0),
+                    }
+                )
+            out.append(
+                {
+                    "id": ch.id,
+                    "slug": ch.slug,
+                    "name": ch.name,
+                    "niche": ch.niche,
+                    "posts_per_day": ch.posts_per_day,
+                    "min_gap_min": ch.min_gap_min,
+                    "window": [ch.window_start, ch.window_end],
+                    "enabled": ch.enabled,
+                    "accounts": accounts,
+                }
+            )
+        return out
+
+
+@router.get("/posts")
+def list_posts(status: str = "upcoming", creator: str | None = None, limit: int = 200) -> list[dict]:
+    """Posts: upcoming (scheduled/posting) · done (posted/failed/blocked/cancelled) · all; optional creator."""
+    from samclips.core.models import Account, Post
+
+    groups = {"upcoming": ("scheduled", "posting"), "done": ("posted", "failed", "blocked", "cancelled")}
+    with session_scope() as s:
+        q = (
+            select(Post, Account, Moment, Source)
+            .join(Account, Post.account_id == Account.id)
+            .join(Clip, Post.clip_id == Clip.id)
+            .join(Moment, Clip.moment_id == Moment.id)
+            .join(Source, Moment.source_id == Source.id)
+        )
+        if status in groups:
+            q = q.where(Post.status.in_(groups[status]))
+        if creator:
+            q = q.where(Source.creator_slug == creator)
+        order = Post.scheduled_at.asc() if status == "upcoming" else Post.scheduled_at.desc()
+        rows = s.execute(q.order_by(order).limit(limit)).all()
+        return [
+            {
+                "id": p.id,
+                "clip_id": p.clip_id,
+                "platform": p.platform,
+                "account": a.handle,
+                "status": p.status,
+                "scheduled_at": _utc_iso(p.scheduled_at),
+                "posted_at": _utc_iso(p.posted_at) if p.posted_at else None,
+                "post_url": p.post_url,
+                "error": p.error,
+                "hook": m.hook,
+                "campaign_id": p.campaign_id,
+                "creator": src.creator_slug,
+            }  # fmt: skip
+            for p, a, m, src in rows
+        ]
+
+
+@router.post("/posts/{post_id}/cancel")
+def cancel_post(post_id: int) -> dict:
+    """Cancel a scheduled post."""
+    from samclips.services.posting import scheduler
+
+    scheduler.cancel(post_id)
+    return {"ok": True}
+
+
+def _utc_iso(dt: datetime) -> str:
+    """DB times are naive UTC → ISO with 'Z' so the browser shows local time correctly."""
+    return (dt if dt.tzinfo else dt.replace(tzinfo=UTC)).isoformat()
