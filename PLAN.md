@@ -607,6 +607,34 @@ VOD link added (YouTube)
 Risks: automating a logged-in UI is against YouTube's terms → small account-flag risk on the
 SamClips profile's account; kept low by volume/pace limits. Ask isn't on every video/account/country.
 
+### Phase 2e — Caption sync + "who is speaking" (planned 2026-11-20)
+**User report:** in most clips Speed's voice and the captions are out of sync; in GTA story mode the
+game's characters talk too, which makes captions glitchy.
+
+**Measured (2026-11-20, Whisper on each FINISHED clip vs its captions.ass, 6 live clips):**
+- Not a steady delay and not drift from cutting: a single-segment clip (#44) is off as much as a
+  15-segment one. Per caption group the error jumps around: many groups at ~0.0 s, others
+  0.5–1.5 s off (e.g. clip #41: 0.0, −0.8, −1.1, −1.4, +1.75 …).
+- Cause: **Whisper's word timestamps are imprecise** (±0.2 s normally, up to 1–1.5 s with loud game
+  audio / music / overlapping voices). Captions inherit that error.
+- Game voices (NPC dialogue) get transcribed and captioned as if the streamer said them, and their
+  overlap with the streamer's voice makes the timestamps worse.
+
+**Fix plan:**
+| Step | What | Why |
+|---|---|---|
+| 1. Voice isolation | Demucs (htdemucs, GPU) splits each clip's audio into vocals vs music/effects before timing | game music/explosions are what throws the word timing off |
+| 2. Forced alignment | keep Whisper's TEXT, but re-time every word with a wav2vec2 aligner (torchaudio MMS forced-align, multilingual, GPU) on the isolated vocals | aligners place words to ~20–50 ms vs Whisper's ±200 ms–1.5 s |
+| 3. Time on the final clip | render video → align on the clip's OWN audio → burn captions (two-pass) | whatever happens in cutting / cold open / concat, captions follow the audio actually heard |
+| 4. Who is speaking | speaker diarization (pyannote 3.x, GPU; needs a free Hugging Face token) → speaker turns; the streamer = the voice matching a stored **voice print** per creator (ECAPA embedding, learned from the first clips / facecam-active parts) | separates Speed from GTA characters / other people |
+| 5. Facecam lip check | when a facecam exists: mouth movement (face-mesh lip distance) confirms the streamer is the one talking | cross-check for step 4; works without the voice print |
+| 6. Caption policy (template) | `speakers: streamer_only` (default for gaming) / `all` / `all_styled` (game/NPC lines smaller + different colour) | no more NPC lines captioned as Speed's |
+| 7. Claude sees speakers | transcript lines tagged [SPEED] / [GAME] / [OTHER] in moment finding + judge | it won't pick a "funny line" an NPC said, and understands the scene |
+| 8. Sync check tool + test | `samclips check-sync <clip>`: re-measures caption vs voice; target ≤ 0.1 s on 95 % of words; run on every new style change | so it stays fixed |
+
+Cost per 30-s clip on the RTX 4050: Demucs ~2–4 s, alignment ~1 s, diarization ~2–3 s, second
+encode ~5 s → ≈ +10–15 s per clip. Build order: 1–3 (sync, biggest visible win) → 6–7 → 4–5.
+
 ### Phase 2 breakdown
 | Step | Solves | Approach |
 |---|---|---|
