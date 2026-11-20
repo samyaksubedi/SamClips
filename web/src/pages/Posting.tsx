@@ -9,6 +9,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useCancelPost, useChannels, usePosts } from '@/hooks/queries'
+import { PlatformIcons } from '@/components/campaign/bits'
+import { PageHeader } from '@/components/PageHeader'
 
 /** "Sat 19:40" in the viewer's time zone */
 const when = (iso: string) =>
@@ -56,7 +58,7 @@ export function PostsTable({ creator }: { creator?: string }) {
                     <span className="text-muted-foreground tabular-nums">#{p.clip_id}</span> {p.hook}
                   </TableCell>
                   <TableCell>
-                    <span className="font-medium">{p.platform}</span> <span className="text-muted-foreground text-sm">{p.account}</span>
+                    <span className="inline-flex items-center gap-1.5 font-medium capitalize"><PlatformIcons platforms={[p.platform]} />{p.platform}</span> <span className="text-muted-foreground text-sm">{p.account}</span>
                   </TableCell>
                   <TableCell>
                     <Badge variant={STATUS_VARIANT[p.status] ?? 'outline'}>{p.status}</Badge>
@@ -95,9 +97,10 @@ export function PostingPage() {
   const { data: channels, isLoading } = useChannels()
   return (
     <div className="mx-auto grid max-w-7xl gap-6">
+      <PageHeader title="Posting" description="Approved clips are scheduled into your audience's best hours, spaced out per account, then posted and submitted to the campaign." />
       {/* Channels + accounts */}
       <section className="grid gap-3">
-        <h2 className="text-sm font-medium">Channels</h2>
+        <h2 className="text-lg font-semibold tracking-tight">Channels</h2>
         {!isLoading && !channels?.length && (
           <Card>
             <CardContent className="text-muted-foreground grid gap-1 py-6 text-sm">
@@ -121,7 +124,7 @@ export function PostingPage() {
               <CardContent className="grid gap-2">
                 {ch.accounts.map((a) => (
                   <div key={a.id} className="flex items-center justify-between gap-2 text-sm">
-                    <span><span className="font-medium">{a.platform}</span> <span className="text-muted-foreground">{a.handle}</span></span>
+                    <span className="inline-flex items-center gap-1.5"><PlatformIcons platforms={[a.platform]} /><span className="font-medium capitalize">{a.platform}</span> <span className="text-muted-foreground">{a.handle}</span></span>
                     <span className="flex items-center gap-2">
                       <span className="text-muted-foreground tabular-nums">{a.scheduled} scheduled · {a.posted} posted</span>
                       <Badge variant="outline">{a.status}</Badge>
@@ -137,7 +140,7 @@ export function PostingPage() {
 
       {/* Post queue */}
       <section className="grid gap-3">
-        <h2 className="text-sm font-medium">Posts</h2>
+        <h2 className="text-lg font-semibold tracking-tight">Posts</h2>
         <PostsTable />
       </section>
     </div>

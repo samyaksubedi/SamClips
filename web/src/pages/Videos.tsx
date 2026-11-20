@@ -10,6 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useSources } from '@/hooks/queries'
 import type { Source } from '@/lib/api'
 import { ago, duration } from '@/lib/format'
+import { PageHeader } from '@/components/PageHeader'
 
 export function VideosPage() {
   const { data: sources, isLoading } = useSources()
@@ -17,11 +18,10 @@ export function VideosPage() {
   const [open, setOpen] = useState<Source | null>(null)
 
   return (
-    <div className="mx-auto grid max-w-7xl gap-4">
-      <div className="flex items-center justify-between">
-        <p className="text-muted-foreground text-sm">Long videos SamClips cuts clips from. Click a video to see every moment found and render saved candidates.</p>
+    <div className="mx-auto grid max-w-7xl gap-5">
+      <PageHeader title="Videos" description="Long videos SamClips cuts clips from. Click a video to see every moment found and render saved candidates.">
         <AddVideoDialog />
-      </div>
+      </PageHeader>
       <Card className="py-0">
         <CardContent className="px-0">
           <Table>

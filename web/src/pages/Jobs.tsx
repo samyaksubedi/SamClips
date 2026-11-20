@@ -4,15 +4,17 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useJobs } from '@/hooks/queries'
 import { ago } from '@/lib/format'
+import { PageHeader } from '@/components/PageHeader'
 
 export function JobsPage() {
   const { data: jobs, isLoading } = useJobs()
 
   return (
-    <div className="mx-auto grid max-w-7xl gap-4">
-      <p className="text-muted-foreground text-sm">
-        Jobs are run by <code className="bg-muted rounded px-1">uv run samclips worker</code>. Failed jobs retry automatically; Claude limit pauses wait 30 min.
-      </p>
+    <div className="mx-auto grid max-w-7xl gap-5">
+      <PageHeader
+        title="Jobs"
+        description={<>Run by <code className="bg-muted rounded px-1">uv run samclips worker</code>. Failed jobs retry automatically; Claude limit pauses wait 30 min.</>}
+      />
       <Card className="py-0">
         <CardContent className="px-0">
           <Table>

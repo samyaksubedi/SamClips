@@ -81,6 +81,20 @@ def _clip_layout(clip_id: int) -> dict:
 # ---------------------------------------------------------------- overview + stats
 
 
+def _really_recording(folder: str) -> bool:
+    """A session is really recording only if a video piece was written in the last 2 minutes
+    (a killed watcher leaves sessions marked "recording" until its next start)."""
+    return any(time.time() - seg.stat().st_mtime < 120 for seg in Path(folder).glob("seg_*.ts"))
+
+
+def _active_live(s) -> dict[int, int]:  # noqa: ANN001 - Session
+    """{session id: channel id} of the sessions that are really recording right now."""
+    from samclips.core.models import LiveSession
+
+    rows = s.scalars(select(LiveSession).where(LiveSession.status == "recording")).all()
+    return {r.id: r.channel_id for r in rows if _really_recording(r.folder)}
+
+
 @router.get("/overview")
 def overview() -> dict:
     """Counts for the dashboard header tiles."""
@@ -93,17 +107,9 @@ def overview() -> dict:
         # Claude usage today (calls + equivalent API cost reported by Claude Code)
         calls_today = s.scalar(select(func.count()).select_from(ClaudeCall).where(ClaudeCall.created_at >= today)) or 0
         cost_today = s.scalar(select(func.sum(ClaudeCall.cost_usd)).where(ClaudeCall.created_at >= today)) or 0.0
-        from samclips.core.models import LiveSession, Post
+        from samclips.core.models import Post
 
-        # Only sessions whose newest video piece was written in the last 2 minutes are really recording
-        # (a killed watcher leaves sessions marked "recording" until its next start)
-        folders = [
-            Path(f) for f in s.scalars(select(LiveSession.folder).where(LiveSession.status == "recording")).all()
-        ]
-        recording = sum(
-            1 for f in folders
-            if any(time.time() - seg.stat().st_mtime < 120 for seg in f.glob("seg_*.ts"))
-        )  # fmt: skip
+        recording = len(_active_live(s))
         posted = s.scalar(select(func.count(Post.id)).where(Post.status == "posted")) or 0
     disk = shutil.disk_usage(paths.data_dir())
     return {
@@ -423,6 +429,7 @@ def live_channels() -> list[dict]:
     from samclips.core.models import LiveChannel
 
     with session_scope() as s:
+        active = set(_active_live(s).values())
         return [
             {
                 "id": r.id,
@@ -433,7 +440,8 @@ def live_channels() -> list[dict]:
                 "creator": r.creator,
                 "language": r.language,
                 "enabled": r.enabled,
-                "status": r.status,
+                # stale "recording" (watcher stopped) shows as idle
+                "status": "idle" if r.status == "recording" and r.id not in active else r.status,
                 "last_checked": r.last_checked.isoformat() if r.last_checked else None,
             }
             for r in s.scalars(select(LiveChannel).order_by(LiveChannel.id)).all()
@@ -475,6 +483,7 @@ def live_sessions(limit: int = 30) -> list[dict]:
 
     with session_scope() as s:
         rows = s.scalars(select(LiveSession).order_by(LiveSession.id.desc()).limit(limit)).all()
+        active = _active_live(s)
         result = []
         for r in rows:
             ch = s.get(LiveChannel, r.channel_id)
@@ -489,7 +498,8 @@ def live_sessions(limit: int = 30) -> list[dict]:
                     "channel": ch.handle if ch else "?",
                     "platform": ch.platform if ch else "?",
                     "title": r.title,
-                    "status": r.status,
+                    # stale "recording" (watcher stopped mid-stream) shows as stopped
+                    "status": "stopped" if r.status == "recording" and r.id not in active else r.status,
                     "started_at": r.started_at.isoformat(),
                     "ended_at": r.ended_at.isoformat() if r.ended_at else None,
                     "chat_messages": r.chat_messages,

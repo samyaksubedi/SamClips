@@ -3,19 +3,20 @@
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { useTemplates } from '@/hooks/queries'
+import { PageHeader } from '@/components/PageHeader'
 
 export function StylesPage() {
   const { data } = useTemplates()
 
   return (
-    <div className="mx-auto grid max-w-5xl gap-4">
-      <p className="text-muted-foreground text-sm">
-        A clip’s look = default → niche layer → creator layer. Learn a style from real viral Shorts with{' '}
-        <code className="bg-muted rounded px-1">uv run samclips index --creator NAME --channel @HANDLE</code>.
-      </p>
+    <div className="mx-auto grid max-w-5xl gap-5">
+      <PageHeader
+        title="Styles"
+        description={<>A clip’s look = default → niche layer → creator layer. Learn one from real viral Shorts with <code className="bg-muted rounded px-1">uv run samclips index --creator NAME --channel @HANDLE</code>.</>}
+      />
       {(['niche', 'creator'] as const).map((kind) => (
         <section key={kind} className="grid gap-3">
-          <h2 className="text-sm font-medium capitalize">{kind} layers</h2>
+          <h2 className="text-lg font-semibold tracking-tight capitalize">{kind} layers</h2>
           {(data?.[kind] ?? []).map((layer) => (
             <Card key={layer.name}>
               <CardHeader>

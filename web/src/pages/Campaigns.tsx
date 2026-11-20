@@ -146,7 +146,7 @@ export function CampaignsPage({ creator }: { creator?: string } = {}) {
     return (
       <div className={GRID}>
         {rows.map((c) => <CampaignCard key={c.id} c={c} />)}
-        {!isLoading && rows.length === 0 && <p className="text-muted-foreground text-sm">No open campaigns for this creator right now.</p>}
+        {!isLoading && rows.length === 0 && <p className="text-muted-foreground col-span-full text-sm">No open campaigns for this creator right now.</p>}
       </div>
     )
   }

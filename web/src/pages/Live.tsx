@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useAddLiveChannel, useLiveChannels, useLiveNow, useLiveSessions, useRecordLive, useToggleLiveChannel } from '@/hooks/queries'
 import { ago, duration, full } from '@/lib/format'
+import { PageHeader } from '@/components/PageHeader'
 
 /** Small form: channel URL + optional creator style + language. */
 function AddChannel() {
@@ -70,7 +71,7 @@ function LiveNowCard() {
             <div className="flex shrink-0 items-center gap-3">
               <span className="text-muted-foreground tabular-nums">{full(s.viewers)}</span>
               {s.watching ? (
-                <Badge variant="secondary">recording</Badge>
+                <Badge variant="secondary">on watchlist</Badge>
               ) : (
                 <Button size="sm" variant="outline" disabled={record.isPending}
                   onClick={() => record.mutate(s.channel_id, { onSuccess: () => toast.success(`${s.channel} added — recording starts within ~3 min`) })}>
@@ -89,14 +90,15 @@ export function LivePage() {
   const { data: channels } = useLiveChannels()
   const { data: sessions } = useLiveSessions()
   const toggle = useToggleLiveChannel()
+  const [showAll, setShowAll] = useState(false)
 
   return (
-    <div className="mx-auto grid max-w-7xl gap-4">
+    <div className="mx-auto grid max-w-7xl gap-5">
+      <PageHeader
+        title="Live"
+        description={<>Run <code className="bg-muted rounded px-1">uv run samclips live run</code> and <code className="bg-muted rounded px-1">uv run samclips worker</code>: watched streams are recorded and their big moments (chat + audio spikes) become clips in Review.</>}
+      />
       <LiveNowCard />
-      <p className="text-muted-foreground text-sm">
-        Run <code className="bg-muted rounded px-1">uv run samclips live run</code> and{' '}
-        <code className="bg-muted rounded px-1">uv run samclips worker</code>: live channels are recorded, chat explosions become clips in Review.
-      </p>
 
       {/* Watchlist */}
       <Card>
@@ -128,7 +130,7 @@ export function LivePage() {
                     {c.status === 'recording' ? (
                       <Badge variant="outline" className="gap-1.5"><Radio style={{ color: 'var(--status-critical)' }} /> Recording</Badge>
                     ) : (
-                      <StatusBadge status={c.status === 'live' ? 'running' : 'queued'} />
+                      <StatusBadge status={c.status === 'live' ? 'running' : c.status === 'error' ? 'failed' : 'idle'} />
                     )}
                   </TableCell>
                   <TableCell className="text-muted-foreground text-sm">{[c.creator, c.niche, c.language].filter(Boolean).join(' · ') || '–'}</TableCell>
@@ -155,14 +157,14 @@ export function LivePage() {
           <CardDescription>Each chat spike above the threshold was cut (45 s before → 12 s after) and sent to the worker as a clip.</CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3">
-          {(sessions ?? []).map((s) => (
-            <div key={s.id} className="grid gap-2 rounded-lg border p-3">
+          {(sessions ?? []).slice(0, showAll ? undefined : 5).map((s) => (
+            <div key={s.id} className="grid gap-2 rounded-xl border p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0">
                   <p className="truncate font-medium">#{s.id} · {s.channel} <span className="text-muted-foreground font-normal">— {s.title}</span></p>
                   <p className="text-muted-foreground text-xs">started {ago(s.started_at)}{s.ended_at ? ` · ended ${ago(s.ended_at)}` : ''}</p>
                 </div>
-                <StatusBadge status={s.status === 'recording' ? 'running' : s.status === 'ended' ? 'done' : 'failed'} />
+                <StatusBadge status={s.status === 'recording' ? 'running' : s.status === 'ended' ? 'done' : s.status === 'stopped' ? 'stopped' : 'failed'} />
               </div>
               <div className="flex flex-wrap gap-1.5">
                 <Badge variant="secondary">{full(s.chat_messages)} chat messages</Badge>
@@ -181,6 +183,12 @@ export function LivePage() {
             </div>
           ))}
           {sessions?.length === 0 && <p className="text-muted-foreground text-sm">No recordings yet.</p>}
+          {/* Long history → first 5, the rest on request */}
+          {(sessions?.length ?? 0) > 5 && (
+            <Button variant="secondary" size="sm" className="justify-self-start" onClick={() => setShowAll((v) => !v)}>
+              {showAll ? 'Show fewer' : `Show all ${sessions!.length} recordings`}
+            </Button>
+          )}
         </CardContent>
       </Card>
     </div>

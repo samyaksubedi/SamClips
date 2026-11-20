@@ -117,7 +117,7 @@ export type LiveSession = {
   channel: string
   platform: string
   title: string | null
-  status: 'recording' | 'ended' | 'error'
+  status: 'recording' | 'ended' | 'error' | 'stopped'
   started_at: string
   ended_at: string | null
   chat_messages: number

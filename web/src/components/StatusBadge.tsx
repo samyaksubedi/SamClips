@@ -16,6 +16,8 @@ const TONE: Record<string, Tone> = {
   rejected: 'critical',
   failed: 'critical',
   running: 'busy',
+  stopped: 'neutral',
+  idle: 'neutral',
   rendering: 'busy',
   downloading: 'busy',
   transcribing: 'busy',

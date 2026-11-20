@@ -3,7 +3,7 @@
 //   Player window (components/ClipPlayer): full-height uncropped clip + details, keyboard review
 //   (← → next/previous, A approve, R reject, C copy caption) — fast to go through a whole queue.
 // Tabs filter by status. Reject asks for an optional reason (feeds the learning loop later).
-import { Check, Copy, Play, RefreshCw, X } from 'lucide-react'
+import { Check, Clapperboard, Copy, Play, RefreshCw, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { toast } from 'sonner'
@@ -22,6 +22,7 @@ import type { Clip } from '@/lib/api'
 /** Short labels for the live detector that found a clip */
 const DETECTOR_LABEL: Record<string, string> = { chat: 'Chat spike', audio: 'Audio spike', sweep: 'Claude sweep' }
 import { duration } from '@/lib/format'
+import { EmptyState, PageHeader } from '@/components/PageHeader'
 
 // Tabs shown above the grid (count = key in the overview numbers)
 const FILTERS = [
@@ -166,7 +167,8 @@ export function ReviewPage({ creator }: { creator?: string } = {}) {
   }, [])
 
   return (
-    <div className={creator ? 'grid gap-4' : 'mx-auto grid max-w-7xl gap-4'}>
+    <div className={creator ? 'grid gap-4' : 'mx-auto grid max-w-7xl gap-5'}>
+      {!creator && <PageHeader title="Review" description="Watch each clip, then approve it (it gets scheduled for posting) or reject it with a reason (SamClips learns from it)." />}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Tabs value={status} onValueChange={(v) => { setStatus(v); setOpenIndex(null) }}>
           <TabsList>
@@ -198,7 +200,11 @@ export function ReviewPage({ creator }: { creator?: string } = {}) {
           ))}
         </div>
       ) : (
-        <p className="text-muted-foreground py-12 text-center text-sm">Nothing here.</p>
+        <EmptyState
+          icon={<Clapperboard />}
+          title={status === 'pending_review' ? 'All caught up' : 'Nothing here'}
+          hint={status === 'pending_review' ? 'New clips show up here (and on Telegram) as soon as they are rendered.' : 'No clips with this status yet.'}
+        />
       )}
 
       {/* Big player window */}

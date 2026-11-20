@@ -2,6 +2,8 @@
 // The tab lives in the URL (?tab=clips) so links and the back button work.
 import { ArrowLeft, CheckCircle2, Clapperboard, Eye, Send, Target } from 'lucide-react'
 import { Link, useParams, useSearchParams } from 'react-router'
+import { Button } from '@/components/ui/button'
+import { Chip } from '@/components/campaign/bits'
 import { CreatorAvatar } from '@/components/CreatorAvatar'
 import { StatTile } from '@/components/StatTile'
 import { StatusBadge } from '@/components/StatusBadge'
@@ -75,20 +77,30 @@ export function CreatorPage() {
 
   return (
     <div className="mx-auto grid max-w-7xl gap-6">
-      {/* Header: back link, name, niche, aliases */}
-      <div className="grid gap-2">
-        <Link to="/creators" className="text-muted-foreground inline-flex w-fit items-center gap-1 text-sm hover:underline">
-          <ArrowLeft className="size-4" /> Creators
-        </Link>
+      {/* Header: back, banner (best campaign picture or soft gradient), big avatar overlapping it, name + chips */}
+      <div className="grid gap-3 pt-1">
+        <Button asChild variant="secondary" size="sm" className="w-fit">
+          <Link to="/creators"><ArrowLeft /> Creators</Link>
+        </Button>
         {isLoading || !c ? (
-          <Skeleton className="h-8 w-48" />
+          <Skeleton className="h-48 rounded-3xl" />
         ) : (
-          <div className="flex flex-wrap items-center gap-3">
-            <CreatorAvatar name={c.name} src={c.avatar} className="size-14" />
-            <h1 className="text-2xl font-semibold tracking-tight">{c.name}</h1>
-            {c.niche && <Badge variant="secondary">{c.niche}</Badge>}
-            {c.aliases.length > 0 && <span className="text-muted-foreground text-sm">also: {c.aliases.slice(0, 4).join(', ')}</span>}
-          </div>
+          <section className="bg-card overflow-hidden rounded-3xl border">
+            <div className="from-tint-orange to-tint-purple h-32 bg-gradient-to-br md:h-40">
+              {c.best_campaign?.image && <img src={c.best_campaign.image} alt="" className="size-full object-cover" />}
+            </div>
+            <div className="flex flex-wrap items-end gap-4 px-5 pb-5 md:px-7">
+              <CreatorAvatar name={c.name} src={c.avatar} className="ring-card -mt-10 size-24 ring-4" />
+              <div className="min-w-0 flex-1 pb-1">
+                <h1 className="text-2xl font-semibold tracking-tight">{c.name}</h1>
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  {c.niche && <Chip tone="orange">{c.niche}</Chip>}
+                  {c.best_campaign?.pay && <Chip tone={c.best_campaign.pay.includes('pool') ? 'purple' : 'green'}>Best: {c.best_campaign.pay}</Chip>}
+                  {c.aliases.length > 0 && <span className="text-muted-foreground text-xs">also: {c.aliases.slice(0, 4).join(', ')}</span>}
+                </div>
+              </div>
+            </div>
+          </section>
         )}
       </div>
 

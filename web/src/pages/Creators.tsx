@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useCreators } from '@/hooks/queries'
 import type { Creator } from '@/lib/api'
+import { PageHeader } from '@/components/PageHeader'
 
 /** One number + its label, used in the card's stat row */
 function Stat({ value, label }: { value: string | number; label: string }) {
@@ -71,8 +72,9 @@ export function CreatorsPage() {
   }, [data, q])
 
   return (
-    <div className="mx-auto grid max-w-7xl gap-8 pt-2">
-      <div className="relative max-w-xs">
+    <div className="mx-auto grid max-w-7xl gap-8">
+      <PageHeader title="Creators" description="Everyone you clip, and creators with open campaigns you could start clipping." />
+      <div className="relative -mt-3 max-w-xs">
         <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2" />
         <Input className="bg-card rounded-full pl-9" placeholder="Search creators" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search creators" />
       </div>
