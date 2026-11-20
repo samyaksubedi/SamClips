@@ -11,6 +11,7 @@ Downloaded Shorts are deleted at the end (we keep the style data, never the vide
 import json
 import logging
 import shutil
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -116,16 +117,25 @@ def _run(
     # --- 3. Download + measure each selected Short ---
     fingerprints: list[analyze.Fingerprint] = []
     videos: dict[str, Path] = {}
-    for c in viral + normal:
-        # Re-use the fetched details → no second lookup of this video
-        video = analyze.download_short(c, video_dir, infos.get(c.id))
-        if video is None:
-            continue
-        try:
-            fingerprints.append(analyze.measure(c, video, video_dir))
-            videos[c.id] = video
-        except Exception:
-            log.exception("Could not measure %s — skipped", c.id)
+    failed: list[collect.Candidate] = []
+    # Pass 1 = everything; pass 2 = one retry of downloads that failed (network timeouts),
+    # after a short pause. Same videos and saved details → no extra YouTube lookups.
+    for attempt, todo in enumerate([viral + normal, failed]):
+        if attempt == 1 and todo:
+            log.info("Retrying %d failed download(s) in 30 s", len(todo))
+            time.sleep(30)
+        for c in list(todo):
+            # Re-use the fetched details → no second lookup of this video
+            video = analyze.download_short(c, video_dir, infos.get(c.id))
+            if video is None:
+                if attempt == 0:
+                    failed.append(c)
+                continue
+            try:
+                fingerprints.append(analyze.measure(c, video, video_dir))
+                videos[c.id] = video
+            except Exception:
+                log.exception("Could not measure %s — skipped", c.id)
 
     # Safety: never write a style from too little data (it would override good built-in layers)
     got_viral = sum(f.group == "viral" for f in fingerprints)
@@ -133,8 +143,8 @@ def _run(
     if got_viral < MIN_PER_GROUP or got_normal < MIN_PER_GROUP:
         raise RuntimeError(
             f"Only {got_viral} viral / {got_normal} normal Shorts could be downloaded (need {MIN_PER_GROUP} each). "
-            "YouTube may be blocking downloads ('confirm you're not a bot') — wait a while, or set "
-            "SAMCLIPS_YTDLP_COOKIES_BROWSER (see .env.example). Nothing was saved."
+            "Usually a slow/unstable connection (see 'Download failed' lines) — try again later. "
+            "Nothing was saved."
         )
 
     # --- 4. Contact sheets → Claude describes captions/layout (8 Shorts per call) ---

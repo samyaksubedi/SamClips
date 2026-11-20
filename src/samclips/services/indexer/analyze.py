@@ -70,6 +70,11 @@ def download_short(c: Candidate, folder: Path, info: dict | None = None) -> Path
         "format": "bv*[height<=1280][height>=480]+ba/b[height<=1280]/b",
         "merge_output_format": "mp4",
         "outtmpl": str(folder / f"{c.id}.%(ext)s"),
+        # Slow/unstable connections: wait longer for data and retry dropped pieces
+        # (real run: 8 of 15 Shorts failed with "Read timed out" after the 20 s default)
+        "socket_timeout": 60,
+        "retries": 10,
+        "fragment_retries": 10,
     }
     try:
         with YoutubeDL(opts) as ydl:
