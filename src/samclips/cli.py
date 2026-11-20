@@ -17,6 +17,7 @@ cli.py — the `samclips` terminal command.
 
 import shutil
 import subprocess
+from pathlib import Path
 
 import typer
 from rich.console import Console
@@ -690,3 +691,28 @@ def channel_list() -> None:
                 ", ".join(f"{a.platform} {a.handle} [{a.status}]" for a in accs) or "-",
             )  # fmt: skip
     console.print(table)
+
+
+@app.command("av-shift")
+def av_shift(
+    source_id: int = typer.Argument(..., help="Source (video) number whose picture lags its sound"),
+    seconds: float = typer.Option(2.0, "--seconds", help="How many seconds the picture is late (YouTube: 2.0)"),
+) -> None:
+    """Repair a recording whose voice comes before the picture (old YouTube lives), then re-render its clips."""
+    from samclips.core.models import Clip, Moment, Source
+    from samclips.services import pipeline
+    from samclips.services.vision import av_sync
+
+    with session_scope() as s:
+        video = Path(s.get(Source, source_id).video_path)
+        clip_ids = [c for c in s.scalars(
+            select(Clip.id).join(Moment, Clip.moment_id == Moment.id).where(Moment.source_id == source_id)
+        ).all()]  # fmt: skip
+    backup = video.with_name(video.stem + "_before_avfix" + video.suffix)
+    if not backup.exists():
+        shutil.copy2(video, backup)
+    av_sync.shift_picture(backup, video, seconds)
+    console.print(f"[green]Picture moved {seconds:g} s earlier[/] (original kept: {backup.name})")
+    for cid in clip_ids:
+        pipeline.rerender_clip(cid)
+        console.print(f"  clip #{cid} re-rendered")

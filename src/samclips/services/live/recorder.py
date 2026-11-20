@@ -139,7 +139,25 @@ class Recorder:
             # Two inputs = YouTube's separate video + audio; one input = combined stream
             two = len(live.stream_urls) == 2
             maps = ["-map", "0:v:0", "-map", "1:a:0"] if two else ["-map", "0:v:0", "-map", "0:a:0?"]
-            cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *inputs, *maps, *segment_out]
+            # Keep YouTube's own clock for BOTH inputs (-copyts), then shift ALL streams together so the
+            # file starts near 0 (-avoid_negative_ts make_zero). Without this ffmpeg reset each input to
+            # 0 on its own, and the audio could play up to ~2 s before its picture (measured 2026-11-20:
+            # the two streams' first pieces started 2.0 s apart; clip "Speed hits 63 million" had the
+            # voice 2 s early). Not "-start_at_zero": that shifts each input separately (same bug).
+            sync_in = ["-copyts"] if two else []
+            sync_out = ["-avoid_negative_ts", "make_zero"] if two else []
+            cmd = [
+                "ffmpeg",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                *sync_in,
+                *inputs,
+                *maps,
+                *sync_out,
+                *segment_out,
+            ]
             self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log_file)
 
         self._streamlink = streamlink
