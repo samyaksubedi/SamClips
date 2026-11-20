@@ -243,6 +243,7 @@ class Campaign(Base):
     brief: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     brief_at: Mapped[datetime | None] = mapped_column(nullable=True)
     joined_at: Mapped[datetime | None] = mapped_column(nullable=True)  # when we joined it on the site
+    image_url: Mapped[str | None] = mapped_column(Text, nullable=True)  # the card's picture on the site
     first_seen: Mapped[datetime] = mapped_column(default=utcnow)
     last_seen: Mapped[datetime] = mapped_column(default=utcnow)
 
@@ -261,6 +262,8 @@ class Creator(Base):
     # Other ways the name is written (matched in campaign titles / channel handles): "kaicenat", "kai"
     aliases: Mapped[list] = mapped_column(JSON, default=list)
     niche: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    # Profile picture cached in <data>/avatars/<slug>.jpg (YouTube avatar, else a campaign picture)
+    avatar_source: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 

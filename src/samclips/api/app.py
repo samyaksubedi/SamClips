@@ -45,6 +45,9 @@ def create_app() -> FastAPI:
 
     # Serve C:\SamClipsData\clips\ at /media so <video> tags can stream the clips
     app.mount("/media", StaticFiles(directory=paths.clips_dir()), name="media")
+    # Creator profile pictures (services/avatars.py)
+    (paths.data_dir() / "avatars").mkdir(parents=True, exist_ok=True)
+    app.mount("/avatars", StaticFiles(directory=paths.data_dir() / "avatars"), name="avatars")
 
     if (WEB_DIST / "index.html").exists():
         # Built JS/CSS files

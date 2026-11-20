@@ -100,7 +100,14 @@ export function CampaignsPage({ creator }: { creator?: string } = {}) {
                     <TableCell className="pl-4 text-right font-semibold tabular-nums" title={c.score_why}>
                       {Math.round(c.score)}
                     </TableCell>
-                    <TableCell className="max-w-[420px]">
+                    <TableCell className="max-w-[460px]">
+                      <div className="flex items-center gap-3">
+                      {c.image ? (
+                        <img src={c.image} alt="" loading="lazy" className="bg-muted size-10 shrink-0 rounded-md object-cover" />
+                      ) : (
+                        <div className="bg-muted size-10 shrink-0 rounded-md" />
+                      )}
+                      <div className="min-w-0">
                       <a href={c.url ?? '#'} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium hover:underline">
                         <span className="truncate">{c.title}</span>
                         <ExternalLink className="text-muted-foreground size-3 shrink-0" />
@@ -108,6 +115,8 @@ export function CampaignsPage({ creator }: { creator?: string } = {}) {
                       <div className="text-muted-foreground truncate text-xs">
                         {[c.creator, c.organizer].filter(Boolean).join(' · ')}
                         {c.status !== 'open' && <Badge variant="outline" className="ml-2">{c.status}</Badge>}
+                      </div>
+                      </div>
                       </div>
                     </TableCell>
                     <TableCell>

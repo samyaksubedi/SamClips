@@ -83,6 +83,9 @@ def scout_job(_payload: dict) -> None:
     """Background job (queued every `scout_every_hours` by the worker, or from the dashboard)."""
     scan()
     creators.sync()  # strong new campaigns → their creators appear on the Creators page
+    from samclips.services import avatars
+
+    avatars.sync()  # their profile pictures (only missing ones; cached)
 
 
 def schedule_if_due() -> bool:
@@ -145,6 +148,16 @@ def _collect(page, site: Site) -> str:  # noqa: ANN001 - Playwright Page (one ta
             ".map(a => [a.getAttribute('href'), a.innerText.trim().replace(/\\s+/g, ' ')])",
             site.link_prefix,
         )
+        # Each card's picture (the large one; the 32-px one is the agency logo) → saved with the campaign
+        pics = page.evaluate(
+            "(p) => Object.fromEntries([...document.querySelectorAll(`a[href^='${p}']`)].map(a => {"
+            "  let box = a;"
+            "  for (let k = 0; k < 3 && box.parentElement && !box.querySelector('img'); k++) box = box.parentElement;"
+            "  const big = [...box.querySelectorAll('img')].find(i => (i.naturalWidth || i.width) >= 100);"
+            "  return [a.getAttribute('href').split('?')[0], big ? (big.currentSrc || big.src) : null]; }))",
+            site.link_prefix,
+        )
+        _IMAGES.update({site.base + h: src for h, src in pics.items() if src})
         seen: set[str] = set()
         lines = []
         for href, text in links:
@@ -162,6 +175,9 @@ def _collect(page, site: Site) -> str:  # noqa: ANN001 - Playwright Page (one ta
 def _key(site: Site, c: dict) -> str:
     """Stable id of a campaign: its URL, or site + title when the site gives no links."""
     return (c.get("url") or f"{site.key}:{c.get('title', '').strip().lower()}")[:300]
+
+
+_IMAGES: dict[str, str] = {}  # campaign URL → card picture (filled while reading the list page)
 
 
 def _save(site: Site, campaigns: list[dict]) -> tuple[int, int]:
@@ -197,6 +213,7 @@ def _save(site: Site, campaigns: list[dict]) -> tuple[int, int]:
             row.url = c.get("url") or site.url
             row.age_text = c.get("age_text")
             row.creator_slug = creators.match(" ".join(x for x in (c.get("creator"), c.get("title")) if x))
+            row.image_url = _IMAGES.get(row.url or "") or row.image_url
             row.score, row.score_why = (0.0, "excluded (gambling)") if gambling else (points, why)
             row.last_seen = now
             if (
@@ -226,10 +243,11 @@ def _save(site: Site, campaigns: list[dict]) -> tuple[int, int]:
 
 
 def _touch(site: Site) -> None:
-    """Page unchanged → its listed campaigns are still there."""
+    """Page unchanged → its listed campaigns are still there (pictures refreshed too)."""
     with session_scope() as s:
         for row in s.scalars(select(Campaign).where(Campaign.site == site.key, Campaign.status != "gone")).all():
             row.last_seen = datetime.now(UTC)
+            row.image_url = _IMAGES.get(row.url or "") or row.image_url
 
 
 def _state_file():  # noqa: ANN202

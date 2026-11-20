@@ -4,27 +4,13 @@
 import { Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
+import { CreatorAvatar } from '@/components/CreatorAvatar'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useCreators } from '@/hooks/queries'
 import type { Creator } from '@/lib/api'
-
-/** Initials avatar ("Kai Cenat" → "KC") */
-function Avatar({ name }: { name: string }) {
-  const initials = name
-    .split(/\s+/)
-    .map((w) => w[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase()
-  return (
-    <div className="bg-muted text-muted-foreground grid size-10 shrink-0 place-items-center rounded-full text-sm font-semibold">
-      {initials}
-    </div>
-  )
-}
 
 /** One number + its label, used in the card's stat row */
 function Stat({ value, label }: { value: string | number; label: string }) {
@@ -41,7 +27,7 @@ function CreatorCard({ c }: { c: Creator }) {
     <Link to={`/creators/${c.slug}`} className="focus-visible:ring-ring block min-w-0 rounded-xl focus-visible:ring-2 focus-visible:outline-none">
       <Card className="hover:border-foreground/20 h-full min-w-0 gap-3 overflow-hidden transition-colors">
         <CardHeader className="flex flex-row items-center gap-3">
-          <Avatar name={c.name} />
+          <CreatorAvatar name={c.name} src={c.avatar} className="size-12" />
           <div className="min-w-0">
             <CardTitle className="truncate text-base">{c.name}</CardTitle>
             {c.niche && <Badge variant="secondary" className="mt-1">{c.niche}</Badge>}

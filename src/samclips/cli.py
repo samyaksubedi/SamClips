@@ -839,3 +839,11 @@ def youtube_connect(channel: str = typer.Argument(..., help="Channel slug, e.g. 
     from samclips.services.posting import youtube
 
     console.print(f"[green]Connected[/] to YouTube channel: {youtube.connect(channel)}")
+
+
+@creators_app.command("pictures")
+def creators_pictures(refresh: bool = typer.Option(False, "--refresh", help="Fetch again even if cached")) -> None:
+    """Fetch creators' profile pictures (YouTube avatar, else their campaign's picture)."""
+    from samclips.services import avatars
+
+    console.print(f"[green]{avatars.sync(refresh=refresh)} picture(s) saved[/] in {avatars.folder()}")

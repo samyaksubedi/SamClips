@@ -522,6 +522,7 @@ def list_campaigns(limit: int = 100, site: str | None = None, creator: str | Non
             "tags": c.tags or [],
             "status": c.status,
             "url": c.url,
+            "image": c.image_url,
             "age_text": c.age_text,
             "score": c.score,
             "score_why": c.score_why,
@@ -598,6 +599,14 @@ def _creator_stats(s, slug: str) -> dict:  # noqa: ANN001 - Session
     }
 
 
+def _avatar_url(slug: str) -> str | None:
+    """/avatars/<slug>.jpg if the picture was fetched (services/avatars.py), else None (initials)."""
+    from samclips.services import avatars
+
+    f = avatars.file_for(slug)
+    return f"/avatars/{slug}.jpg?v={int(f.stat().st_mtime)}" if f.exists() else None
+
+
 @router.get("/creators")
 def list_creators() -> list[dict]:
     """Every creator with their stats; `mine` = we have videos/clips of them (else: from campaigns)."""
@@ -608,7 +617,7 @@ def list_creators() -> list[dict]:
         for c in s.scalars(select(Creator).order_by(Creator.name)).all():
             stats = _creator_stats(s, c.slug)
             out.append({"slug": c.slug, "name": c.name, "niche": c.niche, "aliases": c.aliases or [],
-                        "mine": stats["videos"] > 0, **stats})  # fmt: skip
+                        "mine": stats["videos"] > 0, "avatar": _avatar_url(c.slug), **stats})  # fmt: skip
     # Mine first (most clips), then campaign-only creators by their best campaign
     out.sort(key=lambda c: (not c["mine"], -c["clips"], -((c["best_campaign"] or {}).get("score") or 0)))
     return out
@@ -625,7 +634,7 @@ def get_creator(slug: str) -> dict:
             raise HTTPException(404, f"Creator {slug} not found")
         stats = _creator_stats(s, slug)
         return {"slug": c.slug, "name": c.name, "niche": c.niche, "aliases": c.aliases or [],
-                "mine": stats["videos"] > 0, **stats}  # fmt: skip
+                "mine": stats["videos"] > 0, "avatar": _avatar_url(c.slug), **stats}  # fmt: skip
 
 
 @router.get("/campaigns/{campaign_id}/brief")

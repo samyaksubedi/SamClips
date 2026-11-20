@@ -53,6 +53,9 @@ def _compact(text: str) -> str:
 def ensure(name: str, niche: str | None = None) -> str | None:
     """Slug of the creator called `name`, creating it if needed (None for empty names)."""
     name = (name or "").strip()
+    # A raw YouTube channel id ("channel/UC…") is not a name → never a creator of its own
+    if name.lower().startswith("channel/") or re.fullmatch(r"UC[\w-]{20,}", name):
+        return None
     name = KNOWN_NAMES.get(_compact(name), name)
     slug = slugify(name)
     if not slug:

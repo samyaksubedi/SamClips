@@ -138,6 +138,8 @@ export type Campaign = {
   tags: string[]
   status: 'open' | 'locked' | 'application' | 'ended' | 'gone'
   url: string | null
+  /** the campaign card's picture on the clipping site */
+  image: string | null
   age_text: string | null
   score: number
   score_why: string
@@ -153,6 +155,8 @@ export type Creator = {
   aliases: string[]
   /** true = we have videos/clips of them; false = only seen in campaigns */
   mine: boolean
+  /** /avatars/<slug>.jpg (YouTube avatar or campaign picture), null = show initials */
+  avatar: string | null
   clips: number
   pending: number
   approved: number

@@ -2,6 +2,7 @@
 // The tab lives in the URL (?tab=clips) so links and the back button work.
 import { ArrowLeft, CheckCircle2, Clapperboard, Eye, Send, Target } from 'lucide-react'
 import { Link, useParams, useSearchParams } from 'react-router'
+import { CreatorAvatar } from '@/components/CreatorAvatar'
 import { StatTile } from '@/components/StatTile'
 import { StatusBadge } from '@/components/StatusBadge'
 import { Badge } from '@/components/ui/badge'
@@ -82,7 +83,8 @@ export function CreatorPage() {
         {isLoading || !c ? (
           <Skeleton className="h-8 w-48" />
         ) : (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <CreatorAvatar name={c.name} src={c.avatar} className="size-14" />
             <h1 className="text-2xl font-semibold tracking-tight">{c.name}</h1>
             {c.niche && <Badge variant="secondary">{c.niche}</Badge>}
             {c.aliases.length > 0 && <span className="text-muted-foreground text-sm">also: {c.aliases.slice(0, 4).join(', ')}</span>}
