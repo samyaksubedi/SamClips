@@ -76,6 +76,7 @@ def send_preview(clip_id: int) -> None:
             data={
                 "chat_id": settings.telegram_chat_id,
                 "caption": _caption(info),
+                "parse_mode": "HTML",
                 "supports_streaming": "true",
                 "reply_markup": json.dumps(_buttons(clip_id)),
             },
@@ -141,21 +142,10 @@ def _clip_info(clip_id: int) -> dict | None:
 
 
 def _caption(info: dict, status: str | None = None) -> str:
-    """Caption text under the preview (status line added after a button press)."""
-    tags = []
-    if info.get("detector"):
-        tags.append({"chat": "chat spike", "audio": "audio spike", "sweep": "Claude sweep"}.get(info["detector"], ""))
-    if info.get("picked_by") == "gemini":
-        tags.append("Gemini pick")
-    lines = [
-        f"🎬 #{info['id']} — {info['hook']}",
-        f"Score {info['score']:.0f} · {info['duration']:.0f}s"
-        + (f" · {', '.join(t for t in tags if t)}" if tags else ""),
-        f"Title: {info['title']}" if info.get("title") else "",
-        f"From: {info['source'][:90]}",
-        status or "",
-    ]
-    return "\n".join(line for line in lines if line)[:1000]
+    """Caption under the preview (same layout as every other alert, see notify/messages.py)."""
+    from samclips.services.notify import messages
+
+    return messages.clip_caption(info, status)
 
 
 def _buttons(clip_id: int) -> dict:
@@ -247,7 +237,7 @@ def handle_press(cq: dict) -> None:
         from samclips.core.jobs import enqueue
 
         enqueue("rerender_clip", {"clip_id": clip_id}, priority=20)
-        _edit(msg, _caption(info, "🔁 Re-rendering… (a new preview will arrive)"), None)
+        _edit(msg, _caption(info, "🔁 Re-rendering… a new preview will arrive"), None)
         toast = "Re-render queued"
     else:
         toast = "Unknown button"
@@ -282,7 +272,10 @@ def _edit(msg: dict, caption: str | None, keyboard: dict | None) -> None:
     """Change the preview's caption and/or buttons (keyboard None = remove buttons)."""
     base = {"chat_id": msg["chat"]["id"], "message_id": msg["message_id"]}
     if caption is not None:
-        _call("editMessageCaption", {**base, "caption": caption, "reply_markup": keyboard or {"inline_keyboard": []}})
+        _call(
+            "editMessageCaption",
+            {**base, "caption": caption, "parse_mode": "HTML", "reply_markup": keyboard or {"inline_keyboard": []}},
+        )
     else:
         _call("editMessageReplyMarkup", {**base, "reply_markup": keyboard or {"inline_keyboard": []}})
 

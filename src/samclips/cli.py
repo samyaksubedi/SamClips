@@ -479,7 +479,7 @@ app.add_typer(telegram_app, name="telegram")
 def telegram_setup(token: str = typer.Option(None, "--token", help="Bot token from @BotFather")) -> None:
     """Connect your Telegram: saves the bot token + your chat id to .env."""
     from samclips.config import get_settings
-    from samclips.services.notify import telegram
+    from samclips.services.notify import messages, telegram
 
     token = token or get_settings().telegram_bot_token or typer.prompt("Bot token from @BotFather", hide_input=True)
     telegram.save_to_env("SAMCLIPS_TELEGRAM_BOT_TOKEN", token)
@@ -490,7 +490,7 @@ def telegram_setup(token: str = typer.Option(None, "--token", help="Bot token fr
         chat_id = telegram.find_chat_id(token)
         if chat_id:
             telegram.save_to_env("SAMCLIPS_TELEGRAM_CHAT_ID", chat_id)
-            telegram.notify("✅ SamClips is connected. Alerts will arrive here.")
+            telegram.notify(messages.connected())
             console.print(f"[green]Connected[/] (chat id {chat_id}). A test message was sent.")
             return
         time.sleep(2)
@@ -517,9 +517,9 @@ def telegram_preview(clip_id: int = typer.Argument(..., help="Clip number")) -> 
 @telegram_app.command("test")
 def telegram_test(text: str = typer.Argument("SamClips test alert ✅")) -> None:
     """Send a test alert."""
-    from samclips.services.notify import telegram
+    from samclips.services.notify import messages, telegram
 
-    ok = telegram.notify(text)
+    ok = telegram.notify(messages.test(text))
     console.print("[green]Sent.[/]" if ok else "[red]Not sent[/] — run `samclips telegram setup` first.")
 
 

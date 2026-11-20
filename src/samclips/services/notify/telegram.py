@@ -9,9 +9,12 @@ Setup (once):
 
 notify() never raises: an alert that can't be sent must not break a job or the live loop.
 Without a token it only logs (so everything works before Telegram is set up).
+Messages are Telegram HTML built by notify/messages.py (one layout for every alert).
 """
 
+import html
 import logging
+import re
 import time
 
 import httpx
@@ -39,12 +42,14 @@ def notify(text: str, *, key: str | None = None, cooldown_sec: float = 0) -> boo
     if not settings.telegram_bot_token or not settings.telegram_chat_id:
         log.info("[alert, Telegram not set up] %s", text)
         return False
+    url = _API.format(token=settings.telegram_bot_token, method="sendMessage")
+    body = {"chat_id": settings.telegram_chat_id, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}
     try:
-        resp = httpx.post(
-            _API.format(token=settings.telegram_bot_token, method="sendMessage"),
-            json={"chat_id": settings.telegram_chat_id, "text": text, "disable_web_page_preview": True},
-            timeout=15,
-        )
+        resp = httpx.post(url, json=body, timeout=15)
+        if resp.status_code == 400:
+            # Formatting rejected (bad HTML) → send the same text as plain text rather than nothing
+            plain = re.sub(r"<[^>]+>", "", text)
+            resp = httpx.post(url, json={**body, "text": html.unescape(plain), "parse_mode": None}, timeout=15)
         resp.raise_for_status()
         return True
     except Exception as exc:  # network down, bad token, ... → log only

@@ -40,6 +40,7 @@ from samclips.services.live.audio_spikes import LiveAudio
 from samclips.services.live.chat import read_log
 from samclips.services.live.platforms import Channel, check_live, parse_channel
 from samclips.services.live.recorder import Recorder
+from samclips.services.notify import messages
 from samclips.services.notify.telegram import notify
 
 log = logging.getLogger(__name__)
@@ -201,7 +202,7 @@ class Watcher:
         recorder.start()
         self.active[row_id] = _Active(session_id, row_id, recorder, opts)
         log.info("Session #%d: recording %s — %s", session_id, channel.handle, live.title)
-        notify(f"🔴 {channel.handle} is live — recording + clipping.\n{live.title}")
+        notify(messages.live_started(channel.handle, live.title))
 
     # ------------------------------------------------------------------ 3+4. spikes → clips
 
@@ -385,7 +386,7 @@ class Watcher:
             )
             act.recorder.stop()
             notify(
-                f"💾 SamClips: only {free_gb:.0f} GB disk free — stopped recording {act.recorder.channel.handle}.",
+                messages.disk_low(free_gb, act.recorder.channel.handle),
                 key="disk_low",
                 cooldown_sec=3600,
             )
@@ -411,7 +412,7 @@ class Watcher:
                 seg.unlink(missing_ok=True)
         log.info("Session #%d ended", act.session_id)
         if stream_ended:
-            notify(f"⏹ {act.recorder.channel.handle} stream ended — {act.clips_made} clip job(s) from it.")
+            notify(messages.stream_ended(act.recorder.channel.handle, act.clips_made))
 
 
 def session_to_source(session_id: int) -> int:

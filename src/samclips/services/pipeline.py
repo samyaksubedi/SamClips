@@ -88,24 +88,23 @@ def _alert_clips_ready(source_id: int, title: str, picks: list, options: dict) -
     Telegram: new clips are waiting in Review. Normal videos: one message each. Live cuts come
     often, so at most one message per stream every 15 min (it says how many are waiting in total).
     """
+    from samclips.services.notify import messages
     from samclips.services.notify.telegram import notify
 
-    settings = get_settings()
-    review = f"http://{settings.api_host}:{settings.api_port}/review"
     with session_scope() as s:
         waiting = s.scalar(select(func.count(Clip.id)).where(Clip.status == "pending_review")) or 0
     best = max(picks, key=lambda p: p.score) if picks else None
-    hook = f"\nBest: “{best.hook}” (score {best.score:.0f})" if best and best.hook else ""
+    hook, score = (best.hook, best.score) if best else (None, None)
     if options.get("live"):
         if review_bot._enabled():
             return  # every live clip already arrives as its own preview with buttons
         notify(
-            f"🔴 New live clips — {title.split(' · ')[0]}{hook}\n{waiting} clip(s) waiting for review: {review}",
+            messages.live_clips(title.split(" · ")[0], hook, score, waiting),
             key=f"live_clips_{options.get('session_id')}",
             cooldown_sec=15 * 60,
         )
     else:
-        notify(f"🎬 {len(picks)} clip(s) ready — {title[:80]}{hook}\n{waiting} waiting for review: {review}")
+        notify(messages.clips_ready(len(picks), title, hook, score, waiting))
 
 
 def _gemini_for(source_id: int, url: str, duration: float) -> list:

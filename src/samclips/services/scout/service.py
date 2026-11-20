@@ -22,6 +22,7 @@ from samclips.core.db import session_scope
 from samclips.core.jobs import enqueue, job_handler
 from samclips.core.models import Campaign
 from samclips.services.browser.session import open_browser, pause
+from samclips.services.notify import messages as msg
 from samclips.services.notify.telegram import notify
 from samclips.services.scout import extract
 from samclips.services.scout.sites import SITES, Site
@@ -132,8 +133,7 @@ def _collect(page, site: Site) -> str:  # noqa: ANN001 - Playwright Page (one ta
         pause(1.5, 3)
     body = page.inner_text("body")
     if any(p in body.lower()[:3000] for p in _LOGGED_OUT):
-        notify(f"🔑 SamClips Scout: logged out of {site.name}. Run `samclips browser login hub`.",
-               key=f"scout_logout_{site.key}", cooldown_sec=12 * 3600)  # fmt: skip
+        notify(msg.scout_logged_out(site.name), key=f"scout_logout_{site.key}", cooldown_sec=12 * 3600)
         raise RuntimeError("logged out")
     if site.mode == "links":
         links = page.evaluate(
@@ -207,31 +207,13 @@ def _save(site: Site, campaigns: list[dict]) -> tuple[int, int]:
             if key not in seen and row.status != "gone":
                 row.status = "gone"
         s.flush()
-        messages = [_alert_text(site, r) for r in to_alert]
-    for text in messages[:5]:  # never flood the phone: at most 5 per site per scan
+        texts = [msg.campaign(site.name, site.fee, r) for r in to_alert]
+    for text in texts[:5]:  # never flood the phone: at most 5 per site per scan
         if notify(text):
             alerted += 1
-    if len(messages) > 5:
-        notify(f"🎯 …and {len(messages) - 5} more good campaigns on {site.name} — see the dashboard.")
+    if len(texts) > 5:
+        notify(msg.campaigns_more(len(texts) - 5, site.name))
     return new, alerted
-
-
-def _alert_text(site: Site, r: Campaign) -> str:
-    """Telegram text for a strong new campaign."""
-    if r.pay_model == "pool" and r.pool_usd:
-        pay = f"${r.pool_usd:,.0f} pool"
-    elif r.rate_per_1k:
-        pay = f"${r.rate_per_1k:g}/1K views ({site.fee:.0%} fee)" if site.fee else f"${r.rate_per_1k:g}/1K views"
-    else:
-        pay = "pay: see page"
-    left = ""
-    if r.budget_usd:
-        left = f" · ${max(0, r.budget_usd - (r.spent_usd or 0)):,.0f} of ${r.budget_usd:,.0f} left"
-    who = " · ".join(x for x in (r.creator, r.organizer) if x)
-    return (
-        f"🎯 New campaign ({site.name}) — score {r.score:.0f}\n{r.title}\n"
-        f"{pay}{left}{f' · {who}' if who else ''}\n{r.url}"
-    )
 
 
 def _touch(site: Site) -> None:

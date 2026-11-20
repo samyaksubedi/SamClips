@@ -1,0 +1,240 @@
+"""
+notify/messages.py — every Telegram message SamClips sends, in ONE consistent, easy-to-read layout.
+
+Layout (Telegram HTML):
+
+    🎯 <b>Title line</b>              ← icon + bold title (what happened)
+
+    <b>The main thing</b>             ← e.g. campaign name / clip hook (optional)
+
+    💰  value                         ← short "icon  value" lines, one fact per line
+    👤  value
+
+    <i>small note</i>                 ← what to do next (optional)
+    Open →                            ← link (optional)
+
+Rules: one fact per line, blank lines between blocks, nothing long on one line,
+all dynamic text HTML-escaped (titles from websites can contain < & >).
+"""
+
+import html
+from typing import Any
+
+# Facts: (icon, text) — falsy text is skipped, so callers can pass optional facts directly
+Fact = tuple[str, Any]
+
+
+def esc(value: Any) -> str:
+    """Make any text safe inside Telegram HTML."""
+    return html.escape(str(value), quote=False)
+
+
+def build(
+    icon: str,
+    title: str,
+    *,
+    headline: str | None = None,
+    facts: list[Fact] | None = None,
+    note: str | None = None,
+    link: tuple[str, str] | None = None,
+) -> str:
+    """Assemble one message in the standard layout (see module docstring)."""
+    blocks = [f"{icon} <b>{esc(title)}</b>"]
+    if headline:
+        blocks.append(f"<b>{esc(headline)}</b>")
+    lines = [f"{i}  {esc(t)}" for i, t in (facts or []) if t not in (None, "", [])]
+    if lines:
+        blocks.append("\n".join(lines))
+    tail = []
+    if note:
+        tail.append(f"<i>{esc(note)}</i>")
+    if link and link[1].startswith(("http://", "https://")) and "127.0.0.1" not in link[1]:
+        tail.append(f'<a href="{html.escape(link[1], quote=True)}">{esc(link[0])} →</a>')
+    if tail:
+        blocks.append("\n".join(tail))
+    return "\n\n".join(blocks)
+
+
+def _money(x: float | None) -> str:
+    """$10,000 / $885 / $2.5."""
+    if x is None:
+        return ""
+    return f"${x:,.0f}" if x >= 100 else f"${x:g}"
+
+
+DASHBOARD = "Dashboard on the laptop: 127.0.0.1:8000"
+
+
+# ---------------------------------------------------------------- clips
+
+
+def clips_ready(count: int, video: str, hook: str | None, score: float | None, waiting: int) -> str:
+    """A video you added finished."""
+    return build(
+        "🎬",
+        f"{count} new clip{'s' if count != 1 else ''} ready",
+        headline=video[:90],
+        facts=[
+            ("⭐", f"Best: “{hook}” · score {score:.0f}" if hook and score is not None else None),
+            ("📥", f"{waiting} waiting for review"),
+        ],
+        note=DASHBOARD + "/review",
+    )
+
+
+def live_clips(streamer: str, hook: str | None, score: float | None, waiting: int) -> str:
+    """Digest for live clips (only when clip previews are off)."""
+    return build(
+        "🔴",
+        f"New live clips · {streamer}",
+        facts=[
+            ("⭐", f"Best: “{hook}” · score {score:.0f}" if hook and score is not None else None),
+            ("📥", f"{waiting} waiting for review"),
+        ],
+        note=DASHBOARD + "/review",
+    )
+
+
+def clip_caption(info: dict, status: str | None = None) -> str:
+    """Caption under a clip preview video (status added after a button press)."""
+    tags = []
+    if info.get("detector"):
+        tags.append({"chat": "chat spike", "audio": "audio spike", "sweep": "Claude sweep"}.get(info["detector"], ""))
+    if info.get("picked_by") == "gemini":
+        tags.append("Gemini pick")
+    text = build(
+        "🎬",
+        f"Clip #{info['id']} · score {info['score']:.0f} · {info['duration']:.0f}s",
+        headline=f"“{info['hook']}”" if info.get("hook") else None,
+        facts=[
+            ("📝", info.get("title")),
+            ("🏷", " · ".join(t for t in tags if t)),
+            # Live sources are named "<streamer> live · chat 3.3x · …" → just the streamer part
+            ("📺", str(info.get("source", "")).split(" · ")[0][:80]),
+        ],
+    )
+    if status:
+        text += f"\n\n<b>{esc(status)}</b>"
+    return text[:1024]  # Telegram's caption limit
+
+
+# ---------------------------------------------------------------- live
+
+
+def live_started(streamer: str, stream_title: str) -> str:
+    return build(
+        "🔴",
+        f"{streamer} is live",
+        headline=stream_title[:100],
+        facts=[("🎥", "Recording + clipping"), ("📲", "Clips arrive here as they're made")],
+    )
+
+
+def stream_ended(streamer: str, clip_jobs: int) -> str:
+    return build("⏹", f"{streamer} stream ended", facts=[("✂️", f"{clip_jobs} clip job(s) from this stream")])
+
+
+def disk_low(free_gb: float, streamer: str) -> str:
+    return build(
+        "💾",
+        "Disk almost full",
+        facts=[("📉", f"{free_gb:.0f} GB free"), ("⏹", f"Stopped recording {streamer}")],
+        note="Free some space on C:, then recording restarts by itself.",
+    )
+
+
+# ---------------------------------------------------------------- system
+
+
+def job_failed(job_id: int, job_type: str, reason: str) -> str:
+    return build(
+        "❌",
+        f"Job #{job_id} failed",
+        facts=[("⚙️", job_type.replace("_", " ")), ("💬", reason[:250])],
+        note="It won't retry. Check the Jobs page.",
+    )
+
+
+def paused(what: str) -> str:
+    """Claude usage limit or YouTube rate limit."""
+    if what == "claude":
+        return build("⏸", "Claude limit reached", facts=[("⏳", "Jobs paused, retrying every 30 min")],
+                     note="Nothing is lost — they continue automatically.")  # fmt: skip
+    return build("⏸", "YouTube is rate-limiting", facts=[("⏳", "Downloads paused, retrying in 30 min")],
+                 note="Normal after many downloads — it continues automatically.")  # fmt: skip
+
+
+def low_ram(free_gb: float, total_gb: float, biggest: str, where: str = "") -> str:
+    return build(
+        "⚠️",
+        "Low memory",
+        facts=[
+            ("📉", f"{free_gb:.1f} GB free of {total_gb:.0f} GB"),
+            ("🔝", f"Biggest: {biggest}"),
+            ("⚙️", f"While: {where}" if where else None),
+        ],
+        note="Close some browser tabs or apps. Optional jobs are waiting.",
+    )
+
+
+def connected() -> str:
+    return build("✅", "SamClips is connected", facts=[("📲", "Alerts and clip previews will arrive here")])
+
+
+def test(text: str) -> str:
+    return build("🧪", "Test message", facts=[("💬", text)])
+
+
+# ---------------------------------------------------------------- browser jobs
+
+
+def ask_blocked() -> str:
+    return build(
+        "🛑",
+        "Gemini Ask paused",
+        facts=[("🤖", "Google shows “unusual traffic / I'm not a robot”")],
+        note="Run `samclips browser login ask` and tick it yourself, or wait a few hours.",
+    )
+
+
+def scout_logged_out(site: str) -> str:
+    return build(
+        "🔑",
+        f"Logged out of {site}",
+        facts=[("🔍", "Campaign Scout can't read it")],
+        note="Run `samclips browser login hub` and sign in again.",
+    )
+
+
+# ---------------------------------------------------------------- campaigns
+
+
+def campaign(site_name: str, fee: float, c: Any) -> str:
+    """A strong new campaign found by Campaign Scout (`c` = Campaign row)."""
+    if c.pay_model == "pool" and c.pool_usd:
+        pay = f"{_money(c.pool_usd)} pool"
+    elif c.rate_per_1k:
+        pay = f"{_money(c.rate_per_1k)} per 1K views"
+    else:
+        pay = "see campaign page"
+    left = ""
+    if c.budget_usd:
+        left = f"{_money(max(0.0, c.budget_usd - (c.spent_usd or 0)))} of {_money(c.budget_usd)} left"
+    who = " · ".join(x for x in (c.creator, c.organizer) if x)
+    return build(
+        "🎯",
+        f"New campaign · score {c.score:.0f}",
+        headline=c.title[:120],
+        facts=[
+            ("💰", pay),
+            ("📊", left),
+            ("👤", who),
+            ("🌐", f"{site_name} · {f'{fee:.0%} fee' if fee else 'no fee'}"),
+            ("🕒", f"posted {c.age_text} ago" if c.age_text else None),
+        ],
+        link=("Open campaign", c.url or ""),
+    )
+
+
+def campaigns_more(count: int, site_name: str) -> str:
+    return build("🎯", f"{count} more good campaigns on {site_name}", note="See the Campaigns page on the dashboard.")

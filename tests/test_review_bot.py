@@ -95,4 +95,5 @@ def test_caption_shows_hook_score_and_detector() -> None:
             "picked_by": "gemini",
         }  # fmt: skip
     )
-    assert "#5 — Speed screams" in text and "Score 88 · 31s" in text and "audio spike" in text and "Gemini pick" in text
+    assert "<b>Clip #5 · score 88 · 31s</b>" in text and "“Speed screams”" in text
+    assert "audio spike · Gemini pick" in text

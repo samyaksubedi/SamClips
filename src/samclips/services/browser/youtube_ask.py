@@ -26,6 +26,7 @@ from samclips.config import get_settings
 from samclips.core import claude
 from samclips.services.browser.session import human_click, human_type, open_browser, pause
 from samclips.services.moments.service import MomentPick
+from samclips.services.notify import messages
 from samclips.services.notify.telegram import notify
 
 log = logging.getLogger(__name__)
@@ -204,8 +205,7 @@ def _stop_if_blocked(page) -> None:  # noqa: ANN001
             time.sleep(2)
     if "/sorry/" in page.url or "recaptcha" in html:
         notify(
-            "🛑 SamClips Ask: Google shows 'unusual traffic / I'm not a robot' on this PC. Ask is paused. "
-            "Open the ask browser (`samclips browser login ask`), tick it yourself, or wait a few hours.",
+            messages.ask_blocked(),
             key="ask_captcha",
             cooldown_sec=3 * 3600,
         )

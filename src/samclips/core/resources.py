@@ -15,6 +15,7 @@ import time
 import psutil
 
 from samclips.config import get_settings
+from samclips.services.notify import messages
 from samclips.services.notify.telegram import notify
 
 log = logging.getLogger(__name__)
@@ -36,8 +37,7 @@ def check_ram(where: str = "") -> float:
         top = _top_processes()
         log.warning("Low RAM: %.1f GB free of %.0f GB (%s)", free, total, top)
         notify(
-            f"⚠️ SamClips: low RAM — {free:.1f} GB free of {total:.0f} GB{f' ({where})' if where else ''}.\n"
-            f"Biggest: {top}.\nClose some browser tabs/apps; optional jobs are waiting.",
+            messages.low_ram(free, total, top, where),
             key="low_ram",
             cooldown_sec=ALERT_COOLDOWN_SEC,
         )

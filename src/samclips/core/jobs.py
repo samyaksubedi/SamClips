@@ -97,7 +97,13 @@ def _finish(
             job.status = "failed"
             # Tell the user (last line of the error is the readable part)
             reason = error.strip().splitlines()[-1][:300] if error.strip() else "unknown error"
-            _alert(f"❌ SamClips job #{job.id} ({job.type}) failed: {reason}")
+            _alert(_messages().job_failed(job.id, job.type, reason))
+
+
+def _messages():  # noqa: ANN202 - lazy import (services import core, not the other way at load time)
+    from samclips.services.notify import messages
+
+    return messages
 
 
 def _alert(text: str, key: str | None = None) -> None:
@@ -125,12 +131,12 @@ def run_job(job: Job) -> None:
     except ClaudeLimitError as exc:
         # Plan limit: wait and retry, don't burn an attempt
         log.warning("Job #%d paused: Claude limit (%s). Retrying in %s", job.id, exc, CLAUDE_LIMIT_PAUSE)
-        _alert("⏸ SamClips: Claude usage limit reached — jobs paused, retrying every 30 min.", key="claude_limit")
+        _alert(_messages().paused("claude"), key="claude_limit")
         _finish(job.id, error=str(exc), retry_in=CLAUDE_LIMIT_PAUSE, count_attempt=False)
     except RateLimitedError as exc:
         # YouTube's bot wall: wait and retry like a Claude limit (don't burn an attempt)
         log.warning("Job #%d paused: YouTube rate limit (%s). Retrying in %s", job.id, exc, CLAUDE_LIMIT_PAUSE)
-        _alert("⏸ SamClips: YouTube is rate-limiting downloads — paused, retrying in 30 min.", key="yt_limit")
+        _alert(_messages().paused("youtube"), key="yt_limit")
         _finish(job.id, error=str(exc), retry_in=CLAUDE_LIMIT_PAUSE, count_attempt=False)
     except PermanentError as exc:
         # Will never succeed (private/deleted video, unsupported link, missing file) → fail now, no retries
