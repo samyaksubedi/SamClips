@@ -128,6 +128,20 @@ def run_job(job: Job) -> None:
         _finish(job.id, error=tb, retry_in=timedelta(minutes=2**job.attempts))
 
 
+def requeue_interrupted() -> int:
+    """
+    Jobs left "running" by a crash / killed worker (only one worker runs at a time) go back in
+    the queue. The steps they finished are kept (sources resume: no second download/transcription).
+    """
+    with session_scope() as s:
+        stuck = s.scalars(select(Job).where(Job.status == "running")).all()
+        for job in stuck:
+            job.status = "queued"
+    if stuck:
+        log.warning("Re-queued %d job(s) interrupted by a crash", len(stuck))
+    return len(stuck)
+
+
 def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
     """
     Main worker loop: keep taking jobs until stopped (Ctrl+C).
@@ -140,6 +154,7 @@ def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
     from samclips.services import pipeline  # noqa: F401
 
     log.info("Worker started. Handlers: %s", ", ".join(sorted(_HANDLERS)))
+    requeue_interrupted()
     while True:
         job = _claim_next_job()
         if job is None:

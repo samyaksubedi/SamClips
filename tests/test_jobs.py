@@ -63,3 +63,12 @@ def test_rate_limit_pauses_without_using_an_attempt(temp_db) -> None:  # noqa: A
     """YouTube's bot wall pauses the job; the attempt counter is given back."""
     row = _run_with(RateLimitedError("not a bot"))
     assert row["status"] == "queued" and row["attempts"] == 0
+
+
+def test_crashed_running_job_is_requeued(temp_db) -> None:  # noqa: ANN001
+    """A job left 'running' by a crash goes back in the queue when the worker starts."""
+    job_id = jobs.enqueue("test_job", {})
+    jobs._claim_next_job()  # now "running" — and then the worker "crashes"
+    assert jobs.requeue_interrupted() == 1
+    with db.session_scope() as s:
+        assert s.get(jobs.Job, job_id).status == "queued"
