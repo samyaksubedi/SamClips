@@ -57,3 +57,6 @@ desktop.ini
 
 # --- Claude Code local settings (machine-specific) ---
 .claude/settings.local.json
+
+# Google OAuth client for YouTube uploads (secret)
+youtube_client_secret.json

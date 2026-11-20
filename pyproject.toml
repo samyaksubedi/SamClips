@@ -45,6 +45,8 @@ dependencies = [
     "torchaudio==2.8.*",
     "demucs>=4.0.1",
     "tzdata>=2026.6",
+    "google-api-python-client>=2.202.0",
+    "google-auth-oauthlib>=1.5.0",
 ]
 
 # --- `samclips` terminal command → samclips/cli.py ---------------------------

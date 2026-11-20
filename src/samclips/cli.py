@@ -787,3 +787,55 @@ def live_replay(
         st = r[name]
         table.add_row(name.replace("_", " "), str(st["cuts"]), str(st["per_hour"]), st["caught"], st["hit_rate"])
     console.print(table)
+
+
+# ---------------------------------------------------------------- Posting (PLAN Phase 6d–f)
+
+post_app = typer.Typer(help="Post clips to our accounts (dry run by default)", no_args_is_help=True)
+app.add_typer(post_app, name="post")
+
+
+@post_app.command("test")
+def post_test(
+    clip_id: int = typer.Argument(..., help="Clip to try (any clip with a video file)"),
+    platform: str = typer.Option("instagram", "--platform", help="instagram | youtube"),
+    channel: str = typer.Option(None, "--channel", help="Channel slug (default: the first channel)"),
+    real: bool = typer.Option(False, "--real", help="Actually publish (default: dry run, stop before Share)"),
+) -> None:
+    """Try posting one clip now, outside the schedule (dry run unless --real)."""
+    from samclips.core.models import Account, Channel, Clip, Moment
+    from samclips.services.posting import instagram, youtube
+    from samclips.services.posting.instagram import DryRun
+
+    with session_scope() as s:
+        ch = (
+            s.scalars(select(Channel).where(Channel.slug == channel)).first()
+            if channel
+            else s.scalars(select(Channel)).first()
+        )
+        acc = s.scalars(select(Account).where(Account.channel_id == ch.id, Account.platform == platform)).first()
+        clip = s.get(Clip, clip_id)
+        m = s.get(Moment, clip.moment_id)
+        video, handle, slug = Path(clip.file_path), acc.handle, ch.slug
+        tags = " ".join(f"#{h.lstrip('#')}" for h in (m.hashtags or []))
+        caption, title, hashtags = f"{m.caption}\n\n{tags}".strip(), m.title or m.hook, list(m.hashtags or [])
+    try:
+        if platform == "instagram":
+            url = instagram.post_reel(slug, handle, video, caption, dry_run=not real)
+        else:
+            url = youtube.upload(slug, video, title, caption, hashtags, dry_run=not real)
+        console.print(f"[green]Posted:[/] {url}")
+    except DryRun as d:
+        console.print(f"[yellow]Dry run OK[/] — stopped before publishing. Screenshot: {d.screenshot}")
+
+
+youtube_app = typer.Typer(help="YouTube upload API connection", no_args_is_help=True)
+app.add_typer(youtube_app, name="youtube")
+
+
+@youtube_app.command("connect")
+def youtube_connect(channel: str = typer.Argument(..., help="Channel slug, e.g. clipped-in-vice")) -> None:
+    """One-time Google sign-in so SamClips can upload Shorts through the official API."""
+    from samclips.services.posting import youtube
+
+    console.print(f"[green]Connected[/] to YouTube channel: {youtube.connect(channel)}")

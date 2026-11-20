@@ -78,3 +78,24 @@ def save_to_env(name: str, value: str) -> None:
     lines = [ln for ln in lines if not ln.startswith(f"{name}=")] + [f"{name}={value}"]
     env.write_text("\n".join(lines) + "\n", encoding="utf-8")
     get_settings.cache_clear()  # reload settings with the new value
+
+
+def notify_photo(photo, caption: str) -> bool:  # noqa: ANN001 - Path
+    """Send a screenshot with an HTML caption (dry-run previews, failures). Never raises."""
+    settings = get_settings()
+    if not settings.telegram_bot_token or not settings.telegram_chat_id:
+        log.info("[photo alert, Telegram not set up] %s", caption)
+        return False
+    try:
+        with open(photo, "rb") as fh:
+            resp = httpx.post(
+                _API.format(token=settings.telegram_bot_token, method="sendPhoto"),
+                data={"chat_id": settings.telegram_chat_id, "caption": caption[:1024], "parse_mode": "HTML"},
+                files={"photo": ("screenshot.png", fh, "image/png")},
+                timeout=60,
+            )
+        resp.raise_for_status()
+        return True
+    except Exception as exc:
+        log.warning("Telegram photo failed: %s", exc)
+        return False

@@ -100,7 +100,10 @@ class Settings(BaseSettings):
     # --- YouTube "Ask" (Gemini) second opinion (PLAN: Idea — YouTube Ask) ---
     # Off until the `ask` bot browser is logged in (`samclips browser login ask`).
     gemini_ask: bool = False  # ask for every YouTube VOD (or per video with the "gemini" option)
-    gemini_ask_per_day: int = 10  # low volume on purpose (logged-in account)
+    gemini_ask_per_day: int = 10
+
+    # --- Posting (PLAN 6): true = fill everything in, stop before Share/Publish, screenshot to Telegram ---
+    posting_dry_run: bool = True  # low volume on purpose (logged-in account)
 
     # --- Campaign Scout (PLAN Phase 4): scans the logged-in `hub` bot browser's clipping sites ---
     scout_every_hours: float = 3.0  # automatic scan interval (0 = only when run by hand)

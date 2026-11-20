@@ -182,6 +182,7 @@ def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
     # Import handlers so their @job_handler decorators register them
     from samclips.services import pipeline
     from samclips.services.indexer import service as _indexer  # noqa: F401 - registers index_run
+    from samclips.services.posting import publisher
     from samclips.services.scout import brief as _brief  # noqa: F401 - registers campaign_brief/join jobs
     from samclips.services.scout import service as scout
 
@@ -201,6 +202,11 @@ def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
                 scout.schedule_if_due()
             except Exception:
                 log.exception("Could not schedule the campaign scan")
+            # Scheduled posts whose time has come → publish jobs (one at a time, browser/API)
+            try:
+                publisher.queue_due()
+            except Exception:
+                log.exception("Could not queue due posts")
             # Once an hour: free the disk space of clips rejected over a week ago
             if time.time() - last_cleanup > 3600:
                 last_cleanup = time.time()

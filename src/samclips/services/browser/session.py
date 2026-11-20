@@ -60,11 +60,26 @@ def open_browser(name: str, *, need_ram: bool = True) -> Iterator["object"]:
             no_viewport=True,  # use the window's own size
             args=["--no-first-run", "--no-default-browser-check", "--start-maximized"],
         )
+        # Brave reopens the tabs from last time (it's a real profile) → keep ONE blank tab, so tabs
+        # don't pile up run after run and every script starts from a clean window
+        _tidy_tabs(ctx)
         try:
             yield ctx
         finally:
             with contextlib.suppress(Exception):
+                _tidy_tabs(ctx)  # leave nothing for Brave to restore next time
                 ctx.close()
+
+
+def _tidy_tabs(ctx) -> None:  # noqa: ANN001 - Playwright BrowserContext
+    """Close every tab except the first; point that one at a blank page."""
+    pages = list(ctx.pages)
+    for extra in pages[1:]:
+        with contextlib.suppress(Exception):
+            extra.close()
+    if pages:
+        with contextlib.suppress(Exception):
+            pages[0].goto("about:blank")
 
 
 def login(name: str, url: str) -> None:
