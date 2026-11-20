@@ -56,8 +56,15 @@ def sync(refresh: bool = False, youtube_lookups: bool = True) -> int:
             url = _youtube_avatar(channel) if channel else None
             source = channel if url else None
         if not url:
+            from samclips.services.scout import pictures
+
             url, source = _campaign_picture(slug), "campaign"
-        if url and _download(url, file_for(slug)):
+            copy = pictures._saved(url) if url else None
+            if copy:  # our saved copy of the campaign picture (the site's link may have expired)
+                file_for(slug).write_bytes(copy.read_bytes())
+        else:
+            copy = None
+        if copy or (url and _download(url, file_for(slug))):
             with session_scope() as s:
                 row = s.scalars(select(Creator).where(Creator.slug == slug)).first()
                 row.avatar_source = source

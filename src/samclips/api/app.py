@@ -48,6 +48,9 @@ def create_app() -> FastAPI:
     # Creator profile pictures (services/avatars.py)
     (paths.data_dir() / "avatars").mkdir(parents=True, exist_ok=True)
     app.mount("/avatars", StaticFiles(directory=paths.data_dir() / "avatars"), name="avatars")
+    # Campaign card pictures, saved locally by Campaign Scout (services/scout/pictures.py)
+    (paths.data_dir() / "campaign_images").mkdir(parents=True, exist_ok=True)
+    app.mount("/campaign-images", StaticFiles(directory=paths.data_dir() / "campaign_images"), name="campaign-images")
 
     if (WEB_DIST / "index.html").exists():
         # Built JS/CSS files

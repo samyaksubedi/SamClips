@@ -31,10 +31,17 @@ SITES = [
         "contentrewards", "Content Rewards", "https://contentrewards.com/c/discover", "links", 0.10,
         link_prefix="/c/campaigns/", base="https://contentrewards.com",
     ),
-    Site("vyro", "Vyro", "https://vyro.com/campaigns", "text", 0.0),
+    # links mode = one link per campaign card (real campaign URL + card picture); text = page text only
+    Site("vyro", "Vyro", "https://vyro.com/campaigns", "links", 0.0, link_prefix="/campaigns/", base="https://vyro.com"),
     Site("clipster", "Clipster", "https://www.clipster.com/discover", "text", 0.05),
-    Site("promotefun", "Promote.fun", "https://www.promote.fun/campaigns", "text", 0.0),
-    Site("clipstake", "Clipstake", "https://app.clipstake.com/marketplace", "text", 0.0),
+    Site(
+        "promotefun", "Promote.fun", "https://www.promote.fun/campaigns", "links", 0.0,
+        link_prefix="/campaigns/", base="https://www.promote.fun",
+    ),
+    Site(
+        "clipstake", "Clipstake", "https://app.clipstake.com/marketplace", "links", 0.0,
+        link_prefix="/marketplace/", base="https://app.clipstake.com",
+    ),
 ]  # fmt: skip
 
 BY_KEY = {s.key: s for s in SITES}

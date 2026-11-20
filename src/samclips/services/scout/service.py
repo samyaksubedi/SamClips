@@ -12,6 +12,7 @@ Claude is only asked again for a site whose page content changed since the last 
 import hashlib
 import json
 import logging
+import re
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -84,7 +85,9 @@ def scout_job(_payload: dict) -> None:
     scan()
     creators.sync()  # strong new campaigns → their creators appear on the Creators page
     from samclips.services import avatars
+    from samclips.services.scout import pictures
 
+    pictures.sync()  # campaign card pictures → saved locally (some sites' picture links expire)
     avatars.sync()  # their profile pictures (only missing ones; cached)
 
 
@@ -142,6 +145,13 @@ def _collect(page, site: Site) -> str:  # noqa: ANN001 - Playwright Page (one ta
     if any(p in body.lower()[:3000] for p in _LOGGED_OUT):
         notify(msg.scout_logged_out(site.name), key=f"scout_logout_{site.key}", cooldown_sec=12 * 3600)
         raise RuntimeError("logged out")
+    # Pictures whose alt text is the campaign title (Clipster's cards have no links) → matched by title
+    titled = page.evaluate(
+        "() => [...document.querySelectorAll('img')]"
+        ".filter(i => (i.naturalWidth || i.width) >= 100 && i.alt && !/logo|cover|avatar|profile/i.test(i.alt))"
+        ".map(i => [i.alt, i.currentSrc || i.src])"
+    )
+    _IMAGES_BY_TITLE.update({_norm(alt): src for alt, src in titled})
     if site.mode == "links":
         links = page.evaluate(
             "(p) => [...document.querySelectorAll(`a[href^='${p}']`)]"
@@ -162,7 +172,8 @@ def _collect(page, site: Site) -> str:  # noqa: ANN001 - Playwright Page (one ta
         lines = []
         for href, text in links:
             url = site.base + href.split("?")[0]
-            if text and len(text) > 15 and url not in seen:  # skip bare "View campaign" buttons
+            # skip bare buttons ("View campaign"); Promote.fun cards are short ("$4,000.00 $2.00 Music")
+            if text and len(text) >= 8 and text.lower() not in _BUTTONS and url not in seen:
                 seen.add(url)
                 lines.append(f"{url} | {text}")
         return "\n".join(lines)
@@ -178,6 +189,33 @@ def _key(site: Site, c: dict) -> str:
 
 
 _IMAGES: dict[str, str] = {}  # campaign URL → card picture (filled while reading the list page)
+_IMAGES_BY_TITLE: dict[str, str] = {}  # normalised picture alt text (= campaign title) → picture
+_BUTTONS = {"view campaign", "view details", "join campaign", "learn more", "see more"}
+
+
+def _norm(text: str) -> str:
+    """'Tradeit.gg [CS2]  8' → 'tradeit.gg [cs2] 8' (for matching titles to picture alt texts)."""
+    return " ".join((text or "").lower().split())
+
+
+def _readable_title(c: dict) -> str:
+    """
+    Cards without a name (Promote.fun) get their link's last part as title: make it readable —
+    'the-weeknd' → 'The Weeknd'; a random id ('jx7egmfpcpr62s2c…') → 'Movie campaign' (from its tags/kind).
+    """
+    title = c["title"].strip()
+    slug = (c.get("url") or "").rstrip("/").rsplit("/", 1)[-1]
+    if not slug or title.lower() != slug.lower():
+        return title
+    if re.fullmatch(r"[a-z0-9]{16,}", slug):  # random id
+        topic = (c.get("tags") or [c.get("kind") or ""])[0]
+        return f"{topic.capitalize()} campaign".strip() if topic else "Campaign"
+    return slug.replace("-", " ").replace("_", " ").title()
+
+
+def _picture(url: str | None, title: str) -> str | None:
+    """The card picture of a campaign: by its link, else by its title."""
+    return _IMAGES.get(url or "") or _IMAGES_BY_TITLE.get(_norm(title))
 
 
 def _save(site: Site, campaigns: list[dict]) -> tuple[int, int]:
@@ -203,7 +241,7 @@ def _save(site: Site, campaigns: list[dict]) -> tuple[int, int]:
                 row = Campaign(site=site.key, key=key, first_seen=now)
                 s.add(row)
                 new += 1
-            row.title = c["title"][:500]
+            row.title = _readable_title(c)[:500]
             row.creator, row.organizer = c.get("creator"), c.get("organizer")
             row.kind, row.pay_model = c.get("kind", "other"), c.get("pay_model", "other")
             row.rate_per_1k, row.pool_usd = c.get("rate_per_1k"), c.get("pool_usd")
@@ -213,7 +251,7 @@ def _save(site: Site, campaigns: list[dict]) -> tuple[int, int]:
             row.url = c.get("url") or site.url
             row.age_text = c.get("age_text")
             row.creator_slug = creators.match(" ".join(x for x in (c.get("creator"), c.get("title")) if x))
-            row.image_url = _IMAGES.get(row.url or "") or row.image_url
+            row.image_url = _picture(row.url, row.title) or row.image_url
             row.score, row.score_why = (0.0, "excluded (gambling)") if gambling else (points, why)
             row.last_seen = now
             if (
@@ -247,7 +285,7 @@ def _touch(site: Site) -> None:
     with session_scope() as s:
         for row in s.scalars(select(Campaign).where(Campaign.site == site.key, Campaign.status != "gone")).all():
             row.last_seen = datetime.now(UTC)
-            row.image_url = _IMAGES.get(row.url or "") or row.image_url
+            row.image_url = _picture(row.url, row.title) or row.image_url
 
 
 def _state_file():  # noqa: ANN202

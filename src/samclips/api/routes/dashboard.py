@@ -31,6 +31,7 @@ from samclips.config import get_settings
 from samclips.core import ffmpeg
 from samclips.core.db import session_scope
 from samclips.core.models import ClaudeCall, Clip, Job, Moment, Source
+from samclips.services.scout import pictures
 from samclips.services.styles import store
 
 router = APIRouter(prefix="/api")
@@ -584,7 +585,7 @@ def _campaign_dict(c) -> dict:  # noqa: ANN001 - Campaign row
         "tags": c.tags or [],
         "status": c.status,
         "url": c.url,
-        "image": c.image_url,
+        "image": pictures.local_url(c.image_url),
         "age_text": c.age_text,
         "score": c.score,
         "score_why": c.score_why,
@@ -670,7 +671,7 @@ def _creator_stats(s, slug: str) -> dict:  # noqa: ANN001 - Session
                 if best.pay_model == "pool" and best.pool_usd
                 else (f"${best.rate_per_1k:g}/1K" if best.rate_per_1k else ""),
                 "score": best.score,
-                "image": best.image_url,
+                "image": pictures.local_url(best.image_url),
             }
             if best
             else None
