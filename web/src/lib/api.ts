@@ -145,6 +145,27 @@ export type Campaign = {
   last_seen: string
 }
 
+/** A creator/streamer we clip, with their numbers (GET /api/creators) */
+export type Creator = {
+  slug: string
+  name: string
+  niche: string | null
+  aliases: string[]
+  /** true = we have videos/clips of them; false = only seen in campaigns */
+  mine: boolean
+  clips: number
+  pending: number
+  approved: number
+  rejected: number
+  approval_rate: number | null
+  videos: number
+  campaigns: number
+  best_campaign: { title: string; pay: string; score: number } | null
+  reject_reasons: { reason: string; count: number }[]
+  posted: number
+  views: number
+}
+
 export type Templates = Record<'niche' | 'creator', TemplateLayer[]>
 
 /** count undefined = automatic (by video length, only good-scoring clips) */
@@ -177,7 +198,8 @@ export const api = {
   layouts: () => request<LayoutStat[]>('/api/stats/layouts'),
   sources: () => request<Source[]>('/api/sources'),
   addSource: (body: NewSource) => post<{ source_id: number; job_id: number }>('/api/sources', body),
-  clips: (status: string) => request<Clip[]>(`/api/clips?status=${status}`),
+  clips: (status: string, creator?: string) =>
+    request<Clip[]>(`/api/clips?status=${status}${creator ? `&creator=${encodeURIComponent(creator)}` : ''}`),
   approve: (id: number) => post<{ ok: boolean }>(`/api/clips/${id}/approve`),
   reject: (id: number, reason: string) => post<{ ok: boolean }>(`/api/clips/${id}/reject`, { reason }),
   rerender: (id: number) => post<{ job_id: number }>(`/api/clips/${id}/rerender`),
@@ -189,7 +211,10 @@ export const api = {
   toggleLiveChannel: (id: number) => post<{ enabled: boolean }>(`/api/live/channels/${id}/toggle`),
   liveSessions: () => request<LiveSession[]>('/api/live/sessions'),
   jobs: () => request<Job[]>('/api/jobs'),
-  campaigns: () => request<Campaign[]>('/api/campaigns'),
+  campaigns: (creator?: string) => request<Campaign[]>(`/api/campaigns${creator ? `?creator=${encodeURIComponent(creator)}` : ''}`),
+  creators: () => request<Creator[]>('/api/creators'),
+  creator: (slug: string) => request<Creator>(`/api/creators/${encodeURIComponent(slug)}`),
+  creatorSources: (slug: string) => request<Source[]>(`/api/sources?creator=${encodeURIComponent(slug)}&limit=100`),
   scanCampaigns: () => post<{ job_id: number }>('/api/campaigns/scan'),
   templates: () => request<Templates>('/api/templates'),
 }

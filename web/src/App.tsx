@@ -2,6 +2,8 @@
 import { Route, Routes } from 'react-router'
 import { AppShell } from '@/components/layout/AppShell'
 import { CampaignsPage } from '@/pages/Campaigns'
+import { CreatorPage } from '@/pages/CreatorDetail'
+import { CreatorsPage } from '@/pages/Creators'
 import { JobsPage } from '@/pages/Jobs'
 import { LivePage } from '@/pages/Live'
 import { OverviewPage } from '@/pages/Overview'
@@ -17,6 +19,8 @@ export default function App() {
         <Route path="/review" element={<ReviewPage />} />
         <Route path="/videos" element={<VideosPage />} />
         <Route path="/live" element={<LivePage />} />
+        <Route path="/creators" element={<CreatorsPage />} />
+        <Route path="/creators/:slug" element={<CreatorPage />} />
         <Route path="/campaigns" element={<CampaignsPage />} />
         <Route path="/jobs" element={<JobsPage />} />
         <Route path="/styles" element={<StylesPage />} />

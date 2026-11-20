@@ -68,6 +68,17 @@ def create_source(url: str, clips_wanted: int | None = None, options: dict | Non
     given = {k: v for k, v in (options or {}).items() if v is not None and v != ""}
     if given:
         save_options(source_id, given)
+    # Link the video to its creator (Creators pages): the creator style, else the live channel name
+    name = given.get("creator") or given.get("creator_name")
+    if name:
+        from samclips.services import creators
+
+        try:
+            slug = creators.ensure(name, given.get("niche"))
+            with session_scope() as s:
+                s.get(Source, source_id).creator_slug = slug
+        except Exception:  # grouping is a nicety; never block adding a video
+            log.warning("Could not link source #%d to creator %r", source_id, name, exc_info=True)
     return source_id
 
 
@@ -174,7 +185,58 @@ def _playbook_for(source_id: int) -> str | None:
         text = load_playbook(kind, opts.get(kind))
         if text:
             parts.append(f"## {kind}: {opts[kind]}\n{text}")
+    # Learning from the reviewer: recently rejected moments of the same creator → "avoid similar"
+    rejected = _recent_rejects(source_id)
+    if rejected:
+        parts.append(
+            "## The reviewer REJECTED these recent clips — avoid similar moments/hooks\n"
+            + "\n".join(f"- “{hook}” — {reason}" for hook, reason in rejected)
+        )
     return "\n\n".join(parts) or None
+
+
+REJECTS_IN_PROMPT = 10  # how many recent rejects Claude is shown
+
+
+def _recent_rejects(source_id: int) -> list[tuple[str, str]]:
+    """(hook, reason) of the latest rejected clips of this source's creator (or of any, if unknown)."""
+    with session_scope() as s:
+        creator = s.scalar(select(Source.creator_slug).where(Source.id == source_id))
+        query = (
+            select(Moment.hook, Clip.reject_reason)
+            .join(Clip, Clip.moment_id == Moment.id)
+            .join(Source, Moment.source_id == Source.id)
+            .where(Clip.status == "rejected", Moment.hook != "")
+            .order_by(Clip.id.desc())
+            .limit(REJECTS_IN_PROMPT)
+        )
+        if creator:
+            query = query.where(Source.creator_slug == creator)
+        return [(hook, reason or "no reason given") for hook, reason in s.execute(query).all()]
+
+
+def cleanup_rejected_files(days: float = 7) -> int:
+    """
+    Delete the video files of clips rejected more than `days` ago (disk). The clip row, its moment,
+    hook and reject reason stay — they're what the learning uses. Returns how many were cleaned.
+    """
+    import time
+
+    cutoff = time.time() - days * 86400
+    cleaned = 0
+    with session_scope() as s:
+        for clip in s.scalars(select(Clip).where(Clip.status == "rejected", Clip.file_path.is_not(None))).all():
+            folder = paths.clip_dir(clip.id)
+            video = Path(clip.file_path)
+            if video.exists() and video.stat().st_mtime > cutoff:
+                continue
+            for name in ("clip.mp4", "clip_before.mp4", "thumb.jpg"):
+                (folder / name).unlink(missing_ok=True)
+            clip.file_path = None
+            cleaned += 1
+    if cleaned:
+        log.info("Deleted the files of %d rejected clip(s) older than %g days", cleaned, days)
+    return cleaned
 
 
 def template_for(source_id: int):  # noqa: ANN201 - returns StyleTemplate

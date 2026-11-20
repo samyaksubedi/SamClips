@@ -161,12 +161,15 @@ class NewSource(BaseModel):
 
 
 @router.get("/sources")
-def list_sources(limit: int = 50) -> list[dict]:
-    """Recent videos with status and clip counts."""
+def list_sources(limit: int = 50, creator: str | None = None) -> list[dict]:
+    """Recent videos with status and clip counts (optionally only one creator's)."""
     from samclips.services.pipeline import load_options
 
     with session_scope() as s:
-        rows = s.scalars(select(Source).order_by(Source.id.desc()).limit(limit)).all()
+        query = select(Source).order_by(Source.id.desc())
+        if creator:
+            query = query.where(Source.creator_slug == creator)
+        rows = s.scalars(query.limit(limit)).all()
         result = []
         for r in rows:
             clip_count = s.scalar(
@@ -253,8 +256,8 @@ class RejectBody(BaseModel):
 
 
 @router.get("/clips")
-def list_clips(status: str = "pending_review", limit: int = 200) -> list[dict]:
-    """Clips with everything the review card shows."""
+def list_clips(status: str = "pending_review", limit: int = 200, creator: str | None = None) -> list[dict]:
+    """Clips with everything the review card shows (optionally only one creator's)."""
     with session_scope() as s:
         query = (
             select(Clip, Moment, Source)
@@ -264,6 +267,8 @@ def list_clips(status: str = "pending_review", limit: int = 200) -> list[dict]:
         )
         if status != "all":
             query = query.where(Clip.status == status)
+        if creator:
+            query = query.where(Source.creator_slug == creator)
         rows = s.execute(query.limit(limit)).all()
         clips = [
             {
@@ -482,12 +487,12 @@ def templates() -> dict:
 
 
 @router.get("/campaigns")
-def list_campaigns(limit: int = 100, site: str | None = None) -> list[dict]:
+def list_campaigns(limit: int = 100, site: str | None = None, creator: str | None = None) -> list[dict]:
     """Best currently listed campaigns (gambling hidden), highest score first."""
     from samclips.services.scout import service as scout
     from samclips.services.scout.sites import BY_KEY
 
-    rows = scout.top(limit, site)
+    rows = scout.top(limit, site, creator)
     return [
         {
             "id": c.id,
@@ -523,3 +528,91 @@ def scan_campaigns() -> dict:
     from samclips.core.jobs import enqueue
 
     return {"job_id": enqueue("scout_campaigns", {}, priority=5)}
+
+
+# ---------------------------------------------------------------- Creators (Phase 3b)
+
+
+def _creator_stats(s, slug: str) -> dict:  # noqa: ANN001 - Session
+    """Clip counts by status, sources, campaigns and top reject reasons for one creator."""
+    from samclips.core.models import Campaign
+
+    by_status = dict(
+        s.execute(
+            select(Clip.status, func.count(Clip.id))
+            .join(Moment, Clip.moment_id == Moment.id)
+            .join(Source, Moment.source_id == Source.id)
+            .where(Source.creator_slug == slug)
+            .group_by(Clip.status)
+        ).all()
+    )
+    reviewed = by_status.get("approved", 0) + by_status.get("rejected", 0)
+    reasons = s.execute(
+        select(Clip.reject_reason, func.count(Clip.id))
+        .join(Moment, Clip.moment_id == Moment.id)
+        .join(Source, Moment.source_id == Source.id)
+        .where(Source.creator_slug == slug, Clip.status == "rejected", Clip.reject_reason.is_not(None))
+        .group_by(Clip.reject_reason)
+        .order_by(func.count(Clip.id).desc())
+        .limit(5)
+    ).all()
+    camps = s.scalars(
+        select(Campaign)
+        .where(Campaign.creator_slug == slug, Campaign.status != "gone", Campaign.gambling.is_(False))
+        .order_by(Campaign.score.desc())
+    ).all()
+    best = camps[0] if camps else None
+    return {
+        "clips": sum(v for k, v in by_status.items() if k not in ("failed", "skipped", "rendering")),
+        "pending": by_status.get("pending_review", 0),
+        "approved": by_status.get("approved", 0),
+        "rejected": by_status.get("rejected", 0),
+        "approval_rate": round(by_status.get("approved", 0) / reviewed, 3) if reviewed else None,
+        "videos": s.scalar(select(func.count(Source.id)).where(Source.creator_slug == slug)) or 0,
+        "campaigns": len(camps),
+        "best_campaign": (
+            {
+                "title": best.title,
+                "pay": f"${best.pool_usd:,.0f} pool"
+                if best.pay_model == "pool" and best.pool_usd
+                else (f"${best.rate_per_1k:g}/1K" if best.rate_per_1k else ""),
+                "score": best.score,
+            }
+            if best
+            else None
+        ),
+        "reject_reasons": [{"reason": r, "count": n} for r, n in reasons],
+        # Filled once Phase 6 posts + tracks videos
+        "posted": 0,
+        "views": 0,
+    }
+
+
+@router.get("/creators")
+def list_creators() -> list[dict]:
+    """Every creator with their stats; `mine` = we have videos/clips of them (else: from campaigns)."""
+    from samclips.core.models import Creator
+
+    with session_scope() as s:
+        out = []
+        for c in s.scalars(select(Creator).order_by(Creator.name)).all():
+            stats = _creator_stats(s, c.slug)
+            out.append({"slug": c.slug, "name": c.name, "niche": c.niche, "aliases": c.aliases or [],
+                        "mine": stats["videos"] > 0, **stats})  # fmt: skip
+    # Mine first (most clips), then campaign-only creators by their best campaign
+    out.sort(key=lambda c: (not c["mine"], -c["clips"], -((c["best_campaign"] or {}).get("score") or 0)))
+    return out
+
+
+@router.get("/creators/{slug}")
+def get_creator(slug: str) -> dict:
+    """One creator with stats (the tabs load campaigns / clips / videos separately)."""
+    from samclips.core.models import Creator
+
+    with session_scope() as s:
+        c = s.scalars(select(Creator).where(Creator.slug == slug)).first()
+        if c is None:
+            raise HTTPException(404, f"Creator {slug} not found")
+        stats = _creator_stats(s, slug)
+        return {"slug": c.slug, "name": c.name, "niche": c.niche, "aliases": c.aliases or [],
+                "mine": stats["videos"] > 0, **stats}  # fmt: skip

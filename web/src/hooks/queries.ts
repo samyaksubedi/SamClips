@@ -12,10 +12,16 @@ export const useDaily = (days = 14) =>
   useQuery({ queryKey: ['daily', days], queryFn: () => api.daily(days), refetchInterval: SLOW })
 export const useLayouts = () => useQuery({ queryKey: ['layouts'], queryFn: api.layouts, refetchInterval: SLOW })
 export const useSources = () => useQuery({ queryKey: ['sources'], queryFn: api.sources, refetchInterval: LIVE })
-export const useClips = (status: string) =>
-  useQuery({ queryKey: ['clips', status], queryFn: () => api.clips(status), refetchInterval: LIVE })
+export const useClips = (status: string, creator?: string) =>
+  useQuery({ queryKey: ['clips', status, creator ?? ''], queryFn: () => api.clips(status, creator), refetchInterval: LIVE })
 export const useJobs = () => useQuery({ queryKey: ['jobs'], queryFn: api.jobs, refetchInterval: LIVE })
-export const useCampaigns = () => useQuery({ queryKey: ['campaigns'], queryFn: api.campaigns, refetchInterval: SLOW })
+export const useCampaigns = (creator?: string) =>
+  useQuery({ queryKey: ['campaigns', creator ?? ''], queryFn: () => api.campaigns(creator), refetchInterval: SLOW })
+export const useCreators = () => useQuery({ queryKey: ['creators'], queryFn: api.creators, refetchInterval: SLOW })
+export const useCreator = (slug: string) =>
+  useQuery({ queryKey: ['creator', slug], queryFn: () => api.creator(slug), refetchInterval: LIVE })
+export const useCreatorSources = (slug: string) =>
+  useQuery({ queryKey: ['creator-sources', slug], queryFn: () => api.creatorSources(slug), refetchInterval: SLOW })
 export function useScanCampaigns() {
   return useMutation({ mutationFn: api.scanCampaigns })
 }

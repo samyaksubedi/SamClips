@@ -581,3 +581,35 @@ def scout_list(
         status = "" if c.status == "open" else f" [{c.status}]"
         table.add_row(f"{c.score:.0f}", c.site, f"{c.title[:60]}{status}", pay, left, c.kind)
     console.print(table)
+
+
+# ---------------------------------------------------------------- Creators (PLAN Phase 3b)
+
+creators_app = typer.Typer(help="Creators: group videos, clips and campaigns per streamer", no_args_is_help=True)
+app.add_typer(creators_app, name="creators")
+
+
+@creators_app.command("sync")
+def creators_sync() -> None:
+    """Create creators from live channels / styles / strong campaigns and link everything to them."""
+    from samclips.services import creators
+
+    console.print(creators.sync())
+
+
+@creators_app.command("add")
+def creators_add(
+    name: str = typer.Argument(..., help='e.g. "Kai Cenat"'),
+    alias: list[str] = typer.Option(None, "--alias", help="Other spellings, e.g. --alias kaicenat"),
+    niche: str = typer.Option(None, "--niche"),
+) -> None:
+    """Add a creator (or extra aliases to one), then re-link videos and campaigns."""
+    from samclips.core.models import Creator
+    from samclips.services import creators
+
+    slug = creators.ensure(name, niche)
+    if alias:
+        with session_scope() as s:
+            row = s.scalars(select(Creator).where(Creator.slug == slug)).one()
+            row.aliases = sorted({*row.aliases, *(a.lower() for a in alias)})
+    console.print(f"[green]{slug}[/] — {creators.sync()}")

@@ -1,0 +1,138 @@
+// pages/CreatorDetail.tsx — one creator: KPI tiles + tabs (Campaigns · Clips · Posts · Videos).
+// The tab lives in the URL (?tab=clips) so links and the back button work.
+import { ArrowLeft, CheckCircle2, Clapperboard, Eye, Send, Target } from 'lucide-react'
+import { Link, useParams, useSearchParams } from 'react-router'
+import { StatTile } from '@/components/StatTile'
+import { StatusBadge } from '@/components/StatusBadge'
+import { Badge } from '@/components/ui/badge'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useCreator, useCreatorSources } from '@/hooks/queries'
+import { ago, compact, duration } from '@/lib/format'
+import { CampaignsPage } from '@/pages/Campaigns'
+import { ReviewPage } from '@/pages/Review'
+
+const TABS = ['campaigns', 'clips', 'posts', 'videos'] as const
+
+/** Videos tab: this creator's source videos and live cuts */
+function VideosTab({ slug }: { slug: string }) {
+  const { data, isLoading } = useCreatorSources(slug)
+  return (
+    <Card className="py-0">
+      <CardContent className="px-0">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="pl-4">Video</TableHead>
+              <TableHead>Length</TableHead>
+              <TableHead className="text-right">Clips</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead className="pr-4">Added</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {(data ?? []).map((v) => (
+              <TableRow key={v.id}>
+                <TableCell className="max-w-[460px] truncate pl-4 font-medium" title={v.title}>#{v.id} {v.title}</TableCell>
+                <TableCell className="tabular-nums">{duration(v.duration_sec)}</TableCell>
+                <TableCell className="text-right tabular-nums">{v.clips}</TableCell>
+                <TableCell><StatusBadge status={v.status} /></TableCell>
+                <TableCell className="text-muted-foreground pr-4 text-sm">{ago(v.created_at)}</TableCell>
+              </TableRow>
+            ))}
+            {!isLoading && !data?.length && (
+              <TableRow><TableCell colSpan={5} className="text-muted-foreground py-8 text-center">No videos of this creator yet.</TableCell></TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </CardContent>
+    </Card>
+  )
+}
+
+/** Posts tab — filled by Phase 6 (posting + view tracking) */
+function PostsTab() {
+  return (
+    <Card>
+      <CardContent className="text-muted-foreground py-10 text-center text-sm">
+        Posted videos and their reach per platform (TikTok · YouTube · Instagram) appear here once posting starts (Phase 6).
+      </CardContent>
+    </Card>
+  )
+}
+
+export function CreatorPage() {
+  const { slug = '' } = useParams()
+  const { data: c, isLoading, isError } = useCreator(slug)
+  const [params, setParams] = useSearchParams()
+  const tab = (TABS as readonly string[]).includes(params.get('tab') ?? '') ? params.get('tab')! : 'campaigns'
+
+  if (isError) {
+    return (
+      <div className="mx-auto max-w-7xl">
+        <p className="text-muted-foreground">Creator not found. <Link className="underline" to="/creators">Back to creators</Link></p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="mx-auto grid max-w-7xl gap-6">
+      {/* Header: back link, name, niche, aliases */}
+      <div className="grid gap-2">
+        <Link to="/creators" className="text-muted-foreground inline-flex w-fit items-center gap-1 text-sm hover:underline">
+          <ArrowLeft className="size-4" /> Creators
+        </Link>
+        {isLoading || !c ? (
+          <Skeleton className="h-8 w-48" />
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl font-semibold tracking-tight">{c.name}</h1>
+            {c.niche && <Badge variant="secondary">{c.niche}</Badge>}
+            {c.aliases.length > 0 && <span className="text-muted-foreground text-sm">also: {c.aliases.slice(0, 4).join(', ')}</span>}
+          </div>
+        )}
+      </div>
+
+      {/* KPI tiles */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <StatTile icon={<Clapperboard className="size-4" />} label="Clips" value={c ? c.clips : '—'} hint={c ? `${c.pending} waiting for review` : undefined} />
+        <StatTile
+          icon={<CheckCircle2 className="size-4" />}
+          label="Approval rate"
+          value={c?.approval_rate == null ? '—' : `${Math.round(c.approval_rate * 100)}%`}
+          hint={c ? `${c.approved} approved · ${c.rejected} rejected` : undefined}
+        />
+        <StatTile icon={<Target className="size-4" />} label="Open campaigns" value={c ? c.campaigns : '—'} hint={c?.best_campaign ? `best: ${c.best_campaign.pay}` : undefined} />
+        <StatTile icon={<Eye className="size-4" />} label="Views" value={c ? compact(c.views) : '—'} hint={c ? `${c.posted} posted · tracking starts in Phase 6` : undefined} />
+      </div>
+
+      {/* Why clips get rejected (feeds Claude's moment picking) */}
+      {c && c.reject_reasons.length > 0 && (
+        <Card className="gap-3">
+          <CardHeader><CardTitle className="text-sm">Why clips were rejected</CardTitle></CardHeader>
+          <CardContent className="flex flex-wrap gap-2">
+            {c.reject_reasons.map((r) => (
+              <Badge key={r.reason} variant="outline">{r.reason} · {r.count}</Badge>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Tabs (URL-synced) */}
+      <Tabs value={tab} onValueChange={(v) => setParams({ tab: v }, { replace: true })}>
+        <TabsList>
+          <TabsTrigger value="campaigns"><Target /> Campaigns{c ? <span className="text-muted-foreground ml-1 tabular-nums">{c.campaigns}</span> : null}</TabsTrigger>
+          <TabsTrigger value="clips"><Clapperboard /> Clips{c ? <span className="text-muted-foreground ml-1 tabular-nums">{c.clips}</span> : null}</TabsTrigger>
+          <TabsTrigger value="posts"><Send /> Posts</TabsTrigger>
+          <TabsTrigger value="videos">Videos{c ? <span className="text-muted-foreground ml-1 tabular-nums">{c.videos}</span> : null}</TabsTrigger>
+        </TabsList>
+        <TabsContent value="campaigns" className="mt-4"><CampaignsPage creator={slug} /></TabsContent>
+        <TabsContent value="clips" className="mt-4"><ReviewPage creator={slug} /></TabsContent>
+        <TabsContent value="posts" className="mt-4"><PostsTab /></TabsContent>
+        <TabsContent value="videos" className="mt-4"><VideosTab slug={slug} /></TabsContent>
+      </Tabs>
+    </div>
+  )
+}

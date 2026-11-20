@@ -21,6 +21,7 @@ from samclips.config import get_settings
 from samclips.core.db import session_scope
 from samclips.core.jobs import enqueue, job_handler
 from samclips.core.models import Campaign
+from samclips.services import creators
 from samclips.services.browser.session import open_browser, pause
 from samclips.services.notify import messages as msg
 from samclips.services.notify.telegram import notify
@@ -81,6 +82,7 @@ def scan(sites: list[Site] | None = None) -> dict:
 def scout_job(_payload: dict) -> None:
     """Background job (queued every `scout_every_hours` by the worker, or from the dashboard)."""
     scan()
+    creators.sync()  # strong new campaigns → their creators appear on the Creators page
 
 
 def schedule_if_due() -> bool:
@@ -105,12 +107,14 @@ def schedule_if_due() -> bool:
     return True
 
 
-def top(n: int = 20, site: str | None = None) -> list[Campaign]:
+def top(n: int = 20, site: str | None = None, creator: str | None = None) -> list[Campaign]:
     """Best currently listed campaigns (gambling hidden), highest score first."""
     with session_scope() as s:
         q = select(Campaign).where(Campaign.status != "gone", Campaign.gambling.is_(False))
         if site:
             q = q.where(Campaign.site == site)
+        if creator:
+            q = q.where(Campaign.creator_slug == creator)
         rows = s.scalars(q.order_by(Campaign.score.desc()).limit(n)).all()
         s.expunge_all()
         return rows
@@ -192,6 +196,7 @@ def _save(site: Site, campaigns: list[dict]) -> tuple[int, int]:
             row.gambling, row.status = gambling, c.get("status", "open")
             row.url = c.get("url") or site.url
             row.age_text = c.get("age_text")
+            row.creator_slug = creators.match(" ".join(x for x in (c.get("creator"), c.get("title")) if x))
             row.score, row.score_why = (0.0, "excluded (gambling)") if gambling else (points, why)
             row.last_seen = now
             if (

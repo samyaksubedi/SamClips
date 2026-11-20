@@ -112,9 +112,10 @@ function ClipCard({ clip, onOpen, onApprove, onReject, onRerender }: CardProps) 
   )
 }
 
-export function ReviewPage() {
+/** The Review page; with `creator` it shows only that creator's clips (Creator page → Clips tab) */
+export function ReviewPage({ creator }: { creator?: string } = {}) {
   const [status, setStatus] = useState<string>('pending_review')
-  const { data: clips, isLoading } = useClips(status)
+  const { data: clips, isLoading } = useClips(status, creator)
   const { data: overview } = useOverview()
   const approve = useApprove()
   const reject = useReject()
@@ -165,14 +166,15 @@ export function ReviewPage() {
   }, [])
 
   return (
-    <div className="mx-auto grid max-w-7xl gap-4">
+    <div className={creator ? 'grid gap-4' : 'mx-auto grid max-w-7xl gap-4'}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Tabs value={status} onValueChange={(v) => { setStatus(v); setOpenIndex(null) }}>
           <TabsList>
             {FILTERS.map((f) => (
               <TabsTrigger key={f.value} value={f.value}>
                 {f.label}
-                {f.count && overview ? <span className="text-muted-foreground ml-1 tabular-nums">{overview[f.count]}</span> : null}
+                {/* Counts are app-wide, so only shown on the main Review page */}
+                {f.count && overview && !creator ? <span className="text-muted-foreground ml-1 tabular-nums">{overview[f.count]}</span> : null}
               </TabsTrigger>
             ))}
           </TabsList>

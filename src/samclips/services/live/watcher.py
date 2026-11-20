@@ -338,6 +338,7 @@ class Watcher:
             "live": True,
             "detector": detector,
             "session_id": act.session_id,
+            "creator_name": rec.channel.handle,  # links clips to the streamer on the Creators pages
             "wall_start": w0,
             **(extra or {}),
         }

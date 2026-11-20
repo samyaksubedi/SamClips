@@ -642,6 +642,34 @@ is multi-speaker audio (Kai's streams, GTA characters) → Part B.
 Cost per 30-s clip on the RTX 4050: Demucs ~2–4 s, alignment ~1 s, diarization ~2–3 s, second
 encode ~5 s → ≈ +10–15 s per clip. Build order: 1–3 (sync, biggest visible win) → 6–7 → 4–5.
 
+### Phase 3b — Creators pages + learning from rejects (planned 2026-11-20, building)
+**Creators section** (dashboard): today all clips are mixed in one Review list.
+```
+/creators                      grid of creator cards (search)
+  ┌──────────────────────────┐   name · niche tags
+  │ Kai Cenat        gta 6   │   clips · approved % · posted · views
+  │ 12 clips · 75% approved  │   active campaigns + best one ("$10K pool")
+  │ 3 campaigns · $10K pool  │
+  └──────────────────────────┘
+/creators/<slug>?tab=…         header (name, aliases) + KPI tiles (clips, approval rate, posted,
+                               total views, earnings later)
+   tabs: Campaigns  — this creator's campaigns from the Scout (pay, budget left, link)
+         Clips      — clips of this creator (same cards/player as Review, filterable)
+         Posts      — posted videos per platform + reach (line chart once ≥ 4 data points)  [Phase 6]
+         Videos     — source videos + live sessions of this creator
+```
+How things link to a creator: `Creator` (slug, name, aliases). Sources get `creator_slug` (from the
+creator style option / live channel); campaigns get `creator_slug` when the creator's name or an
+alias appears in their creator/title. Creators are created automatically from live channels,
+creator styles and strong clipping campaigns (Kai Cenat, Lacy, Clix…), and can be edited.
+
+**What a reject does** (today: only status + reason saved, nothing learns):
+1. Hidden from Review, never posted (as now).
+2. Learning: the last ~10 rejected moments of the same creator/niche (hook + reason) go into Claude's
+   moment-finding prompt as "the reviewer rejected these — avoid similar"; reasons like "bad crop"
+   or "captions" are counted per creator (shown on the creator page) to spot systematic problems.
+3. Disk: rejected clip files are deleted after 7 days (the moment + reason stay for learning).
+
 ### Phase 6 — Post + Submit + Track: detailed plan (2026-11-20)
 Goal: an approved clip goes out on the right accounts, its link is submitted to the campaign within
 30 min, and views / approval / earnings are tracked — with the user approving every post at first.

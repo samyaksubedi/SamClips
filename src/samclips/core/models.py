@@ -47,6 +47,8 @@ class Source(Base):
     status: Mapped[str] = mapped_column(String(30), default="queued")
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     clips_wanted: Mapped[int] = mapped_column(Integer, default=5)
+    # Which creator this video is of (Creator.slug) — for the Creators pages
+    creator_slug: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
 
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
@@ -236,5 +238,23 @@ class Campaign(Base):
     score: Mapped[float] = mapped_column(Float, default=0.0)  # 0–100 fit for us (scout/score.py)
     score_why: Mapped[str] = mapped_column(Text, default="")
     alerted: Mapped[bool] = mapped_column(default=False)  # Telegram alert already sent
+    creator_slug: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)  # Creator it's about
     first_seen: Mapped[datetime] = mapped_column(default=utcnow)
     last_seen: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class Creator(Base):
+    """
+    A creator/streamer we clip (Kai Cenat, IShowSpeed, ...) — groups their videos, clips and
+    campaigns on the dashboard's Creators pages.
+    """
+
+    __tablename__ = "creators"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    slug: Mapped[str] = mapped_column(String(80), unique=True)  # "kai-cenat"
+    name: Mapped[str] = mapped_column(String(120))  # "Kai Cenat"
+    # Other ways the name is written (matched in campaign titles / channel handles): "kaicenat", "kai"
+    aliases: Mapped[list] = mapped_column(JSON, default=list)
+    niche: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)

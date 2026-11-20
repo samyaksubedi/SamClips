@@ -172,7 +172,7 @@ def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
         once:         stop when the queue is empty (useful for testing)
     """
     # Import handlers so their @job_handler decorators register them
-    from samclips.services import pipeline  # noqa: F401
+    from samclips.services import pipeline
     from samclips.services.scout import service as scout
 
     log.info("Worker started. Handlers: %s", ", ".join(sorted(_HANDLERS)))
@@ -180,6 +180,7 @@ def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
     from samclips.core.resources import check_ram
 
     last_ram_check = 0.0
+    last_cleanup = 0.0
     while True:
         # Low-RAM alert (Telegram), checked about once a minute
         if time.time() - last_ram_check > 60:
@@ -190,6 +191,13 @@ def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
                 scout.schedule_if_due()
             except Exception:
                 log.exception("Could not schedule the campaign scan")
+            # Once an hour: free the disk space of clips rejected over a week ago
+            if time.time() - last_cleanup > 3600:
+                last_cleanup = time.time()
+                try:
+                    pipeline.cleanup_rejected_files()
+                except Exception:
+                    log.exception("Rejected-clip cleanup failed")
         job = _claim_next_job()
         if job is None:
             if once:

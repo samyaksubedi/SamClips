@@ -27,8 +27,9 @@ function pay(c: Campaign): { main: string; sub: string } {
   return { main, sub: [left, fee].filter(Boolean).join(' · ') }
 }
 
-export function CampaignsPage() {
-  const { data, isLoading } = useCampaigns()
+/** All campaigns; with `creator` only that creator's (Creator page → Campaigns tab, no toolbar) */
+export function CampaignsPage({ creator }: { creator?: string } = {}) {
+  const { data, isLoading } = useCampaigns(creator)
   const scan = useScanCampaigns()
   // Filters: site + free-text search over title / creator / tags
   const [site, setSite] = useState('all')
@@ -54,9 +55,9 @@ export function CampaignsPage() {
   }
 
   return (
-    <div className="mx-auto grid max-w-7xl gap-4">
-      {/* Toolbar: search, site filter, scan */}
-      <div className="flex flex-wrap items-center gap-2">
+    <div className={creator ? 'grid gap-4' : 'mx-auto grid max-w-7xl gap-4'}>
+      {/* Toolbar: search, site filter, scan (main page only) */}
+      <div className={creator ? 'hidden' : 'flex flex-wrap items-center gap-2'}>
         <Input className="max-w-xs" placeholder="Search: gta, speed, kai…" value={q} onChange={(e) => setQ(e.target.value)} />
         <ToggleGroup type="single" variant="outline" size="sm" value={site} onValueChange={(v) => setSite(v || 'all')}>
           <ToggleGroupItem value="all">All</ToggleGroupItem>
@@ -70,7 +71,7 @@ export function CampaignsPage() {
           <RefreshCw /> Scan now
         </Button>
       </div>
-      <p className="text-muted-foreground text-sm">
+      <p className={creator ? 'hidden' : 'text-muted-foreground text-sm'}>
         Scanned automatically every 3 hours. Score = fit with your niches + type + pay after fees + budget left + freshness. Gambling is hidden.
       </p>
 
