@@ -69,15 +69,25 @@ def open_browser(name: str, *, need_ram: bool = True) -> Iterator["object"]:
 
 def login(name: str, url: str) -> None:
     """
-    Open bot browser `name` on `url` and wait until the user closes the window.
-    The user logs in by hand; the login stays saved in that browser's folder. We never type passwords.
+    Open bot browser `name`'s folder in a NORMAL Brave window (no automation attached) on `url`,
+    and wait until the user closes it. The user logs in by hand; the login stays saved in that
+    folder for the automated jobs. We never type passwords.
+
+    Why not Playwright here: Google refuses sign-in in automation-controlled browsers
+    ("This browser or app may not be secure"). A plain Brave window is a normal browser.
     """
-    with open_browser(name, need_ram=False) as ctx:
-        page = ctx.pages[0] if ctx.pages else ctx.new_page()
-        page.goto(url)
+    import subprocess
+
+    settings = get_settings()
+    folder = paths.browser_dir(name)
+    folder.mkdir(parents=True, exist_ok=True)
+    with _lock(folder / "samclips.lock"):
+        # A separate --user-data-dir starts its own Brave instance, even while the user's Brave runs
+        proc = subprocess.Popen(
+            [str(settings.brave_path), f"--user-data-dir={folder}", "--no-first-run", "--no-default-browser-check", url]
+        )
         log.info("Log in in the window that opened, then close it.")
-        # The context closes when the user closes the last window
-        ctx.wait_for_event("close", timeout=0)
+        proc.wait()
 
 
 # ---------------------------------------------------------------- human pace helpers
