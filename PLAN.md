@@ -133,22 +133,56 @@ Channel "GTA Clips"
   └─ Limits: 4 posts/day/account, posting windows 10:00–23:00
 ```
 
-### 4.2 Browser profiles
-One Brave profile = one separate set of cookies/logins. Switching account = opening a
-different profile (no fragile in-site account switching, accounts don't get linked).
+### 4.2 Bot browsers (one per account) — clarified 2026-11-20
+Brave is ONE program (`brave.exe`) that can be opened many times at once, each time with a
+different **data folder**. Each folder = a fully separate browser (own window, cookies, logins).
+Chromium locks a data folder while it's open, so sharing one folder (or the user's own Brave,
+whose profiles all live in one folder) would make the bot wait — separate folders = no lock fights.
 
-| Profile | Logged in to | Used for |
+```
+brave.exe (installed once)
+   ├── C:\Users\Acer\...\Brave            → the user's own Brave — NEVER touched by the app
+   ├── C:\SamClipsData\browser\ask        → bot browser: Ask-only Google account (Gemini Ask)
+   ├── C:\SamClipsData\browser\hub        → bot browser: campaign sites
+   ├── C:\SamClipsData\browser\speed      → bot browser: Speed channel TikTok + IG
+   └── C:\SamClipsData\browser\gta        → bot browser: GTA channel TikTok + IG
+```
+
+| Bot browser | Logged in to | Used by | Phase |
+|---|---|---|---|
+| `ask` | a separate Google account made only for Ask (linked to nothing else) | Gemini Ask job | next |
+| `hub` | Content Rewards, Clipster, Vyro, Promote.fun, Clipstake… (1 account each) | Campaign Scout, auto-submit (< 30 min), earnings tracker | 4 |
+| `speed`, `gta`, `podcast`, … | that channel's TikTok + Instagram | Poster, stats tracker | 6 |
+
+Not needing a browser: downloads (yt-dlp/gdown), live recording + chat, Viral Indexer, Whisper /
+Claude / FFmpeg, YouTube uploads (official API), Telegram (bot API).
+
+- Playwright `launch_persistent_context(user_data_dir=<folder>, executable_path=brave.exe)`.
+- Accounts never mix → platforms can't link them; the user's personal Brave is never touched.
+- Different bot browsers run **in parallel**; one browser = one job at a time (two posts to the same
+  account go one after the other, which also looks more natural).
+- First login: `samclips browser login <name>` (or UI → "Open browser to log in") → the user logs in
+  once, closes the window; the login stays in that folder. The app never types passwords.
+- Logged out / captcha / 2FA → stop that browser's jobs, alert (Telegram), never auto-solve.
+- Human pace in every script (random waits, typing speed); normal automation only, no stealth tricks.
+
+### 4.2b RAM / GPU budget (16 GB RAM, 6 GB VRAM)
+| Consumer | RAM | Notes |
 |---|---|---|
-| `SC-Hub` | Content Rewards, Clipster, Vyro, Promote.fun, Clipstake… (1 account each) | Scout campaigns, join, submit links, read submissions + balance |
-| `SC-GTA` | GTA Channel's TikTok + Instagram | Upload GTA clips, read TikTok Studio / IG dashboards |
-| `SC-Speed` | Speed Channel's TikTok + Instagram | Upload Speed clips, read their stats |
-| `SC-Podcast` | Podcast Channel's TikTok + Instagram | … |
-| *(my personal Brave)* | Personal stuff | **Never touched by the app** |
+| Whisper large-v3-turbo (GPU) | ~2–3 GB RAM + ~3 GB VRAM | only while a job transcribes |
+| Render (FFmpeg NVENC) | ~0.5–1 GB | short bursts |
+| Live recording (per stream) | ~0.1–0.2 GB | ffmpeg stream copy + chat reader |
+| Bot browser (each) | ~0.3–0.5 GB | open only for the 1–2 min of its task |
+| API + dashboard | ~0.2 GB | always |
+| User's own Brave/apps | rest | the laptop is still used normally |
 
-- Stored under `SamClips/data/profiles/<name>/`; launched with Brave's `brave.exe`.
-- First login: UI → Settings → Channels → **"Open browser to log in"** → I log in manually.
-- One job per profile at a time (profile lock); different profiles can run in parallel.
-- Daily health check per profile → Telegram "SC-Speed Instagram logged out".
+Rules (resource guard, built with the first bot browser):
+- Heavy GPU work (Whisper, render) already runs one job at a time (single worker).
+- Max **2 bot browsers open at once** (`BROWSER_MAX_PARALLEL`); a browser job waits if free RAM
+  < 2 GB (psutil check) and retries in a minute — never crashes the laptop.
+- Bot browsers run with background tabs/extensions off and close right after their task.
+- If RAM stays low (user's own Brave with many tabs), jobs simply wait; live recording keeps
+  priority (it can't be redone later).
 
 ### 4.3 Source Library
 Every VOD/stream/Drive file is downloaded + transcribed **once** and shared by all campaigns
