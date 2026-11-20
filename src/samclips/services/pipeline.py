@@ -63,7 +63,8 @@ def create_source(url: str, clips_wanted: int | None = None, options: dict | Non
             source_id = src.id
 
     # Per-source options live in a small JSON file next to the video
-    given = {k: v for k, v in (options or {}).items() if v}
+    # (False is kept: e.g. gemini=False must override a setting that's on)
+    given = {k: v for k, v in (options or {}).items() if v is not None and v != ""}
     if given:
         save_options(source_id, given)
     return source_id
@@ -79,6 +80,33 @@ def _hype_for(source_id: int, video: Path):  # noqa: ANN202 - returns Hype | Non
         # Energy tags are a bonus — never fail the pipeline because of them
         log.exception("Audio energy measurement failed for source #%d — continuing without", source_id)
         return None
+
+
+def _gemini_for(source_id: int, url: str, duration: float) -> list:
+    """
+    YouTube "Ask" (Gemini) picks for a YouTube video, if enabled (setting `gemini_ask`, or the
+    per-video option "gemini"). Cached in gemini.json so a retry never asks twice. Any problem
+    (captcha page, logged out, no Ask button, daily limit, not enough RAM) → [] and the normal flow
+    continues on its own.
+    """
+    from samclips.services.browser import youtube_ask
+    from samclips.services.moments.service import MomentPick
+
+    options = load_options(source_id)
+    wanted = options.get("gemini", get_settings().gemini_ask)
+    if not wanted or options.get("live") or not youtube_ask.is_youtube(url):
+        return []
+    cache = paths.source_dir(source_id) / "gemini.json"
+    if cache.exists():
+        return [MomentPick(**m) for m in json.loads(cache.read_text(encoding="utf-8"))]
+    try:
+        picks = youtube_ask.ask_moments(url, duration)
+    except Exception as exc:  # never let the optional second opinion break the clip
+        log.warning("Source #%d: Gemini Ask skipped — %s", source_id, exc)
+        return []
+    cache.write_text(json.dumps([vars(p) for p in picks], indent=2), encoding="utf-8")
+    log.info("Source #%d: Gemini Ask added %d candidate(s)", source_id, len(picks))
+    return picks
 
 
 def _chat_spikes_for(source_id: int):  # noqa: ANN202 - returns list[Spike] | None
@@ -275,6 +303,7 @@ def process_source(source_id: int) -> list[int]:
             judge_model=settings.claude_judge_model,
             hype=_hype_for(source_id, video),
             chat=_chat_spikes_for(source_id),
+            extra=_gemini_for(source_id, url, info.duration),
         )
         # Nothing clip-worthy (e.g. gameplay with almost no talking) is a normal result, not an
         # error: finish as "skipped" so the job isn't retried (retries would just re-ask Claude)

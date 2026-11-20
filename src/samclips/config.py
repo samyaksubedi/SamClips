@@ -81,6 +81,22 @@ class Settings(BaseSettings):
     live_audio_spikes: bool = True
     live_sweep_min: int = 10
 
+    # --- Telegram alerts (PLAN 7b). Token from @BotFather; chat id found by `samclips telegram setup` ---
+    telegram_bot_token: str | None = None
+    telegram_chat_id: str | None = None
+
+    # --- RAM guard (PLAN 4.2b): alert when free RAM is low; browser jobs wait for enough RAM ---
+    low_ram_alert_gb: float = 1.5  # Telegram alert below this much free RAM (at most every 30 min)
+    browser_min_free_gb: float = 2.0  # a bot browser only opens with at least this much free RAM
+
+    # --- Bot browsers (PLAN 4.2): one Brave data folder per account under <data_dir>/browser/ ---
+    brave_path: Path = Path(r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe")
+
+    # --- YouTube "Ask" (Gemini) second opinion (PLAN: Idea — YouTube Ask) ---
+    # Off until the `ask` bot browser is logged in (`samclips browser login ask`).
+    gemini_ask: bool = False  # ask for every YouTube VOD (or per video with the "gemini" option)
+    gemini_ask_per_day: int = 10  # low volume on purpose (logged-in account)
+
     # --- Video encoding ---
     video_encoder: str = "auto"  # auto | h264_nvenc | libx264
 

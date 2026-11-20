@@ -92,12 +92,15 @@ def clip(
     lang: str = typer.Option(None, "--lang", help="Force speech language, e.g. hi, en (default: auto-detect)"),
     niche: str = typer.Option(None, "--niche", help="Style layer for the niche, e.g. gta"),
     creator: str = typer.Option(None, "--creator", help="Style layer for the creator, e.g. ishowspeed"),
+    gemini: bool = typer.Option(
+        None, "--gemini/--no-gemini", help="Also ask YouTube's Ask (Gemini) for moments (default: setting)"
+    ),
 ) -> None:
     """Make vertical, captioned clips from a long video."""
     from samclips.services import pipeline
 
     # Per-video options (saved with the source, reused by re-renders)
-    options = {"language": lang, "niche": niche, "creator": creator}
+    options = {"language": lang, "niche": niche, "creator": creator, "gemini": gemini}
 
     # Background mode: just add a job; `samclips worker` will pick it up
     if queue:
@@ -418,3 +421,86 @@ def _print_clips(source_id: int | None = None) -> None:
                 c.file_path or (c.error or "")[:40],
             )
         console.print(table)
+
+
+# ---------------------------------------------------------------- bot browsers (PLAN 4.2)
+
+browser_app = typer.Typer(help="Bot browsers: one separate Brave per account", no_args_is_help=True)
+app.add_typer(browser_app, name="browser")
+
+# Where each bot browser opens for its first login
+_LOGIN_URLS = {"ask": "https://accounts.google.com/ServiceLogin?continue=https://www.youtube.com/"}
+
+
+@browser_app.command("login")
+def browser_login(
+    name: str = typer.Argument(..., help="Bot browser name, e.g. ask"),
+    url: str = typer.Option(None, "--url", help="Page to open (default: the right login page for that name)"),
+) -> None:
+    """Open a bot browser so you can log in once by hand (close the window when done)."""
+    from samclips.services.browser.session import login
+
+    target = url or _LOGIN_URLS.get(name, "https://www.google.com/")
+    console.print(f"Opening bot browser [bold]{name}[/] ({paths.browser_dir(name)}). Log in, then close the window.")
+    login(name, target)
+    console.print(f"[green]Saved.[/] Bot browser '{name}' keeps this login.")
+
+
+@app.command()
+def ask(
+    url: str = typer.Argument(..., help="A YouTube video link"),
+    minutes: float = typer.Option(60, "--minutes", help="Video length (used to check Gemini's timestamps)"),
+) -> None:
+    """Test YouTube's Ask (Gemini) on one video: print the moments it suggests."""
+    from samclips.services.browser import youtube_ask
+
+    picks = youtube_ask.ask_moments(url, minutes * 60)
+    table = Table(title=f"Gemini picks ({len(picks)})")
+    for col in ("#", "Start", "End", "Hook", "Reason"):
+        table.add_column(col)
+    for i, p in enumerate(picks, 1):
+        table.add_row(str(i), _mmss(p.start), _mmss(p.end), p.hook, p.reason[:80])
+    console.print(table)
+
+
+def _mmss(sec: float) -> str:
+    """Seconds → H:MM:SS."""
+    sec = int(sec)
+    return f"{sec // 3600}:{sec % 3600 // 60:02d}:{sec % 60:02d}"
+
+
+# ---------------------------------------------------------------- Telegram (PLAN 7b)
+
+telegram_app = typer.Typer(help="Telegram alerts", no_args_is_help=True)
+app.add_typer(telegram_app, name="telegram")
+
+
+@telegram_app.command("setup")
+def telegram_setup(token: str = typer.Option(None, "--token", help="Bot token from @BotFather")) -> None:
+    """Connect your Telegram: saves the bot token + your chat id to .env."""
+    from samclips.config import get_settings
+    from samclips.services.notify import telegram
+
+    token = token or get_settings().telegram_bot_token or typer.prompt("Bot token from @BotFather", hide_input=True)
+    telegram.save_to_env("SAMCLIPS_TELEGRAM_BOT_TOKEN", token)
+    console.print("Now send any message (e.g. 'hi') to your bot in Telegram…")
+    import time
+
+    for _ in range(60):  # wait up to 2 minutes for that message
+        chat_id = telegram.find_chat_id(token)
+        if chat_id:
+            telegram.save_to_env("SAMCLIPS_TELEGRAM_CHAT_ID", chat_id)
+            telegram.notify("✅ SamClips is connected. Alerts will arrive here.")
+            console.print(f"[green]Connected[/] (chat id {chat_id}). A test message was sent.")
+            return
+        time.sleep(2)
+    console.print("[red]No message seen.[/] Send your bot a message and run this again.")
+
+
+@telegram_app.command("test")
+def telegram_test(text: str = typer.Argument("SamClips test alert ✅")) -> None:
+    """Send a test alert."""
+    from samclips.services.notify import telegram
+
+    ok = telegram.notify(text)
+    console.print("[green]Sent.[/]" if ok else "[red]Not sent[/] — run `samclips telegram setup` first.")

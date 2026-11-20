@@ -60,6 +60,8 @@ export type Clip = {
   cold_open?: boolean
   /** Live clips: which detector found the moment (chat / audio / sweep) */
   detector?: 'chat' | 'audio' | 'sweep' | null
+  /** Who proposed the moment: our Claude flow, or YouTube's Ask (Gemini) */
+  picked_by?: 'claude' | 'gemini' | 'heuristic'
 }
 
 export type Job = {
@@ -120,7 +122,7 @@ export type TemplateLayer = { name: string; file: string; learned: boolean; play
 export type Templates = Record<'niche' | 'creator', TemplateLayer[]>
 
 /** count undefined = automatic (by video length, only good-scoring clips) */
-export type NewSource = { url: string; count?: number; language?: string; niche?: string; creator?: string }
+export type NewSource = { url: string; count?: number; language?: string; niche?: string; creator?: string; gemini?: boolean }
 
 // ----------------------------------------------------------------- fetch helpers
 

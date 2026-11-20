@@ -156,6 +156,8 @@ class NewSource(BaseModel):
     language: str | None = None
     niche: str | None = None
     creator: str | None = None
+    # Also ask YouTube's Ask (Gemini) for moments (YouTube links only); None = the app setting
+    gemini: bool | None = None
 
 
 @router.get("/sources")
@@ -196,7 +198,9 @@ def add_source(body: NewSource) -> dict:
     from samclips.services.pipeline import queue_source
 
     source_id, job_id = queue_source(
-        body.url.strip(), body.count, {"language": body.language, "niche": body.niche, "creator": body.creator}
+        body.url.strip(),
+        body.count,
+        {"language": body.language, "niche": body.niche, "creator": body.creator, "gemini": body.gemini},
     )
     return {"source_id": source_id, "job_id": job_id}
 
@@ -277,6 +281,7 @@ def list_clips(status: str = "pending_review", limit: int = 200) -> list[dict]:
                 "hashtags": m.hashtags or [],
                 "reason": m.reason,
                 "score": m.score,
+                "picked_by": m.picked_by,  # claude / gemini / heuristic
                 "start": m.start_sec,
                 "end": m.end_sec,
                 "source_id": src.id,

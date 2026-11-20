@@ -34,6 +34,7 @@ from samclips.config import get_settings
 from samclips.core.db import session_scope
 from samclips.core.jobs import enqueue
 from samclips.core.models import LiveChannel, LiveSession, Source
+from samclips.core.resources import check_ram
 from samclips.services.live import spikes as spikes_mod
 from samclips.services.live.audio_spikes import LiveAudio
 from samclips.services.live.chat import read_log
@@ -90,6 +91,7 @@ class Watcher:
         self.settings = get_settings()
         self.stop_event = threading.Event()
         self.active: dict[int, _Active] = {}  # channel row id → running recording
+        self.last_ram_check = 0.0
 
     # ------------------------------------------------------------------ main loop
 
@@ -107,6 +109,10 @@ class Watcher:
                 if deadline and time.time() > deadline:
                     break
                 self._check_channels()
+                # Low-RAM alert (Telegram) about once a minute while recording
+                if self.active and time.time() - self.last_ram_check > 60:
+                    self.last_ram_check = time.time()
+                    check_ram(f"{len(self.active)} live recording(s)")
                 for act in list(self.active.values()):
                     self._scan_spikes(act)
                     self._housekeep(act)

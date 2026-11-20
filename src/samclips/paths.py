@@ -68,6 +68,11 @@ def tmp_dir() -> Path:
     return data_dir() / "tmp"
 
 
+def browser_dir(name: str) -> Path:
+    """A bot browser's own Brave data folder (one per account, see PLAN 4.2), e.g. browser/ask."""
+    return data_dir() / "browser" / name
+
+
 def ensure_dirs() -> None:
     """Create every data folder if it does not exist yet (safe to call many times)."""
     # Loop over all top-level folders and create them (parents=True also creates the root)

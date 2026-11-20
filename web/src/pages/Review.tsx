@@ -79,6 +79,8 @@ function ClipCard({ clip, onOpen, onApprove, onReject, onRerender }: CardProps) 
           {clip.cold_open && <Badge variant="secondary">Cold open</Badge>}
           {/* Live clips: which detector found it (chat spike / audio spike / Claude sweep) */}
           {clip.detector && <Badge variant="outline">{DETECTOR_LABEL[clip.detector]}</Badge>}
+          {/* Moments proposed by YouTube's Ask (Gemini watched the video) */}
+          {clip.picked_by === 'gemini' && <Badge variant="outline">Gemini pick</Badge>}
         </div>
         <p className="text-muted-foreground line-clamp-2 text-sm">{clip.caption}</p>
         <p className="text-muted-foreground truncate text-xs">

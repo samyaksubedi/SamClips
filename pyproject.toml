@@ -39,6 +39,8 @@ dependencies = [
     # Camera-cut (shot) detection, so each shot gets its own crop/layout
     "scenedetect>=0.6.4",
     "streamlink>=7.0",
+    "playwright>=1.65.2",
+    "psutil>=7.2.2",
 ]
 
 # --- `samclips` terminal command → samclips/cli.py ---------------------------

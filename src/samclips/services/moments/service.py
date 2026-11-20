@@ -137,6 +137,7 @@ def find_moments(
     judge_model: str | None = None,
     hype: "Hype | None" = None,
     chat: "list[Spike] | None" = None,
+    extra: list[MomentPick] | None = None,
 ) -> list[MomentPick]:
     """
     Return ALL usable candidate moments of the video, best first (the caller renders the top ones
@@ -148,6 +149,8 @@ def find_moments(
               re-scores them on one scale and drops near-duplicates. Skipped for tiny results.
 
     `playbook` = Viral Index notes for this creator/niche; both rounds follow it.
+    `extra`    = candidates from elsewhere (YouTube Ask / Gemini, which watched the video) — they
+                 join round 1's picks and the judge ranks everything on one scale.
     Raises ClaudeLimitError (so the job queue can pause and retry) when the plan limit is hit.
     """
     # Nothing was said → nothing to clip in Phase 1 (gameplay-only clips come with chat spikes later)
@@ -193,11 +196,13 @@ def find_moments(
         log.warning("Claude unavailable (%s) — using heuristic moment finder", exc)
         picks = heuristic_moments(transcript.words, count=count * 2, target_sec=(min_sec + max_sec) / 2)
 
+    # Outside picks (Gemini) join here, before cleaning/judging
+    picks += extra or []
     # Clean up: snap to words, enforce limits, remove overlaps
     cleaned = clean_moments(picks, transcript.words, min_sec=min_sec, max_sec=max_sec)
 
     # --- Round 2: one judge over the whole video (only worth it when there's a real choice) ---
-    if judge_model and len(cleaned) > max(3, count) and all(p.picked_by == "claude" for p in cleaned):
+    if judge_model and len(cleaned) > max(3, count) and all(p.picked_by in ("claude", "gemini") for p in cleaned):
         cleaned = judge(
             cleaned, transcript, title=title, model=judge_model, playbook_block=playbook_block, hype=hype, chat=chat
         )
@@ -235,8 +240,10 @@ def judge(
         audio = hype.summary(p.start, p.end) if hype else "audio: not measured"
         # Plus how chat reacted (the real audience) when we have chat data
         audio += "\n" + (chat_summary(p.start, p.end, chat) if chat else "chat: no chat data")
+        # Gemini watched the VIDEO: its picks may be visual moments the transcript can't show
+        origin = " — GEMINI PICK (it watched the video; may be a visual moment)" if p.picked_by == "gemini" else ""
         blocks.append(
-            f"#{i} [{p.start / 60:.1f} min, {p.duration:.0f}s] round-1 score {p.score:.0f}\n"
+            f"#{i} [{p.start / 60:.1f} min, {p.duration:.0f}s] round-1 score {p.score:.0f}{origin}\n"
             f"hook: {p.hook}\nwhy: {p.reason}\n{audio}\nsaid: {said[:600]}"
         )
     prompt = JUDGE_PROMPT.format(
@@ -320,7 +327,12 @@ def clean_moments(picks: list[MomentPick], words: list[Word], *, min_sec: float,
             continue
 
         # Overlap check against moments we already kept
-        if any(start < kept.end and end > kept.start for kept in result):
+        overlapping = [kept for kept in result if start < kept.end and end > kept.start]
+        if overlapping:
+            # Claude and Gemini found the same moment independently → tell the judge (strong signal)
+            for kept in overlapping:
+                if {kept.picked_by, pick.picked_by} == {"claude", "gemini"} and "BOTH PICKED" not in kept.reason:
+                    kept.reason = f"{kept.reason} · BOTH PICKED: Claude and Gemini chose this moment".strip(" ·")
             continue
 
         pick.start, pick.end = round(max(0.0, start - 0.05), 3), round(end + 0.15, 3)

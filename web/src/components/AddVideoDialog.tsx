@@ -13,6 +13,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useAddSource, useTemplates } from '@/hooks/queries'
@@ -26,6 +27,8 @@ export function AddVideoDialog() {
   const [language, setLanguage] = useState('')
   const [niche, setNiche] = useState('')
   const [creator, setCreator] = useState('')
+  // Also ask YouTube's Ask (Gemini) — only for YouTube links, needs the logged-in "ask" bot browser
+  const [gemini, setGemini] = useState(false)
   const add = useAddSource()
   const { data: templates } = useTemplates()
 
@@ -39,6 +42,7 @@ export function AddVideoDialog() {
         language: language || undefined,
         niche: niche || undefined,
         creator: creator || undefined,
+        gemini: gemini || undefined,
       })
       toast.success(`Queued video #${res.source_id}`, { description: 'The worker will download and clip it.' })
       setOpen(false)
@@ -94,6 +98,17 @@ export function AddVideoDialog() {
               <Label htmlFor="creator">Creator style</Label>
               <Input id="creator" list="creators" value={creator} onChange={(e) => setCreator(e.target.value)} placeholder="e.g. ishowspeed" />
               <datalist id="creators">{templates?.creator.map((t) => <option key={t.name} value={t.name} />)}</datalist>
+            </div>
+          </div>
+
+          {/* Second opinion: YouTube's Ask (Gemini) watches the video and suggests moments too */}
+          <div className="flex items-start gap-3">
+            <Checkbox id="gemini" checked={gemini} onCheckedChange={(v) => setGemini(v === true)} />
+            <div className="grid gap-1">
+              <Label htmlFor="gemini">Also ask YouTube's Gemini</Label>
+              <p className="text-muted-foreground text-xs">
+                YouTube links only. Uses the logged-in "ask" bot browser (max 10 videos a day).
+              </p>
             </div>
           </div>
 

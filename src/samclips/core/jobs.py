@@ -155,7 +155,14 @@ def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
 
     log.info("Worker started. Handlers: %s", ", ".join(sorted(_HANDLERS)))
     requeue_interrupted()
+    from samclips.core.resources import check_ram
+
+    last_ram_check = 0.0
     while True:
+        # Low-RAM alert (Telegram), checked about once a minute
+        if time.time() - last_ram_check > 60:
+            last_ram_check = time.time()
+            check_ram("worker")
         job = _claim_next_job()
         if job is None:
             if once:
