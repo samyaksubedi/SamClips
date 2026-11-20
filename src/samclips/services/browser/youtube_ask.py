@@ -193,7 +193,16 @@ def _first(page, key: str, wait_ms: int):  # noqa: ANN001, ANN202
 
 def _stop_if_blocked(page) -> None:  # noqa: ANN001
     """Google's 'unusual traffic / I'm not a robot' page → stop + alert (never solve it)."""
-    if "/sorry/" in page.url or "recaptcha" in page.content()[:20000].lower():
+    # YouTube keeps navigating for a moment after load (redirects/consent) → wait, then read safely
+    html = ""
+    for _ in range(5):
+        try:
+            page.wait_for_load_state("load", timeout=15000)
+            html = page.content()[:20000].lower()
+            break
+        except Exception:  # "page is navigating" → try again shortly
+            time.sleep(2)
+    if "/sorry/" in page.url or "recaptcha" in html:
         notify(
             "🛑 SamClips Ask: Google shows 'unusual traffic / I'm not a robot' on this PC. Ask is paused. "
             "Open the ask browser (`samclips browser login ask`), tick it yourself, or wait a few hours.",
