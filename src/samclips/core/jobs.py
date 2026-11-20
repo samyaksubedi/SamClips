@@ -173,6 +173,7 @@ def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
     """
     # Import handlers so their @job_handler decorators register them
     from samclips.services import pipeline
+    from samclips.services.scout import brief as _brief  # noqa: F401 - registers campaign_brief/join jobs
     from samclips.services.scout import service as scout
 
     log.info("Worker started. Handlers: %s", ", ".join(sorted(_HANDLERS)))

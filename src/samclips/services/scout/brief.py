@@ -1,0 +1,176 @@
+"""
+scout/brief.py — read a campaign's rules ("brief") and join campaigns (PLAN Phase 6b).
+
+    read_brief(campaign_id)   hub browser opens the campaign page ("Show more" expanded) + any linked
+                              Google Docs rules (fetched as plain text, no browser) → Claude → Brief
+                              saved on the campaign → formatted summary to Telegram
+    join(campaign_id)         clicks "Join Campaign" on the site — ONLY when the user asked (Telegram
+                              button / dashboard / CLI), then reads the brief again (more unlocks)
+
+Both run as worker jobs (they need the `hub` bot browser) — see the job handlers at the bottom.
+"""
+
+import logging
+import re
+from datetime import UTC, datetime
+
+import httpx
+
+from samclips.core import claude
+from samclips.core.db import session_scope
+from samclips.core.jobs import job_handler
+from samclips.core.models import Campaign
+from samclips.services.browser.session import human_click, open_browser, pause
+from samclips.services.notify import messages
+from samclips.services.notify.telegram import notify
+from samclips.services.scout.sites import BY_KEY
+
+log = logging.getLogger(__name__)
+
+BRIEF_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "summary": {"type": "string", "description": "one sentence: what to clip and where"},
+        "platforms": {"type": "array", "items": {"type": "string"}},
+        "required_tags": {"type": "array", "items": {"type": "string"}, "description": "#hashtags / @mentions"},
+        "disclosure": {"type": ["string", "null"], "description": "e.g. '#ad' or 'paid partnership label'"},
+        "min_clip_sec": {"type": ["number", "null"]},
+        "max_clip_sec": {"type": ["number", "null"]},
+        "min_views_per_clip": {"type": ["number", "null"]},
+        "max_pay_per_clip": {"type": ["number", "null"]},
+        "qualify_total_views": {"type": ["number", "null"], "description": "pools: total views to qualify"},
+        "source_videos": {"type": "array", "items": {"type": "string"}, "description": "links to footage"},
+        "must_do": {"type": "array", "items": {"type": "string"}, "description": "short rules to follow"},
+        "must_not": {"type": "array", "items": {"type": "string"}, "description": "short forbidden things"},
+        "posts_per_day_limit": {"type": ["number", "null"]},
+        "submit_within_min": {"type": ["number", "null"], "description": "submit link within N minutes"},
+        "language": {"type": ["string", "null"]},
+        "deadline": {"type": ["string", "null"]},
+    },
+    "required": ["summary", "platforms", "required_tags", "must_do", "must_not", "source_videos"],
+}
+
+PROMPT = """Below is a clipping campaign's page and its rules documents. Extract the rules a clipper
+must follow as a short checklist. Keep every list item short (max ~12 words). Only include what the
+text says — don't invent rules. Include links to the footage to clip in source_videos.
+
+CAMPAIGN PAGE:
+{page}
+
+RULES DOCUMENTS:
+{docs}
+"""
+
+_GDOC = re.compile(r"https://docs\.google\.com/document/d/([\w-]{20,})")
+
+
+def read_brief(campaign_id: int, notify_user: bool = True) -> dict:
+    """Read the campaign's page + rules docs, save the brief, optionally send it to Telegram."""
+    with session_scope() as s:
+        c = s.get(Campaign, campaign_id)
+        if c is None or not c.url:
+            raise ValueError(f"Campaign {campaign_id} not found / has no page")
+        url, site = c.url, c.site
+    page_text = _page_text(url)
+    docs = _rules_docs(page_text)
+    brief = claude.ask_json(
+        PROMPT.format(page=page_text[:15000], docs=docs[:25000] or "(none)"), BRIEF_SCHEMA, purpose="campaign_brief"
+    )
+    with session_scope() as s:
+        c = s.get(Campaign, campaign_id)
+        c.brief, c.brief_at = brief, datetime.now(UTC)
+        title, joined = c.title, c.joined_at is not None
+    log.info("Brief read for campaign #%d (%s)", campaign_id, title)
+    if notify_user:
+        notify(
+            messages.campaign_brief(campaign_id, title, BY_KEY[site].name if site in BY_KEY else site, brief, joined)
+        )
+    return brief
+
+
+def join(campaign_id: int) -> bool:
+    """Click "Join Campaign" on the site (user asked for it), then refresh the brief."""
+    with session_scope() as s:
+        c = s.get(Campaign, campaign_id)
+        if c is None or not c.url:
+            raise ValueError(f"Campaign {campaign_id} not found")
+        url, title = c.url, c.title
+    with open_browser("hub") as ctx:
+        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+        page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+        pause(4, 6)
+        button = page.get_by_role("button", name=re.compile(r"^\s*join( campaign)?\s*$", re.I)).first
+        if not button.count():
+            # Already joined (no Join button) or a different page layout
+            log.info("Campaign #%d: no Join button (already joined?)", campaign_id)
+        else:
+            human_click(button)
+            pause(3, 5)
+    with session_scope() as s:
+        s.get(Campaign, campaign_id).joined_at = datetime.now(UTC)
+    notify(messages.build("✅", "Joined campaign", headline=title, note="Reading its full rules now…"))
+    read_brief(campaign_id)
+    return True
+
+
+# ---------------------------------------------------------------- helpers
+
+
+def _page_text(url: str) -> str:
+    """The campaign page's visible text with collapsed descriptions expanded."""
+    with open_browser("hub") as ctx:
+        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+        page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+        pause(4, 6)
+        more = page.get_by_role("button", name=re.compile(r"show more|read more", re.I))
+        for i in range(min(more.count(), 3)):
+            try:
+                human_click(more.nth(i))
+                pause(0.8, 1.5)
+            except Exception:  # hidden / already expanded
+                pass
+        # Links are part of the rules (Google Docs, Drive folders with footage)
+        links = page.evaluate("() => [...document.querySelectorAll('a[href]')].map(a => a.href)")
+        text = page.inner_text("body")
+    extra = "\n".join(
+        sorted(
+            {
+                u
+                for u in links
+                if any(d in u for d in ("docs.google", "drive.google", "youtu", "twitch.tv", "kick.com", "dropbox"))
+            }
+        )
+    )
+    return f"{text}\n\nLINKS ON THE PAGE:\n{extra}"
+
+
+def _rules_docs(page_text: str) -> str:
+    """Plain text of public Google Docs linked from the page (fetched directly, no browser)."""
+    out = []
+    for doc_id in dict.fromkeys(_GDOC.findall(page_text)):  # unique, in order
+        try:
+            resp = httpx.get(
+                f"https://docs.google.com/document/d/{doc_id}/export?format=txt", timeout=30, follow_redirects=True
+            )
+            if resp.status_code == 200 and "text/plain" in resp.headers.get("content-type", ""):
+                out.append(f"--- doc {doc_id} ---\n{resp.text.strip()}")
+            else:
+                log.info("Rules doc %s not public (%s)", doc_id, resp.status_code)
+        except httpx.HTTPError as exc:
+            log.warning("Rules doc %s failed: %s", doc_id, exc)
+    return "\n\n".join(out)
+
+
+# ---------------------------------------------------------------- worker jobs
+
+
+@job_handler("campaign_brief")
+def brief_job(payload: dict) -> None:
+    """Read a campaign's rules (Telegram 'Read rules' button / dashboard)."""
+    read_brief(int(payload["campaign_id"]))
+
+
+@job_handler("campaign_join")
+def join_job(payload: dict) -> None:
+    """Join a campaign on its site (Telegram 'Join' button / dashboard)."""
+    join(int(payload["campaign_id"]))

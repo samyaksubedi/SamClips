@@ -27,7 +27,7 @@ _API = "https://api.telegram.org/bot{token}/{method}"
 _last_sent: dict[str, float] = {}  # alert key → when it was last sent (for cooldowns)
 
 
-def notify(text: str, *, key: str | None = None, cooldown_sec: float = 0) -> bool:
+def notify(text: str, *, key: str | None = None, cooldown_sec: float = 0, buttons: list | None = None) -> bool:
     """
     Send `text` to the user's Telegram. Returns True if it was sent.
 
@@ -44,6 +44,8 @@ def notify(text: str, *, key: str | None = None, cooldown_sec: float = 0) -> boo
         return False
     url = _API.format(token=settings.telegram_bot_token, method="sendMessage")
     body = {"chat_id": settings.telegram_chat_id, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}
+    if buttons:  # rows of {"text", "callback_data"} → tappable buttons under the message
+        body["reply_markup"] = {"inline_keyboard": buttons}
     try:
         resp = httpx.post(url, json=body, timeout=15)
         if resp.status_code == 400:

@@ -613,3 +613,80 @@ def creators_add(
             row = s.scalars(select(Creator).where(Creator.slug == slug)).one()
             row.aliases = sorted({*row.aliases, *(a.lower() for a in alias)})
     console.print(f"[green]{slug}[/] — {creators.sync()}")
+
+
+@scout_app.command("rules")
+def scout_rules(campaign_id: int = typer.Argument(..., help="Campaign number (see `samclips scout list`)")) -> None:
+    """Read a campaign's rules now (page + linked rules doc) and send the checklist to Telegram."""
+    from samclips.services.scout import brief
+
+    console.print_json(data=brief.read_brief(campaign_id))
+
+
+@scout_app.command("join")
+def scout_join(campaign_id: int = typer.Argument(..., help="Campaign number")) -> None:
+    """Join a campaign on its site (clicks Join in the hub browser), then read its rules."""
+    from samclips.services.scout import brief
+
+    brief.join(campaign_id)
+    console.print(f"[green]Joined campaign #{campaign_id}.[/]")
+
+
+# ---------------------------------------------------------------- Channels + accounts (PLAN Phase 6a)
+
+channel_app = typer.Typer(help="Channels (our social accounts) for posting", no_args_is_help=True)
+app.add_typer(channel_app, name="channel")
+
+
+@channel_app.command("add")
+def channel_add(
+    name: str = typer.Argument(..., help='e.g. "GTA 6 Moments"'),
+    niche: str = typer.Option("gta", "--niche"),
+    per_day: int = typer.Option(4, "--per-day", help="Posts per account per day"),
+) -> None:
+    """Create a channel (its bot browser folder is browser/<slug>)."""
+    from samclips.core.models import Channel
+    from samclips.services.creators import slugify
+
+    slug = slugify(name)
+    with session_scope() as s:
+        s.add(Channel(slug=slug, name=name, niche=niche, posts_per_day=per_day))
+    console.print(f"[green]Channel {name}[/] ({slug}). Next: `samclips channel account {slug} tiktok @handle`, "
+                  f"then `samclips browser login {slug}`.")  # fmt: skip
+
+
+@channel_app.command("account")
+def channel_account(
+    channel: str = typer.Argument(..., help="Channel slug"),
+    platform: str = typer.Argument(..., help="tiktok | youtube | instagram | x"),
+    handle: str = typer.Argument(..., help="@handle"),
+) -> None:
+    """Add a social account to a channel."""
+    from samclips.core.models import Account, Channel
+
+    if platform not in ("tiktok", "youtube", "instagram", "x"):
+        raise typer.BadParameter("platform must be tiktok, youtube, instagram or x")
+    with session_scope() as s:
+        ch = s.scalars(select(Channel).where(Channel.slug == channel)).first()
+        if ch is None:
+            raise typer.BadParameter(f"No channel {channel!r} (see `samclips channel list`)")
+        s.add(Account(channel_id=ch.id, platform=platform, handle=handle))
+    console.print(f"[green]{platform} {handle}[/] added to {channel}.")
+
+
+@channel_app.command("list")
+def channel_list() -> None:
+    """Channels and their accounts."""
+    from samclips.core.models import Account, Channel
+
+    table = Table(title="Channels")
+    for col in ("Channel", "Niche", "Per day", "Hours", "Accounts"):
+        table.add_column(col)
+    with session_scope() as s:
+        for ch in s.scalars(select(Channel)).all():
+            accs = s.scalars(select(Account).where(Account.channel_id == ch.id)).all()
+            table.add_row(
+                f"{ch.name} ({ch.slug})", ch.niche or "-", str(ch.posts_per_day), f"{ch.window_start}–{ch.window_end}",
+                ", ".join(f"{a.platform} {a.handle} [{a.status}]" for a in accs) or "-",
+            )  # fmt: skip
+    console.print(table)

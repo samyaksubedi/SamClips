@@ -212,9 +212,13 @@ def _save(site: Site, campaigns: list[dict]) -> tuple[int, int]:
             if key not in seen and row.status != "gone":
                 row.status = "gone"
         s.flush()
-        texts = [msg.campaign(site.name, site.fee, r) for r in to_alert]
-    for text in texts[:5]:  # never flood the phone: at most 5 per site per scan
-        if notify(text):
+        texts = [(msg.campaign(site.name, site.fee, r), r.id) for r in to_alert]
+    for text, cid in texts[:5]:  # never flood the phone: at most 5 per site per scan
+        # Tap to read the campaign's rules, or to join it (handled by notify/review_bot.py)
+        buttons = [
+            [{"text": "📋 Read rules", "callback_data": f"cb:{cid}"}, {"text": "✅ Join", "callback_data": f"cj:{cid}"}]
+        ]
+        if notify(text, buttons=buttons):
             alerted += 1
     if len(texts) > 5:
         notify(msg.campaigns_more(len(texts) - 5, site.name))

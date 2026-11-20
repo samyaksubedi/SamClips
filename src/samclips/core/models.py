@@ -239,6 +239,10 @@ class Campaign(Base):
     score_why: Mapped[str] = mapped_column(Text, default="")
     alerted: Mapped[bool] = mapped_column(default=False)  # Telegram alert already sent
     creator_slug: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)  # Creator it's about
+    # The campaign's rules, read from its page + linked rules doc by Claude (scout/brief.py)
+    brief: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    brief_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    joined_at: Mapped[datetime | None] = mapped_column(nullable=True)  # when we joined it on the site
     first_seen: Mapped[datetime] = mapped_column(default=utcnow)
     last_seen: Mapped[datetime] = mapped_column(default=utcnow)
 
@@ -257,4 +261,38 @@ class Creator(Base):
     # Other ways the name is written (matched in campaign titles / channel handles): "kaicenat", "kai"
     aliases: Mapped[list] = mapped_column(JSON, default=list)
     niche: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class Channel(Base):
+    """
+    A themed group of our social accounts (PLAN 4.1), e.g. "GTA 6 Moments" on TikTok + YouTube + IG.
+    Clips are posted to a channel's accounts; campaigns of its niche go to it.
+    """
+
+    __tablename__ = "channels"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    slug: Mapped[str] = mapped_column(String(60), unique=True)  # also its bot browser folder: browser/<slug>
+    name: Mapped[str] = mapped_column(String(120))
+    niche: Mapped[str | None] = mapped_column(String(60), nullable=True)  # "gta"
+    posts_per_day: Mapped[int] = mapped_column(Integer, default=4)  # per account
+    min_gap_min: Mapped[int] = mapped_column(Integer, default=90)  # between two posts on one account
+    window_start: Mapped[int] = mapped_column(Integer, default=10)  # posting hours (local), 10:00 …
+    window_end: Mapped[int] = mapped_column(Integer, default=23)  # … 23:00
+    enabled: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class Account(Base):
+    """One social account of a channel (TikTok / YouTube / Instagram / X)."""
+
+    __tablename__ = "accounts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    channel_id: Mapped[int] = mapped_column(ForeignKey("channels.id", ondelete="CASCADE"))
+    platform: Mapped[str] = mapped_column(String(20))  # tiktok | youtube | instagram | x
+    handle: Mapped[str] = mapped_column(String(120))  # "@gta6moments"
+    # tiktok/instagram/x post through the channel's bot browser; youtube through the official API
+    status: Mapped[str] = mapped_column(String(20), default="warming")  # warming | active | paused | logged_out
     created_at: Mapped[datetime] = mapped_column(default=utcnow)

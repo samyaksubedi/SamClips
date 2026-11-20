@@ -35,16 +35,23 @@ def build(
     *,
     headline: str | None = None,
     facts: list[Fact] | None = None,
+    sections: list[tuple[str, list[str]]] | None = None,
     note: str | None = None,
     link: tuple[str, str] | None = None,
 ) -> str:
-    """Assemble one message in the standard layout (see module docstring)."""
+    """Assemble one message in the standard layout (see module docstring).
+
+    `sections` = titled bullet lists, e.g. [("✅ Do", ["Add #ad", "15–60 s"])] (empty ones skipped).
+    """
     blocks = [f"{icon} <b>{esc(title)}</b>"]
     if headline:
         blocks.append(f"<b>{esc(headline)}</b>")
     lines = [f"{i}  {esc(t)}" for i, t in (facts or []) if t not in (None, "", [])]
     if lines:
         blocks.append("\n".join(lines))
+    for heading, items in sections or []:
+        if items:
+            blocks.append(f"<b>{esc(heading)}</b>\n" + "\n".join(f"•  {esc(x)}" for x in items[:8]))
     tail = []
     if note:
         tail.append(f"<i>{esc(note)}</i>")
@@ -238,3 +245,35 @@ def campaign(site_name: str, fee: float, c: Any) -> str:
 
 def campaigns_more(count: int, site_name: str) -> str:
     return build("🎯", f"{count} more good campaigns on {site_name}", note="See the Campaigns page on the dashboard.")
+
+
+def campaign_brief(campaign_id: int, title: str, site_name: str, b: dict, joined: bool) -> str:
+    """A campaign's rules as a checklist (scout/brief.py)."""
+    length = ""
+    if b.get("min_clip_sec") or b.get("max_clip_sec"):
+        length = f"{b.get('min_clip_sec') or '?'}–{b.get('max_clip_sec') or '?'} s clips"
+    views = []
+    if b.get("min_views_per_clip"):
+        views.append(f"{b['min_views_per_clip']:,.0f} views per clip to count")
+    if b.get("qualify_total_views"):
+        views.append(f"{b['qualify_total_views']:,.0f} total to qualify")
+    return build(
+        "📋",
+        f"Campaign rules · #{campaign_id}",
+        headline=title[:120],
+        facts=[
+            ("📝", b.get("summary")),
+            ("🌐", f"{site_name} · {'joined ✓' if joined else 'not joined yet'}"),
+            ("📱", ", ".join(b.get("platforms") or [])),
+            ("⏱", length),
+            ("👁", " · ".join(views)),
+            ("🏷", " ".join(b.get("required_tags") or [])),
+            ("⚠️", f"Disclosure: {b['disclosure']}" if b.get("disclosure") else None),
+            (
+                "⏰",
+                f"Submit within {b['submit_within_min']:.0f} min of posting" if b.get("submit_within_min") else None,
+            ),
+            ("🎬", f"{len(b.get('source_videos') or [])} footage link(s)" if b.get("source_videos") else None),
+        ],
+        sections=[("✅ Do", b.get("must_do") or []), ("🚫 Don't", b.get("must_not") or [])],
+    )
