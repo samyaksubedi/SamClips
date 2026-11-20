@@ -521,3 +521,23 @@ def telegram_test(text: str = typer.Argument("SamClips test alert ✅")) -> None
 
     ok = telegram.notify(text)
     console.print("[green]Sent.[/]" if ok else "[red]Not sent[/] — run `samclips telegram setup` first.")
+
+
+@app.command("check-sync")
+def check_sync(clip_ids: list[int] = typer.Argument(..., help="Clip numbers, e.g. 40 41 47")) -> None:
+    """Measure how closely each clip's captions match the voice (target: 95 % within 0.1 s)."""
+    from samclips.services.render.sync_check import check_clip
+
+    table = Table(title="Caption ↔ voice sync")
+    for col in ("Clip", "Words", "Median off", "95% within", "≤0.1 s", "Worst (time, offset)"):
+        table.add_column(col)
+    for cid in clip_ids:
+        r = check_clip(paths.clip_dir(cid))
+        if "error" in r:
+            table.add_row(str(cid), str(r["groups"]), "-", "-", "-", r["error"])
+            continue
+        table.add_row(
+            str(cid), str(r["groups"]), f"{r['median']:.2f}s", f"{r['p95']:.2f}s", f"{r['within_0_1s']:.0f}%",
+            ", ".join(f"{t}s:{o:+.2f}" for t, o in r["worst"][:3]),
+        )  # fmt: skip
+    console.print(table)

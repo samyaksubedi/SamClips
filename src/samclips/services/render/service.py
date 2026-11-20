@@ -85,6 +85,13 @@ def render_clip(
     # The dashboard's poster image belongs to the old render → remove it (it's recreated on demand)
     (out_dir / "thumb.jpg").unlink(missing_ok=True)
 
+    # --- 0. Precise word timing for this moment (voice isolated + forced alignment, PLAN 2e) ---
+    # Whisper's word times can be 0.2–1.5 s off (loud game audio); captions AND silence cuts use them
+    if settings.precise_word_timing:
+        from samclips.services.transcribe import align
+
+        words = align.refine_words(video_path, words, start, end)
+
     # --- 1. Which parts to keep (speaking parts only, if silence cutting is on) ---
     min_len = template.clip_min_sec or settings.clip_min_sec
     if template.editing.cut_silence:

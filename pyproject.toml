@@ -41,6 +41,9 @@ dependencies = [
     "streamlink>=7.0",
     "playwright>=1.65.2",
     "psutil>=7.2.2",
+    "torch==2.8.*",
+    "torchaudio==2.8.*",
+    "demucs>=4.0.1",
 ]
 
 # --- `samclips` terminal command → samclips/cli.py ---------------------------
@@ -57,6 +60,17 @@ dev = [
 # --- Only resolve for this Windows laptop (makes uv pick versions that have Windows wheels) ---
 [tool.uv]
 required-environments = ["sys_platform == 'win32' and platform_machine == 'AMD64'"]
+
+# PyTorch with CUDA for the RTX 4050 (caption timing: wav2vec2 forced alignment + Demucs voice
+# separation). Pinned to 2.8: newer torchaudio removed functional.forced_align.
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu126" }
+torchaudio = { index = "pytorch-cu126" }
 
 # --- Build backend: package lives in src/samclips (src layout) ---------------
 [build-system]
@@ -79,6 +93,7 @@ ignore = ["B008"]
 # The ASS subtitle header lines must stay on one line each (format requirement)
 [tool.ruff.lint.per-file-ignores]
 "src/samclips/services/render/captions.py" = ["E501"]
+"tests/test_align.py" = ["E501"]  # real captions.ass lines as test data
 
 # --- Test settings -----------------------------------------------------------
 [tool.pytest.ini_options]

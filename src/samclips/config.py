@@ -98,6 +98,9 @@ class Settings(BaseSettings):
     gemini_ask: bool = False  # ask for every YouTube VOD (or per video with the "gemini" option)
     gemini_ask_per_day: int = 10  # low volume on purpose (logged-in account)
 
+    # --- Caption timing (PLAN 2e): re-time each clip's words with voice isolation + forced alignment ---
+    precise_word_timing: bool = True
+
     # --- Video encoding ---
     video_encoder: str = "auto"  # auto | h264_nvenc | libx264
 
