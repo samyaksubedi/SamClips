@@ -737,6 +737,40 @@ us, uk, au, local. Daily limits count per day in the preset's main zone. `samcli
 | 6g | Auto-submit to Content Rewards (then Vyro / Clipster) within 30 min | — (hub already logged in) |
 | 6h | Tracker: views, approvals, earnings, daily Telegram summary; feeds the Learning Loop | — |
 
+### Self-healing browser scripts (planned 2026-11-21)
+Today: a failing script (Instagram / YouTube Studio / clipping sites) saves a screenshot + reason,
+the post is marked failed, Telegram alerts — a human (or Claude in a chat) fixes the selector.
+Plan:
+```
+script fails at a step ──► save screenshot + page HTML (that step only) + the selector that missed
+        │
+        ▼
+claude -p (vision): "here's the page, the step wants <Share button>; give a new selector"
+        │
+        ▼
+try it in DRY RUN (never presses the final Post/Share/Submit) ──► works?
+        ├─ yes → save as a new selector version (old kept for rollback) → re-run the real post once
+        └─ no  → keep old version, Telegram: "Instagram changed — needs a look" + screenshot
+```
+Rules: never touches login / captcha / 2FA / payment pages; max 1 self-fix per script per hour;
+every change logged + Telegram "🔧 Fixed the Instagram Share button (new selector)"; selectors move
+to versioned JSON files (`assets/selectors/*.json`) so fixes are data, not code edits.
+
+### Telegram as a mini dashboard (planned 2026-11-21)
+Bot commands (only the user's chat), answers in the same message layout as the alerts:
+| Command | Shows |
+|---|---|
+| /status | today: clips made / waiting / approved, posts done / scheduled, disk, RAM, worker + live state |
+| /review | the next 5 clips waiting (previews with Approve / Reject / Re-render) |
+| /posts | upcoming + today's posts (time, platform, clip) with Cancel buttons |
+| /campaigns | top 5 open campaigns (Rules / Join / Make clips buttons) |
+| /creators | creators with clips + campaigns; tap → that creator's numbers |
+| /live | who's live in GTA 6 now (Record buttons) + what's recording |
+| /earnings | (after tracking) views + earnings per campaign |
+| /pause · /resume | stop / restart posting (e.g. when travelling) |
+Plus a daily summary (9 pm Nepal): clips made, approved, posted, views, best clip, problems.
+The bot already runs inside `samclips api` (button handling) → commands are added there.
+
 ### Phase 2 breakdown
 | Step | Solves | Approach |
 |---|---|---|
