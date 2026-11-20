@@ -167,6 +167,7 @@ def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
     """
     # Import handlers so their @job_handler decorators register them
     from samclips.services import pipeline  # noqa: F401
+    from samclips.services.scout import service as scout
 
     log.info("Worker started. Handlers: %s", ", ".join(sorted(_HANDLERS)))
     requeue_interrupted()
@@ -178,6 +179,11 @@ def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
         if time.time() - last_ram_check > 60:
             last_ram_check = time.time()
             check_ram("worker")
+            # Campaign Scout every few hours (needs the logged-in `hub` bot browser)
+            try:
+                scout.schedule_if_due()
+            except Exception:
+                log.exception("Could not schedule the campaign scan")
         job = _claim_next_job()
         if job is None:
             if once:

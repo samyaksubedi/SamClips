@@ -541,3 +541,43 @@ def check_sync(clip_ids: list[int] = typer.Argument(..., help="Clip numbers, e.g
             ", ".join(f"{t}s:{o:+.2f}" for t, o in r["worst"][:3]),
         )  # fmt: skip
     console.print(table)
+
+
+# ---------------------------------------------------------------- Campaign Scout (PLAN Phase 4)
+
+scout_app = typer.Typer(help="Campaign Scout: find + rank clipping campaigns", no_args_is_help=True)
+app.add_typer(scout_app, name="scout")
+
+
+@scout_app.command("run")
+def scout_run(site: str = typer.Option(None, "--site", help="Only this site, e.g. contentrewards")) -> None:
+    """Scan the clipping sites now (uses the logged-in `hub` bot browser; read only)."""
+    from samclips.services.scout import service
+    from samclips.services.scout.sites import BY_KEY, SITES
+
+    report = service.scan([BY_KEY[site]] if site else SITES)
+    for key, line in report["sites"].items():
+        console.print(f"  {key}: {line}")
+    console.print(f"[green]{report['new']} new campaigns, {report['alerted']} Telegram alerts.[/]")
+
+
+@scout_app.command("list")
+def scout_list(
+    n: int = typer.Option(20, "-n", help="How many"),
+    site: str = typer.Option(None, "--site", help="Only this site"),
+) -> None:
+    """Best campaigns for us right now (gambling hidden)."""
+    from samclips.services.scout import service
+
+    table = Table(title="Best campaigns")
+    for col in ("Score", "Site", "Campaign", "Pay", "Left", "Kind"):
+        table.add_column(col)
+    for c in service.top(n, site):
+        if c.pay_model == "pool" and c.pool_usd:
+            pay = f"${c.pool_usd:,.0f} pool"
+        else:
+            pay = f"${c.rate_per_1k:g}/1K" if c.rate_per_1k else "-"
+        left = f"${max(0, c.budget_usd - (c.spent_usd or 0)):,.0f}" if c.budget_usd else "-"
+        status = "" if c.status == "open" else f" [{c.status}]"
+        table.add_row(f"{c.score:.0f}", c.site, f"{c.title[:60]}{status}", pay, left, c.kind)
+    console.print(table)

@@ -205,3 +205,36 @@ class ClaudeCall(Base):
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class Campaign(Base):
+    """
+    A clipping campaign found by Campaign Scout on one of the clipping sites (PLAN Phase 4).
+    One row per campaign; refreshed on every scan (last_seen), "gone" once it's no longer listed.
+    """
+
+    __tablename__ = "campaigns"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    site: Mapped[str] = mapped_column(String(30))  # contentrewards | vyro | clipster | promotefun | clipstake
+    key: Mapped[str] = mapped_column(String(300), unique=True)  # site + url or title (dedupe key)
+    title: Mapped[str] = mapped_column(Text)
+    creator: Mapped[str | None] = mapped_column(Text, nullable=True)  # who gets clipped / the brand
+    organizer: Mapped[str | None] = mapped_column(Text, nullable=True)  # agency that runs it (Reach, ...)
+    kind: Mapped[str] = mapped_column(String(20), default="clipping")  # clipping | logo | music | ugc | other
+    pay_model: Mapped[str] = mapped_column(String(20), default="cpm")  # cpm | pool | per_post | other
+    rate_per_1k: Mapped[float | None] = mapped_column(Float, nullable=True)  # advertised, before the site fee
+    pool_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    budget_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    spent_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    platforms: Mapped[list] = mapped_column(JSON, default=list)
+    tags: Mapped[list] = mapped_column(JSON, default=list)  # niche tags: gta, ishowspeed, podcast, ...
+    gambling: Mapped[bool] = mapped_column(default=False)
+    status: Mapped[str] = mapped_column(String(20), default="open")  # open | locked | application | gone
+    url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    age_text: Mapped[str | None] = mapped_column(String(40), nullable=True)  # "2d", "1w" as the site shows it
+    score: Mapped[float] = mapped_column(Float, default=0.0)  # 0–100 fit for us (scout/score.py)
+    score_why: Mapped[str] = mapped_column(Text, default="")
+    alerted: Mapped[bool] = mapped_column(default=False)  # Telegram alert already sent
+    first_seen: Mapped[datetime] = mapped_column(default=utcnow)
+    last_seen: Mapped[datetime] = mapped_column(default=utcnow)

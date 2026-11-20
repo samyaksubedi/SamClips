@@ -98,6 +98,14 @@ class Settings(BaseSettings):
     gemini_ask: bool = False  # ask for every YouTube VOD (or per video with the "gemini" option)
     gemini_ask_per_day: int = 10  # low volume on purpose (logged-in account)
 
+    # --- Campaign Scout (PLAN Phase 4): scans the logged-in `hub` bot browser's clipping sites ---
+    scout_every_hours: float = 3.0  # automatic scan interval (0 = only when run by hand)
+    # What we clip: campaigns mentioning these rank higher (comma-separated, lower-case)
+    scout_niches: str = "gta,gta 6,gta vi,ishowspeed,speed,kai cenat,streamer,twitch,kick,gaming,mrbeast"
+    # Never shown/alerted (comma-separated words in title/brand)
+    scout_exclude: str = "casino,gambling,betting,bet,slot,slots,poker,stake,jackpot,roulette"
+    scout_alert_min_score: float = 60.0  # Telegram alert for NEW campaigns scoring at least this
+
     # --- Caption timing (PLAN 2e): re-time each clip's words with voice isolation + forced alignment ---
     precise_word_timing: bool = True
 

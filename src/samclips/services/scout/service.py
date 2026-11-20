@@ -1,0 +1,245 @@
+"""
+scout/service.py — Campaign Scout (PLAN Phase 4): find, rank and alert clipping campaigns.
+
+    scan()            visit every site in the `hub` bot browser → read campaigns → save + score → alert
+    top(n)            best open campaigns for us (dashboard / CLI / Telegram)
+
+Runs automatically every `scout_every_hours` (scheduled by the worker) or by hand
+(`samclips scout run`). Read-only on the sites: it never joins, submits or clicks buttons.
+Claude is only asked again for a site whose page content changed since the last scan.
+"""
+
+import hashlib
+import json
+import logging
+from datetime import UTC, datetime
+
+from sqlalchemy import select
+
+from samclips import paths
+from samclips.config import get_settings
+from samclips.core.db import session_scope
+from samclips.core.jobs import enqueue, job_handler
+from samclips.core.models import Campaign
+from samclips.services.browser.session import open_browser, pause
+from samclips.services.notify.telegram import notify
+from samclips.services.scout import extract
+from samclips.services.scout.sites import SITES, Site
+
+log = logging.getLogger(__name__)
+
+# Text that means the bot browser isn't logged in to that site any more
+_LOGGED_OUT = ("log in to continue", "sign in to continue", "login or register", "create an account to")
+
+
+def scan(sites: list[Site] | None = None) -> dict:
+    """Scan the sites; returns {"sites": {...}, "new": n, "alerted": n}."""
+    report: dict = {"sites": {}, "new": 0, "alerted": 0}
+    state = _load_state()
+    with open_browser("hub") as ctx:
+        for site in sites or SITES:
+            try:
+                content = _collect(ctx, site)
+            except Exception as exc:  # one broken site doesn't stop the others
+                log.warning("Scout %s: page failed — %s", site.name, exc)
+                report["sites"][site.key] = f"error: {exc}"[:200]
+                continue
+            digest = hashlib.sha1(content.encode("utf-8")).hexdigest()
+            if state.get(site.key) == digest:
+                _touch(site)  # unchanged page → same campaigns still listed
+                report["sites"][site.key] = "unchanged"
+                continue
+            campaigns = extract.extract(site, content)
+            new, alerted = _save(site, campaigns)
+            state[site.key] = digest
+            report["sites"][site.key] = f"{len(campaigns)} campaigns, {new} new"
+            report["new"] += new
+            report["alerted"] += alerted
+            pause(2, 5)
+    _save_state(state)
+    log.info("Scout done: %s", report)
+    return report
+
+
+@job_handler("scout_campaigns")
+def scout_job(_payload: dict) -> None:
+    """Background job (queued every `scout_every_hours` by the worker, or from the dashboard)."""
+    scan()
+
+
+def schedule_if_due() -> bool:
+    """Queue a scan when the last one is older than `scout_every_hours` (and none is waiting)."""
+    from samclips.core.models import Job
+
+    every = get_settings().scout_every_hours
+    if every <= 0:
+        return False
+    f = _state_file()
+    if f.exists() and (datetime.now(UTC).timestamp() - f.stat().st_mtime) < every * 3600:
+        return False
+    with session_scope() as s:
+        waiting = s.scalar(
+            select(Job.id).where(Job.type == "scout_campaigns", Job.status.in_(("queued", "running"))).limit(1)
+        )
+    if waiting:
+        return False
+    enqueue("scout_campaigns", {}, priority=5)
+    # Touch the state file so a failing scan doesn't get re-queued every minute
+    _save_state(_load_state())
+    return True
+
+
+def top(n: int = 20, site: str | None = None) -> list[Campaign]:
+    """Best currently listed campaigns (gambling hidden), highest score first."""
+    with session_scope() as s:
+        q = select(Campaign).where(Campaign.status != "gone", Campaign.gambling.is_(False))
+        if site:
+            q = q.where(Campaign.site == site)
+        rows = s.scalars(q.order_by(Campaign.score.desc()).limit(n)).all()
+        s.expunge_all()
+        return rows
+
+
+# ---------------------------------------------------------------- page collection
+
+
+def _collect(ctx, site: Site) -> str:  # noqa: ANN001 - Playwright BrowserContext
+    """Open the site's list page like a person (scroll until nothing new loads) and read it."""
+    page = ctx.new_page()
+    try:
+        page.goto(site.url, wait_until="domcontentloaded", timeout=60_000)
+        pause(5, 8)
+        last = 0
+        for _ in range(8):  # scroll to load lazy cards, stop when the page stops growing
+            height = page.evaluate("document.body.scrollHeight")
+            if height == last:
+                break
+            last = height
+            page.mouse.wheel(0, 2500)
+            pause(1.5, 3)
+        body = page.inner_text("body")
+        if any(p in body.lower()[:3000] for p in _LOGGED_OUT):
+            notify(f"🔑 SamClips Scout: logged out of {site.name}. Run `samclips browser login hub`.",
+                   key=f"scout_logout_{site.key}", cooldown_sec=12 * 3600)  # fmt: skip
+            raise RuntimeError("logged out")
+        if site.mode == "links":
+            links = page.evaluate(
+                "(p) => [...document.querySelectorAll(`a[href^='${p}']`)]"
+                ".map(a => [a.getAttribute('href'), a.innerText.trim().replace(/\\s+/g, ' ')])",
+                site.link_prefix,
+            )
+            seen: set[str] = set()
+            lines = []
+            for href, text in links:
+                url = site.base + href.split("?")[0]
+                if text and len(text) > 15 and url not in seen:  # skip bare "View campaign" buttons
+                    seen.add(url)
+                    lines.append(f"{url} | {text}")
+            return "\n".join(lines)
+        return body
+    finally:
+        page.close()
+
+
+# ---------------------------------------------------------------- saving
+
+
+def _key(site: Site, c: dict) -> str:
+    """Stable id of a campaign: its URL, or site + title when the site gives no links."""
+    return (c.get("url") or f"{site.key}:{c.get('title', '').strip().lower()}")[:300]
+
+
+def _save(site: Site, campaigns: list[dict]) -> tuple[int, int]:
+    """Upsert the site's campaigns, mark vanished ones "gone", alert strong new ones."""
+    settings = get_settings()
+    now = datetime.now(UTC)
+    new = alerted = 0
+    to_alert: list[Campaign] = []
+    with session_scope() as s:
+        existing = {c.key: c for c in s.scalars(select(Campaign).where(Campaign.site == site.key)).all()}
+        seen: set[str] = set()
+        for c in campaigns:
+            if not c.get("title"):
+                continue
+            key = _key(site, c)
+            if key in seen:
+                continue
+            seen.add(key)
+            gambling = extract.is_excluded(c, settings.scout_exclude)
+            points, why = extract.score(c, site, settings.scout_niches)
+            row = existing.get(key)
+            if row is None:
+                row = Campaign(site=site.key, key=key, first_seen=now)
+                s.add(row)
+                new += 1
+            row.title = c["title"][:500]
+            row.creator, row.organizer = c.get("creator"), c.get("organizer")
+            row.kind, row.pay_model = c.get("kind", "other"), c.get("pay_model", "other")
+            row.rate_per_1k, row.pool_usd = c.get("rate_per_1k"), c.get("pool_usd")
+            row.budget_usd, row.spent_usd = c.get("budget_usd"), c.get("spent_usd")
+            row.platforms, row.tags = c.get("platforms") or [], c.get("tags") or []
+            row.gambling, row.status = gambling, c.get("status", "open")
+            row.url = c.get("url") or site.url
+            row.age_text = c.get("age_text")
+            row.score, row.score_why = (0.0, "excluded (gambling)") if gambling else (points, why)
+            row.last_seen = now
+            if (
+                not row.alerted
+                and not gambling
+                and row.status == "open"
+                and row.score >= settings.scout_alert_min_score
+            ):
+                row.alerted = True
+                to_alert.append(row)
+        # Not listed any more → gone (kept for history)
+        for key, row in existing.items():
+            if key not in seen and row.status != "gone":
+                row.status = "gone"
+        s.flush()
+        messages = [_alert_text(site, r) for r in to_alert]
+    for text in messages[:5]:  # never flood the phone: at most 5 per site per scan
+        if notify(text):
+            alerted += 1
+    if len(messages) > 5:
+        notify(f"🎯 …and {len(messages) - 5} more good campaigns on {site.name} — see the dashboard.")
+    return new, alerted
+
+
+def _alert_text(site: Site, r: Campaign) -> str:
+    """Telegram text for a strong new campaign."""
+    if r.pay_model == "pool" and r.pool_usd:
+        pay = f"${r.pool_usd:,.0f} pool"
+    elif r.rate_per_1k:
+        pay = f"${r.rate_per_1k:g}/1K views ({site.fee:.0%} fee)" if site.fee else f"${r.rate_per_1k:g}/1K views"
+    else:
+        pay = "pay: see page"
+    left = ""
+    if r.budget_usd:
+        left = f" · ${max(0, r.budget_usd - (r.spent_usd or 0)):,.0f} of ${r.budget_usd:,.0f} left"
+    who = " · ".join(x for x in (r.creator, r.organizer) if x)
+    return (
+        f"🎯 New campaign ({site.name}) — score {r.score:.0f}\n{r.title}\n"
+        f"{pay}{left}{f' · {who}' if who else ''}\n{r.url}"
+    )
+
+
+def _touch(site: Site) -> None:
+    """Page unchanged → its listed campaigns are still there."""
+    with session_scope() as s:
+        for row in s.scalars(select(Campaign).where(Campaign.site == site.key, Campaign.status != "gone")).all():
+            row.last_seen = datetime.now(UTC)
+
+
+def _state_file():  # noqa: ANN202
+    return paths.data_dir() / "scout_state.json"
+
+
+def _load_state() -> dict:
+    try:
+        return json.loads(_state_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_state(state: dict) -> None:
+    _state_file().write_text(json.dumps(state, indent=2), encoding="utf-8")
