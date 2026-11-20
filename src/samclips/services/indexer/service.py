@@ -201,3 +201,30 @@ def _run(
 def _dump(path: Path, data: object) -> None:
     """Write pretty JSON."""
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+# ---------------------------------------------------------------- background job
+
+
+def _register_job() -> None:
+    """Register the `index_run` job (imported lazily so the indexer stays optional for the worker)."""
+    from samclips.core.jobs import job_handler
+
+    @job_handler("index_run")
+    def index_job(payload: dict) -> None:
+        """Run a Viral Index in the background (e.g. scheduled at night: light on YouTube)."""
+        from samclips.services.notify import messages
+        from samclips.services.notify.telegram import notify
+
+        summary = run_index(
+            payload["kind"], payload["name"], channel=payload.get("channel"), query=payload.get("query"),
+            days=int(payload.get("days", 60)), viral_n=int(payload.get("viral", 12)),
+            normal_n=int(payload.get("normal", 12)),
+        )  # fmt: skip
+        notify(messages.build("📚", f"Style learned: {payload['kind']} {payload['name']}",
+                              facts=[("🎬", f"{summary['analysed']} Shorts analysed "
+                                            f"({summary['viral']} viral / {summary['normal']} normal)")],
+                              note="New clips of this niche use the learned style + playbook."))  # fmt: skip
+
+
+_register_job()

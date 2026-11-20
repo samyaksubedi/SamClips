@@ -13,7 +13,7 @@ import logging
 import time
 import traceback
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import UTC, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -47,10 +47,18 @@ def job_handler(job_type: str) -> Callable[[Callable[[dict[str, Any]], None]], C
     return decorator
 
 
-def enqueue(job_type: str, payload: dict[str, Any], priority: int = 0, max_attempts: int = 3) -> int:
-    """Add a job to the queue and return its id."""
+def enqueue(
+    job_type: str,
+    payload: dict[str, Any],
+    priority: int = 0,
+    max_attempts: int = 3,
+    run_after=None,  # noqa: ANN001
+) -> int:
+    """Add a job to the queue and return its id (`run_after` = a datetime to start it no earlier than)."""
     with session_scope() as s:
         job = Job(type=job_type, payload=payload, priority=priority, max_attempts=max_attempts)
+        if run_after is not None:
+            job.run_after = run_after.astimezone(UTC).replace(tzinfo=None)
         s.add(job)
         s.flush()  # flush so the database assigns the id
         return job.id
@@ -173,6 +181,7 @@ def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
     """
     # Import handlers so their @job_handler decorators register them
     from samclips.services import pipeline
+    from samclips.services.indexer import service as _indexer  # noqa: F401 - registers index_run
     from samclips.services.scout import brief as _brief  # noqa: F401 - registers campaign_brief/join jobs
     from samclips.services.scout import service as scout
 
