@@ -106,7 +106,7 @@ class Settings(BaseSettings):
     posting_dry_run: bool = True  # low volume on purpose (logged-in account)
 
     # --- Campaign Scout (PLAN Phase 4): scans the logged-in `hub` bot browser's clipping sites ---
-    scout_every_hours: float = 3.0  # automatic scan interval (0 = only when run by hand)
+    scout_every_hours: float = 1.0  # automatic scan interval (0 = only when run by hand)
     # What we clip: campaigns mentioning these rank higher (comma-separated, lower-case)
     scout_niches: str = "gta,gta 6,gta vi,ishowspeed,speed,kai cenat,streamer,twitch,kick,gaming,mrbeast"
     # Never shown/alerted (comma-separated words in title/brand)

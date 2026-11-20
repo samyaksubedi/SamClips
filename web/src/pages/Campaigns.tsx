@@ -195,7 +195,7 @@ export function CampaignsPage({ creator }: { creator?: string } = {}) {
       )}
 
       <p className="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">
-        <Chip>Scanned every 3 h</Chip> Score = niche fit + type + pay after fees + budget left + freshness. Gambling is hidden.
+        <Chip>Scanned every hour</Chip> Score = niche fit + type + pay after fees + budget left + freshness. Gambling is hidden.
       </p>
     </div>
   )

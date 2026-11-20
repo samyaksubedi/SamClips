@@ -39,6 +39,8 @@ def sync(refresh: bool = False, youtube_lookups: bool = True) -> int:
     folder().mkdir(parents=True, exist_ok=True)
     with session_scope() as s:
         creators = [(c.slug, c.name) for c in s.scalars(select(Creator)).all()]
+        # pictures taken from a campaign card follow that card: refreshed every scan (a local copy, no download)
+        from_campaign = {c.slug for c in s.scalars(select(Creator).where(Creator.avatar_source == "campaign")).all()}
         # YouTube lookups only for creators we actually clip (light on YouTube); others use a campaign picture
         clipped = {x for x in s.scalars(select(Source.creator_slug).where(Source.creator_slug.is_not(None))).all()}
         live = {
@@ -49,6 +51,8 @@ def sync(refresh: bool = False, youtube_lookups: bool = True) -> int:
     saved = 0
     for slug, name in creators:
         if file_for(slug).exists() and not refresh:
+            if slug in from_campaign:
+                _refresh_from_campaign(slug)
             continue
         url, source = None, None
         if youtube_lookups and slug in clipped:
@@ -71,6 +75,16 @@ def sync(refresh: bool = False, youtube_lookups: bool = True) -> int:
             saved += 1
     log.info("Avatars: %d saved", saved)
     return saved
+
+
+def _refresh_from_campaign(slug: str) -> None:
+    """Re-copy the creator's picture from their best campaign's saved card picture (if it changed)."""
+    from samclips.services.scout import pictures
+
+    url = _campaign_picture(slug)
+    copy = pictures._saved(url) if url else None
+    if copy and copy.read_bytes() != file_for(slug).read_bytes():
+        file_for(slug).write_bytes(copy.read_bytes())
 
 
 def _guess_channel(name: str) -> str:
