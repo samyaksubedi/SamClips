@@ -39,6 +39,7 @@ _LOGGED_OUT = ("log in to continue", "sign in to continue", "create an account t
 def scan(sites: list[Site] | None = None) -> dict:
     """Scan the sites; returns {"sites": {...}, "new": n, "alerted": n}."""
     report: dict = {"sites": {}, "new": 0, "alerted": 0}
+    alerts: list[tuple[Site, int]] = []  # (site, campaign id) of strong new campaigns
     state = _load_state()
     # --- 1. Read every site's list page in ONE tab, then close the browser ---
     # (one tab: closing Brave's last tab quits Brave; and the browser shouldn't sit open while
@@ -69,12 +70,20 @@ def scan(sites: list[Site] | None = None) -> dict:
             log.warning("Scout %s: reading campaigns failed — %s", site.name, exc)
             report["sites"][site.key] = f"error: {exc}"[:200]
             continue
-        new, alerted = _save(site, campaigns)
+        new, to_alert = _save(site, campaigns)
         state[site.key] = digest
         report["sites"][site.key] = f"{len(campaigns)} campaigns, {new} new"
         report["new"] += new
-        report["alerted"] += alerted
+        alerts.extend((site, cid) for cid in to_alert)
     _save_state(state)
+    # --- 3. Creators + pictures first, so the alerts can show them ---
+    from samclips.services import avatars
+    from samclips.services.scout import pictures
+
+    creators.sync()  # strong new campaigns → their creators appear on the Creators page
+    pictures.sync()  # campaign card pictures → saved locally (some sites' picture links expire)
+    avatars.sync()  # creator profile pictures (missing ones; YouTube tried once per creator)
+    report["alerted"] = _send_alerts(alerts)
     log.info("Scout done: %s", report)
     return report
 
@@ -82,13 +91,7 @@ def scan(sites: list[Site] | None = None) -> dict:
 @job_handler("scout_campaigns")
 def scout_job(_payload: dict) -> None:
     """Background job (queued every `scout_every_hours` by the worker, or from the dashboard)."""
-    scan()
-    creators.sync()  # strong new campaigns → their creators appear on the Creators page
-    from samclips.services import avatars
-    from samclips.services.scout import pictures
-
-    pictures.sync()  # campaign card pictures → saved locally (some sites' picture links expire)
-    avatars.sync()  # their profile pictures (only missing ones; cached)
+    scan()  # also syncs creators + pictures and sends the alerts
 
 
 def schedule_if_due() -> bool:
@@ -218,11 +221,11 @@ def _picture(url: str | None, title: str) -> str | None:
     return _IMAGES.get(url or "") or _IMAGES_BY_TITLE.get(_norm(title))
 
 
-def _save(site: Site, campaigns: list[dict]) -> tuple[int, int]:
-    """Upsert the site's campaigns, mark vanished ones "gone", alert strong new ones."""
+def _save(site: Site, campaigns: list[dict]) -> tuple[int, list[int]]:
+    """Upsert the site's campaigns, mark vanished ones "gone". Returns (new count, ids to alert)."""
     settings = get_settings()
     now = datetime.now(UTC)
-    new = alerted = 0
+    new = 0
     to_alert: list[Campaign] = []
     with session_scope() as s:
         existing = {c.key: c for c in s.scalars(select(Campaign).where(Campaign.site == site.key)).all()}
@@ -267,17 +270,50 @@ def _save(site: Site, campaigns: list[dict]) -> tuple[int, int]:
             if key not in seen and row.status != "gone":
                 row.status = "gone"
         s.flush()
-        texts = [(msg.campaign(site.name, site.fee, r), r.id) for r in to_alert]
-    for text, cid in texts[:5]:  # never flood the phone: at most 5 per site per scan
-        # Tap to read the campaign's rules, or to join it (handled by notify/review_bot.py)
+        return new, [r.id for r in to_alert]
+
+
+def _send_alerts(alerts: list[tuple[Site, int]]) -> int:
+    """
+    One Telegram alert per strong new campaign: a picture card (banner + creator picture + pay chips),
+    the details as caption, and buttons: Read rules · Join · Open on the site. At most 5 per site per scan.
+    """
+    from samclips.services import avatars
+    from samclips.services.notify.cards import campaign_card
+    from samclips.services.notify.telegram import notify_photo
+    from samclips.services.scout import pictures
+
+    per_site: dict[str, list[int]] = {}
+    for site, cid in alerts:
+        per_site.setdefault(site.key, []).append(cid)
+    sent = 0
+    for site, cid in alerts:
+        if cid not in per_site[site.key][:5]:  # never flood the phone
+            continue
+        with session_scope() as s:
+            row = s.get(Campaign, cid)
+            s.expunge(row)
+        text = msg.campaign(site.name, site.fee, row)
+        # Rules / Join are handled by notify/review_bot.py; the link button opens the campaign on the site
         buttons = [
             [{"text": "📋 Read rules", "callback_data": f"cb:{cid}"}, {"text": "✅ Join", "callback_data": f"cj:{cid}"}]
         ]
-        if notify(text, buttons=buttons):
-            alerted += 1
-    if len(texts) > 5:
-        notify(msg.campaigns_more(len(texts) - 5, site.name))
-    return new, alerted
+        if (row.url or "").startswith("http"):
+            buttons.append([{"text": f"🌐 Open on {site.name}", "url": row.url}])
+        try:
+            banner = pictures._saved(row.image_url) if row.image_url else None
+            avatar = avatars.file_for(row.creator_slug) if row.creator_slug else None
+            card = campaign_card(row, site.name, banner, avatar)
+            ok = notify_photo(card, text, buttons=buttons)
+            card.unlink(missing_ok=True)
+        except Exception as exc:  # drawing failed → plain text alert rather than none
+            log.warning("Campaign card failed (%s), sending text", exc)
+            ok = notify(text, buttons=buttons)
+        sent += ok
+    for key, ids in per_site.items():
+        if len(ids) > 5:
+            notify(msg.campaigns_more(len(ids) - 5, next(x.name for x in SITES if x.key == key)))
+    return sent
 
 
 def _touch(site: Site) -> None:

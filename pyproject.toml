@@ -11,6 +11,8 @@ description = "Local, always-on clipping automation (Phase 1: Clip Factory)"
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
 dependencies = [
+    # Picture cards for Telegram alerts (campaign banner + creator picture)
+    "pillow>=11.0",
     # Web API + server for the dashboard / review page
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",

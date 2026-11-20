@@ -217,29 +217,35 @@ def scout_logged_out(site: str) -> str:
 
 
 def campaign(site_name: str, fee: float, c: Any) -> str:
-    """A strong new campaign found by Campaign Scout (`c` = Campaign row)."""
+    """A strong new campaign found by Campaign Scout (`c` = Campaign row). Sent as the caption of its card."""
     if c.pay_model == "pool" and c.pool_usd:
-        pay = f"{_money(c.pool_usd)} pool"
+        pay = f"{_money(c.pool_usd)} pool, split by views"
     elif c.rate_per_1k:
-        pay = f"{_money(c.rate_per_1k)} per 1K views"
+        # what 100K views would pay after the site's fee — the number that matters
+        pay = f"{_money(c.rate_per_1k)} per 1K views → 100K views ≈ {_money(c.rate_per_1k * 100 * (1 - fee))}"
     else:
         pay = "see campaign page"
     left = ""
     if c.budget_usd:
-        left = f"{_money(max(0.0, c.budget_usd - (c.spent_usd or 0)))} of {_money(c.budget_usd)} left"
+        remaining = max(0.0, c.budget_usd - (c.spent_usd or 0))
+        left = f"{_money(remaining)} of {_money(c.budget_usd)} left ({remaining / c.budget_usd:.0%})"
     who = " · ".join(x for x in (c.creator, c.organizer) if x)
+    kind = {"clipping": "Clipping", "logo": "Logo / brand", "music": "Music", "ugc": "UGC"}.get(c.kind, "Other")
     return build(
         "🎯",
-        f"New campaign · score {c.score:.0f}",
+        f"New campaign · fit {c.score:.0f}/100",
         headline=c.title[:120],
         facts=[
             ("💰", pay),
             ("📊", left),
             ("👤", who),
+            ("🎬", kind),
+            ("📱", ", ".join(c.platforms or [])),
             ("🌐", f"{site_name} · {f'{fee:.0%} fee' if fee else 'no fee'}"),
-            ("🕒", f"posted {c.age_text} ago" if c.age_text else None),
+            ("🕒", f"launched {c.age_text} ago" if c.age_text else None),
         ],
-        link=("Open campaign", c.url or ""),
+        sections=[("✨ Why it fits", [c.score_why] if c.score_why else [])],
+        note="Tap Read rules and I'll send the Do / Don't list.",
     )
 
 

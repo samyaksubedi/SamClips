@@ -13,6 +13,7 @@ Messages are Telegram HTML built by notify/messages.py (one layout for every ale
 """
 
 import html
+import json
 import logging
 import re
 import time
@@ -80,18 +81,21 @@ def save_to_env(name: str, value: str) -> None:
     get_settings.cache_clear()  # reload settings with the new value
 
 
-def notify_photo(photo, caption: str) -> bool:  # noqa: ANN001 - Path
-    """Send a screenshot with an HTML caption (dry-run previews, failures). Never raises."""
+def notify_photo(photo, caption: str, buttons: list | None = None) -> bool:  # noqa: ANN001 - Path
+    """Send a picture with an HTML caption (+ optional tap buttons, like `notify`). Never raises."""
     settings = get_settings()
     if not settings.telegram_bot_token or not settings.telegram_chat_id:
         log.info("[photo alert, Telegram not set up] %s", caption)
         return False
     try:
+        data = {"chat_id": settings.telegram_chat_id, "caption": caption[:1024], "parse_mode": "HTML"}
+        if buttons:  # multipart form → the keyboard goes as a JSON string
+            data["reply_markup"] = json.dumps({"inline_keyboard": buttons})
         with open(photo, "rb") as fh:
             resp = httpx.post(
                 _API.format(token=settings.telegram_bot_token, method="sendPhoto"),
-                data={"chat_id": settings.telegram_chat_id, "caption": caption[:1024], "parse_mode": "HTML"},
-                files={"photo": ("screenshot.png", fh, "image/png")},
+                data=data,
+                files={"photo": ("picture.png", fh, "image/png")},
                 timeout=60,
             )
         resp.raise_for_status()
