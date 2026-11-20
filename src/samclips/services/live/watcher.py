@@ -148,12 +148,31 @@ class Watcher:
         """
         with session_scope() as s:
             stale = s.scalars(select(LiveSession).where(LiveSession.status == "recording")).all()
+            stale_folders = [Path(sess.folder) for sess in stale]
             for sess in stale:
                 sess.status, sess.ended_at = "ended", sess.ended_at or datetime.now(UTC)
             for row in s.scalars(select(LiveChannel).where(LiveChannel.status != "idle")).all():
                 row.status, row.last_checked = "idle", None
+            # Raw pieces of sessions that ended over 2 days ago (kept a while for `live replay` /
+            # `live to-source`); clips and full videos made from them stay
+            old_cutoff = datetime.now(UTC) - timedelta(days=2)
+            old_folders = [
+                Path(x.folder)
+                for x in s.scalars(select(LiveSession).where(LiveSession.status == "ended")).all()
+                if x.ended_at and x.ended_at.replace(tzinfo=UTC) < old_cutoff
+            ]
         if stale:
             log.warning("Closed %d session(s) left open by a crash", len(stale))
+        if not self.settings.live_keep_recordings:
+            # A crashed session's raw pieces are deleted like a normal stream end (was a disk leak:
+            # ~7 GB left behind by restarts on 2026-11-20)
+            freed = 0
+            for folder in stale_folders + old_folders:
+                for seg in folder.glob("seg_*.ts"):
+                    freed += seg.stat().st_size
+                    seg.unlink(missing_ok=True)
+            if freed:
+                log.info("Freed %.1f GB of raw recording pieces", freed / 1e9)
 
     def stop(self) -> None:
         """Ask the loop to stop."""

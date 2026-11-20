@@ -744,3 +744,24 @@ def live_discover(query: str = typer.Option("gta 6", "--query", help="What to se
             "yes" if st.watching else "-", st.title[:50],
         )  # fmt: skip
     console.print(table)
+
+
+@live_app.command("replay")
+def live_replay(
+    session: int = typer.Argument(..., help="Recording session number (see `samclips live list`)"),
+    chat_ratio: float = typer.Option(None, "--chat-ratio", help="Try another chat threshold (default 3.0)"),
+    audio_density: float = typer.Option(None, "--audio-density", help="Try another audio threshold (default 0.6)"),
+) -> None:
+    """Test the live detectors on a saved recording vs Claude's full-video picks (`live to-source` first)."""
+    from samclips.services.live.replay import replay
+
+    r = replay(session, chat_ratio=chat_ratio, audio_density=audio_density)
+    console.print(f"Recording #{r['session']}: {r['minutes']} min, {r['chat_messages']:,} chat messages, "
+                  f"{r['reference_good_moments']} good reference moments")  # fmt: skip
+    table = Table(title="Detectors vs Claude's full-video picks")
+    for col in ("Detector", "Cuts", "Per hour", "Good moments caught", "Cuts with a good moment"):
+        table.add_column(col)
+    for name in ("chat", "audio", "chat_or_audio"):
+        st = r[name]
+        table.add_row(name.replace("_", " "), str(st["cuts"]), str(st["per_hour"]), st["caught"], st["hit_rate"])
+    console.print(table)
