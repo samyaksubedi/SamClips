@@ -80,3 +80,17 @@ def test_chat_between_converts_to_clip_time(tmp_path: Path) -> None:
     msgs = rec.chat_between(t0 + 10, t0 + 60)
     assert [(m.text, m.t) for m in msgs] == [("m20", 10.0)]
     assert json.loads(lines[0])["m"] == "m5"
+
+
+def test_video_links_are_recognised_as_videos_not_channels() -> None:
+    """watch?v= / youtu.be / live/ID links go through the channel lookup, channel links don't."""
+    from samclips.services.live.platforms import _YT_VIDEO
+
+    for url in (
+        "https://www.youtube.com/watch?v=hwSg39yIBGU",
+        "https://youtu.be/hwSg39yIBGU",
+        "https://www.youtube.com/live/hwSg39yIBGU",
+    ):
+        assert _YT_VIDEO.search(url)
+    for url in ("https://www.youtube.com/@IShowSpeed", "https://www.youtube.com/@IShowSpeed/live"):
+        assert not _YT_VIDEO.search(url)

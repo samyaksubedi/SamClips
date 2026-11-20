@@ -42,6 +42,7 @@ def parse_channel(text: str) -> Channel:
         https://www.twitch.tv/kaicenat · twitch:kaicenat
         https://www.youtube.com/@IShowSpeed · youtube:@IShowSpeed · https://youtube.com/@x/live
         https://kick.com/adinross · kick:adinross
+        https://www.youtube.com/watch?v=ID (a video/live link → its channel, one request)
     """
     text = text.strip()
     # Short forms "twitch:name" / "kick:name" / "youtube:@handle"
@@ -58,11 +59,37 @@ def parse_channel(text: str) -> Channel:
     if "kick.com/" in text:
         handle = text.split("kick.com/")[1].split("/")[0].split("?")[0]
         return Channel("kick", handle.lower(), f"https://kick.com/{handle.lower()}")
+    # A video / live link (watch?v=…, youtu.be/…, /live/ID, /shorts/ID) → find its channel
+    if _YT_VIDEO.search(text):
+        return _channel_of_video(text)
     if "youtube.com/" in text:
         path = text.split("youtube.com/")[1].split("?")[0].rstrip("/")
         path = path.removesuffix("/live").removesuffix("/streams")
         return Channel("youtube", path, f"https://www.youtube.com/{path}")
     raise ValueError(f"Unrecognised channel: {text!r} (use a Twitch/YouTube/Kick channel URL)")
+
+
+# YouTube links that point at ONE video, not a channel
+_YT_VIDEO = re.compile(r"(youtube\.com/(watch\?|live/[\w-]{6,}|shorts/)|youtu\.be/)", re.I)
+
+
+def _channel_of_video(url: str) -> Channel:
+    """
+    The channel a YouTube video/live link belongs to (one yt-dlp request).
+    We watch CHANNELS, so the next stream is caught too and layouts are cached per channel.
+    """
+    from yt_dlp import YoutubeDL
+
+    opts = {"quiet": True, "no_warnings": True, "logger": _Quiet(), "skip_download": True}
+    opts["js_runtimes"] = {"node": {}, "deno": {}}
+    with YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=False, process=False)
+    handle = info.get("uploader_id") or ""  # e.g. "@IShowSpeed"
+    if not handle.startswith("@"):
+        handle = f"channel/{info['channel_id']}" if info.get("channel_id") else ""
+    if not handle:
+        raise ValueError(f"Could not find the channel of {url!r}")
+    return Channel("youtube", handle, f"https://www.youtube.com/{handle}")
 
 
 @dataclass
