@@ -540,24 +540,38 @@ one-line reason (funny / shocking / emotional / big reaction), 5-word hook, stro
 returns a ranked timestamp list. Gemini watches the **video frames**, which our transcript + audio flow
 can't fully see (e.g. a plane crash or an alligator with nobody talking).
 
-How it would fit (does NOT replace our flow; adds candidates):
-1. VOD added in the dashboard → (if enabled) a Playwright job opens the video in the user's own
-   logged-in **Brave profile** (persistent context, same as Phase 6 posting), clicks **Ask**, pastes the
-   prompt, waits for the answer, copies the text.
-2. Parse lines like `(0:16:15 - 0:17:00): Shocking - … Hook: …` → candidate moments tagged
-   `source = gemini`.
-3. Merge with our own candidates → Claude judge ranks everything together (Gemini picks get a
-   "GEMINI PICK" tag in the transcript so Claude can weigh visual moments) → normal render.
-4. Dashboard shows which clips came from Gemini → after some weeks we see if they perform.
+Decision (user, 2026-11-20): use the YouTube **Ask** button itself via Playwright (no separate
+Gemini API). Does NOT replace our flow; adds candidates.
 
-Limits / risks:
-- Only for videos already on YouTube (not our own live recordings, not Drive files).
-- "Ask" isn't on every video / account / country; the feature and its UI change → selectors in a
-  config + Claude self-heal, graceful skip when the button is missing.
-- Uses the user's logged-in account: low volume (a few videos per day, human pace), one profile,
-  never in parallel; it's automation of a logged-in UI → account-flag risk, keep it opt-in.
-- Timestamps can be off by a few seconds → our silence/sentence snapping still trims each clip.
-- Build after Phase 6's Playwright/Brave-profile base exists (same browser layer).
+```
+VOD link added (YouTube)
+   ├─► normal flow (transcript + audio + chat) ───────────────────┐
+   └─► gemini_ask job (Playwright, SamClips Brave profile)         │
+         1. open the video, let it load + play a few seconds       │
+         2. click "Ask", wait                                       │
+         3. type the prompt at typing speed, send                   │
+         4. wait until the answer stops growing, copy the text      │
+         5. close the tab                                           │
+              ▼                                                     │
+        Claude turns the text into JSON (start, end, type,          │
+        reason, hook) — checked against video length                │
+              ▼                                                     ▼
+          "GEMINI PICK" candidates ─────────► Claude judge ranks everything → render
+```
+
+| Piece | How |
+|---|---|
+| Browser | Playwright `launch_persistent_context` on a dedicated **SamClips Brave profile** (user logs in to YouTube once; the everyday Brave profile can't be shared while Brave is open — profile lock). Same browser layer as Phase 6 posting. |
+| Human pace | random waits, human typing speed, video plays briefly first, ~1 min between videos. Normal automation only — no fingerprint/stealth tricks. |
+| Limits | max ~10 videos/day (`GEMINI_ASK_PER_DAY`), one at a time, YouTube VODs only, opt-in per video or by default (setting). |
+| Prompt | "Find the 10 moments in this video most likely to go viral as a 30–60 s short. For each: start–end timestamp, one-line reason (funny / shocking / emotional / big reaction), 5-word hook. Strongest first." (+ creator playbook hints) |
+| Parsing | Claude `ask_json` → [{start, end, type, reason, hook}]; drop out-of-range times; our sentence/silence snapping trims each clip. |
+| Merge | picks saved as moments `picked_by = "gemini"`; shown to the judge as "GEMINI PICK (visual)" so visual moments (plane crash, alligator, nobody talking) can win. |
+| Failure | Ask button missing / UI changed → skip (normal flow still runs), screenshot + error saved; selectors in one config file (+ Claude self-heal later). |
+| Dashboard | "Gemini pick" badge; later: compare Gemini vs own picks (approval rate, views). |
+
+Risks: automating a logged-in UI is against YouTube's terms → small account-flag risk on the
+SamClips profile's account; kept low by volume/pace limits. Ask isn't on every video/account/country.
 
 ### Phase 2 breakdown
 | Step | Solves | Approach |
