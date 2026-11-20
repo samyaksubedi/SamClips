@@ -214,10 +214,11 @@ def handle_press(cq: dict) -> None:
     parts = (cq.get("data") or "").split(":")
     action, clip_id = parts[0], int(parts[1])
     # Campaign buttons (Campaign Scout alerts): read rules / join → worker jobs (hub browser)
-    if action in ("cb", "cj"):
+    if action in ("cb", "cj", "cc"):
         from samclips.core.jobs import enqueue
 
-        enqueue("campaign_brief" if action == "cb" else "campaign_join", {"campaign_id": clip_id}, priority=15)
+        job = {"cb": "campaign_brief", "cj": "campaign_join", "cc": "campaign_clips"}[action]
+        enqueue(job, {"campaign_id": clip_id}, priority=15)
         if action == "cj":  # one tap is enough: remove the buttons so it isn't joined twice
             _call(
                 "editMessageReplyMarkup",
@@ -227,7 +228,11 @@ def handle_press(cq: dict) -> None:
                     "reply_markup": {"inline_keyboard": []},
                 },
             )
-        toast = "Reading the rules… (1–2 min)" if action == "cb" else "Joining… the rules come next"
+        toast = {
+            "cb": "Reading the rules… (1–2 min)",
+            "cj": "Joining… the rules come next",
+            "cc": "Getting the footage… clips follow",
+        }[action]
         _call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": toast})
         return
     info = _clip_info(clip_id)

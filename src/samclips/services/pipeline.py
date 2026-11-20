@@ -380,18 +380,32 @@ def process_source(source_id: int) -> list[int]:
             info.duration, settings.clips_every_min, settings.clips_min, settings.clips_max
         )
         log.info("Source #%d: %.0f min video → rendering up to %d clips", source_id, info.duration / 60, target)
+        # Made for a campaign? → its rules steer the moment picking, clip length and post text
+        from samclips.services.scout import campaign_clips
+
+        brief = campaign_clips.brief_for_source(load_options(source_id))
+        min_sec = template.clip_min_sec or settings.clip_min_sec
+        max_sec = template.clip_max_sec or settings.clip_max_sec
+        playbook = _playbook_for(source_id)
+        if brief:
+            min_sec, max_sec = campaign_clips.clip_length(brief, min_sec, max_sec)
+            playbook = "\n\n".join(x for x in (campaign_clips.rules_block(brief), playbook) if x)
         picks = moments.find_moments(
             transcript,
             title=title or video.stem,
             count=target,
-            min_sec=template.clip_min_sec or settings.clip_min_sec,
-            max_sec=template.clip_max_sec or settings.clip_max_sec,
-            playbook=_playbook_for(source_id),
+            min_sec=min_sec,
+            max_sec=max_sec,
+            playbook=playbook,
             judge_model=settings.claude_judge_model,
             hype=_hype_for(source_id, video),
             chat=_chat_spikes_for(source_id),
             extra=_gemini_for(source_id, url, info.duration),
         )
+        if brief:
+            name = load_options(source_id).get("creator_name")
+            for p in picks:
+                campaign_clips.apply_to_pick(p, brief, name)
         # Nothing clip-worthy (e.g. gameplay with almost no talking) is a normal result, not an
         # error: finish as "skipped" so the job isn't retried (retries would just re-ask Claude)
         options = load_options(source_id)

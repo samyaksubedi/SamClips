@@ -82,10 +82,29 @@ def read_brief(campaign_id: int, notify_user: bool = True) -> dict:
         title, joined = c.title, c.joined_at is not None
     log.info("Brief read for campaign #%d (%s)", campaign_id, title)
     if notify_user:
-        notify(
-            messages.campaign_brief(campaign_id, title, BY_KEY[site].name if site in BY_KEY else site, brief, joined)
-        )
+        site_name = BY_KEY[site].name if site in BY_KEY else site
+        # Next steps right under the rules: make clips from the footage (+ join if not yet)
+        buttons = [[{"text": "🎬 Make clips", "callback_data": f"cc:{campaign_id}"}]]
+        if not joined:
+            buttons[0].append({"text": "✅ Join", "callback_data": f"cj:{campaign_id}"})
+        notify(messages.campaign_brief(campaign_id, title, site_name, brief, joined), buttons=buttons)
     return brief
+
+
+@job_handler("campaign_clips")
+def clips_job(payload: dict) -> None:
+    """Make clips for a campaign from its footage links (Telegram 'Make clips' button / dashboard)."""
+    from samclips.services.scout import campaign_clips
+
+    sids = campaign_clips.start(int(payload["campaign_id"]), videos=int(payload.get("videos", 2)))
+    notify(
+        messages.build(
+            "🎬",
+            "Making clips for the campaign",
+            facts=[("📥", f"{len(sids)} video(s) queued")],
+            note="Previews arrive here as the clips are ready.",
+        )
+    )
 
 
 def join(campaign_id: int) -> bool:

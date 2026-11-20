@@ -716,3 +716,15 @@ def av_shift(
     for cid in clip_ids:
         pipeline.rerender_clip(cid)
         console.print(f"  clip #{cid} re-rendered")
+
+
+@scout_app.command("clip")
+def scout_clip(
+    campaign_id: int = typer.Argument(..., help="Campaign number (its rules must be read first)"),
+    videos: int = typer.Option(2, "--videos", help="How many of the newest footage videos to clip"),
+) -> None:
+    """Make clips for a campaign: newest footage from its rules' links, clipped to its rules."""
+    from samclips.services.scout import campaign_clips
+
+    for sid in campaign_clips.start(campaign_id, videos=videos):
+        console.print(f"[green]Queued video #{sid}[/] for campaign #{campaign_id} (run `samclips worker`).")
