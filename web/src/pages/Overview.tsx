@@ -1,69 +1,139 @@
-// pages/Overview.tsx — the home screen.
-//   hero number: clips waiting for review (the one thing to act on)
-//   stat tiles:  approved, videos processing, Claude calls today, disk free
-//   charts:      clips made per day · Claude calls per day (separate charts — never two axes)
-//                screen time per layout (segmented bar)
-//   recent videos with their pipeline status
-import { ArrowRight, Bot, CheckCircle2, HardDrive, Loader2 } from 'lucide-react'
+// pages/Overview.tsx — Home: greeting, "Finish setting up" checklist (from the app's real state),
+// tinted stat tiles, then activity (clips per day, Claude calls, layouts) and recent videos.
+import { ArrowRight, Check, CheckCircle2, Clapperboard, Copy, Eye, Send, Video } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { Link } from 'react-router'
+import { toast } from 'sonner'
 import { AddVideoDialog } from '@/components/AddVideoDialog'
 import { ColumnChart } from '@/components/charts/ColumnChart'
 import { SegmentedBar } from '@/components/charts/SegmentedBar'
-import { StatTile } from '@/components/StatTile'
 import { StatusBadge } from '@/components/StatusBadge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
-import { useDaily, useLayouts, useOverview, useSources } from '@/hooks/queries'
+import { useDaily, useLayouts, useOverview, useSetup, useSources } from '@/hooks/queries'
+import type { SetupStep } from '@/lib/api'
 import { ago, compact } from '@/lib/format'
+import { cn } from '@/lib/utils'
+
+/** "Good morning / afternoon / evening" by the viewer's clock */
+function greeting() {
+  const h = new Date().getHours()
+  return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'
+}
+
+/** White rounded panel (the page's building block) */
+function Panel({ title, description, children, className }: { title?: string; description?: string; children: ReactNode; className?: string }) {
+  return (
+    <section className={cn('bg-card rounded-2xl border p-5', className)}>
+      {title && (
+        <div className="mb-4">
+          <h2 className="text-[15px] font-semibold">{title}</h2>
+          {description && <p className="text-muted-foreground text-sm">{description}</p>}
+        </div>
+      )}
+      {children}
+    </section>
+  )
+}
+
+/** One checklist row: round state icon, label + hint, and its action (a link or a command to copy) */
+function StepRow({ step }: { step: SetupStep }) {
+  const isPage = step.action.startsWith('/')
+  return (
+    <div className="flex items-center gap-4 py-3">
+      <div
+        className={cn(
+          'grid size-10 shrink-0 place-items-center rounded-full',
+          step.done ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground',
+        )}
+      >
+        {step.done ? <Check className="size-5" /> : <span className="size-2 rounded-full bg-current" />}
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className={cn('font-medium', step.done && 'text-muted-foreground')}>{step.label}</p>
+        <p className="text-muted-foreground text-sm">{step.done ? "You're all set!" : step.hint}</p>
+      </div>
+      {!step.done &&
+        (isPage ? (
+          <Button asChild variant="secondary" size="sm" className="rounded-full">
+            <Link to={step.action}>Open</Link>
+          </Button>
+        ) : (
+          <Button
+            variant="secondary"
+            size="sm"
+            className="max-w-[260px] rounded-full"
+            title={step.action}
+            onClick={() => {
+              navigator.clipboard.writeText(step.action.replace(/^samclips/, 'uv run samclips'))
+              toast.success('Copied — paste it in your terminal')
+            }}
+          >
+            <Copy /> <span className="truncate">{step.action.startsWith('samclips') ? 'Copy command' : step.action}</span>
+          </Button>
+        ))}
+    </div>
+  )
+}
+
+/** Stat tile: tinted icon square + big number + label */
+function Tile({ icon, tint, value, label, to }: { icon: ReactNode; tint: string; value: ReactNode; label: string; to?: string }) {
+  const body = (
+    <div className="bg-card hover:border-foreground/15 flex items-center gap-3 rounded-2xl border p-3 transition-colors">
+      <div className={cn('grid size-12 shrink-0 place-items-center rounded-xl', tint)}>{icon}</div>
+      <div className="min-w-0">
+        <div className="text-lg font-semibold tabular-nums">{value}</div>
+        <div className="text-muted-foreground text-sm">{label}</div>
+      </div>
+    </div>
+  )
+  return to ? <Link to={to}>{body}</Link> : body
+}
 
 export function OverviewPage() {
-  const overview = useOverview()
+  const { data: o } = useOverview()
+  const { data: steps } = useSetup()
   const daily = useDaily(14)
   const layouts = useLayouts()
   const sources = useSources()
-  const o = overview.data
+  const open = (steps ?? []).filter((s) => !s.done).length
 
   return (
-    <div className="mx-auto grid max-w-7xl gap-4">
-      {/* Page actions */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-muted-foreground text-sm">Everything SamClips is doing, at a glance.</p>
+    <div className="mx-auto grid max-w-5xl gap-5">
+      {/* Greeting */}
+      <div className="flex flex-wrap items-end justify-between gap-3 pt-4">
+        <div>
+          <h1 className="text-3xl font-semibold tracking-tight">{greeting()}, Samyak</h1>
+          <p className="text-muted-foreground mt-1">Pick up where you left off.</p>
+        </div>
         <AddVideoDialog />
       </div>
 
-      {/* Figures: one hero number + four tiles */}
-      {o ? (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-          <StatTile
-            hero
-            className="sm:col-span-2 lg:col-span-1 lg:row-span-1"
-            label="Waiting for review"
-            value={compact(o.pending_review)}
-            hint={
-              <Link to="/review" className="inline-flex items-center gap-1 underline-offset-4 hover:underline">
-                Open review queue <ArrowRight className="size-3" />
-              </Link>
-            }
-          />
-          <StatTile icon={<CheckCircle2 className="size-4" />} label="Approved clips" value={compact(o.approved)} hint={`${o.rejected} rejected`} />
-          <StatTile
-            icon={<Loader2 className={`size-4 ${o.videos_processing ? 'animate-spin' : ''}`} />}
-            label="Videos processing"
-            value={o.videos_processing}
-            hint={`${o.jobs_waiting} jobs in queue`}
-          />
-          <StatTile icon={<Bot className="size-4" />} label="Claude calls today" value={o.claude_calls_today} hint={`≈ $${o.claude_cost_today} API-equivalent`} />
-          <StatTile icon={<HardDrive className="size-4" />} label="Disk free" value={`${o.disk_free_gb} GB`} hint={`of ${o.disk_total_gb} GB`} />
-        </div>
-      ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-          {Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="h-32" />)}
-        </div>
+      {/* Finish setting up (hidden once everything is done) */}
+      {steps && open > 0 && (
+        <Panel title="Finish setting up" description={`${steps.length - open} of ${steps.length} done — a few steps to get posting and earning.`}>
+          <div className="divide-y">{steps.map((s) => <StepRow key={s.key} step={s} />)}</div>
+        </Panel>
       )}
 
-      {/* Charts: one measure per chart */}
-      <div className="grid gap-4 lg:grid-cols-2">
+      {/* Numbers */}
+      <Panel title="Your clips" description={o ? `${compact(o.pending_review)} waiting for review` : undefined}>
+        {o ? (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Tile to="/review" icon={<Clapperboard className="size-5" />} tint="bg-tint-orange text-tint-orange-fg" value={compact(o.pending_review)} label="To review" />
+            <Tile icon={<CheckCircle2 className="size-5" />} tint="bg-tint-green text-tint-green-fg" value={compact(o.approved)} label="Approved" />
+            <Tile to="/posting" icon={<Send className="size-5" />} tint="bg-tint-blue text-tint-blue-fg" value={compact(o.posted_total)} label="Posted" />
+            <Tile to="/videos" icon={<Video className="size-5" />} tint="bg-tint-purple text-tint-purple-fg" value={o.videos_processing} label="Videos processing" />
+          </div>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-[74px] rounded-2xl" />)}
+          </div>
+        )}
+      </Panel>
+
+      {/* Activity */}
+      <div className="grid gap-5 lg:grid-cols-2">
         <ColumnChart
           title="Clips made per day"
           description="Last 14 days"
@@ -73,29 +143,24 @@ export function OverviewPage() {
         />
         <ColumnChart
           title="Claude calls per day"
-          description="Last 14 days · moment picking, facecam checks, indexing"
+          description={o ? `Last 14 days · ${o.claude_calls_today} today` : 'Last 14 days'}
           valueName="Calls"
           data={(daily.data ?? []).map((d) => ({ day: d.day, value: d.claude_calls }))}
           refreshing={daily.isFetching && !daily.isLoading}
         />
       </div>
-
       <SegmentedBar
         title="Screen time per layout"
-        description="Across all rendered clips — how the smart cropping framed them"
+        description="How the smart cropping framed the clips"
         parts={(layouts.data ?? []).map((l) => ({ key: l.layout, value: l.seconds }))}
         refreshing={layouts.isFetching && !layouts.isLoading}
       />
 
       {/* Recent videos */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Recent videos</CardTitle>
-          <CardDescription>Latest sources and where they are in the pipeline</CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-1">
+      <Panel title="Recent videos" description="Latest sources and where they are in the pipeline">
+        <div className="grid gap-1">
           {(sources.data ?? []).slice(0, 6).map((s) => (
-            <div key={s.id} className="flex items-center justify-between gap-3 rounded-md px-2 py-2 hover:bg-muted/50">
+            <div key={s.id} className="hover:bg-muted/60 flex items-center justify-between gap-3 rounded-xl px-3 py-2.5">
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium">{s.title}</p>
                 <p className="text-muted-foreground text-xs">
@@ -105,14 +170,18 @@ export function OverviewPage() {
               <StatusBadge status={s.status} />
             </div>
           ))}
-          {sources.data?.length === 0 && <p className="text-muted-foreground text-sm">No videos yet — add one with “Make clips”.</p>}
-          <Button variant="ghost" size="sm" asChild className="justify-self-start">
+          {sources.data?.length === 0 && (
+            <div className="text-muted-foreground flex flex-col items-center gap-2 py-6 text-sm">
+              <Eye className="size-5" /> No videos yet — add one with “Make clips”.
+            </div>
+          )}
+          <Button variant="ghost" size="sm" asChild className="justify-self-start rounded-full">
             <Link to="/videos">
               All videos <ArrowRight />
             </Link>
           </Button>
-        </CardContent>
-      </Card>
+        </div>
+      </Panel>
     </div>
   )
 }

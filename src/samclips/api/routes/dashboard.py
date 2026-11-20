@@ -18,6 +18,7 @@ Routes stay thin: they read the DB / files and call services; no business logic 
 
 import json
 import shutil
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from samclips import paths
+from samclips.config import get_settings
 from samclips.core import ffmpeg
 from samclips.core.db import session_scope
 from samclips.core.models import ClaudeCall, Clip, Job, Moment, Source
@@ -91,6 +93,18 @@ def overview() -> dict:
         # Claude usage today (calls + equivalent API cost reported by Claude Code)
         calls_today = s.scalar(select(func.count()).select_from(ClaudeCall).where(ClaudeCall.created_at >= today)) or 0
         cost_today = s.scalar(select(func.sum(ClaudeCall.cost_usd)).where(ClaudeCall.created_at >= today)) or 0.0
+        from samclips.core.models import LiveSession, Post
+
+        # Only sessions whose newest video piece was written in the last 2 minutes are really recording
+        # (a killed watcher leaves sessions marked "recording" until its next start)
+        folders = [
+            Path(f) for f in s.scalars(select(LiveSession.folder).where(LiveSession.status == "recording")).all()
+        ]
+        recording = sum(
+            1 for f in folders
+            if any(time.time() - seg.stat().st_mtime < 120 for seg in f.glob("seg_*.ts"))
+        )  # fmt: skip
+        posted = s.scalar(select(func.count(Post.id)).where(Post.status == "posted")) or 0
     disk = shutil.disk_usage(paths.data_dir())
     return {
         "pending_review": by_status.get("pending_review", 0),
@@ -104,7 +118,48 @@ def overview() -> dict:
         "claude_cost_today": round(float(cost_today), 2),
         "disk_free_gb": round(disk.free / 1e9, 1),
         "disk_total_gb": round(disk.total / 1e9, 1),
+        # Sidebar status card
+        "dry_run": get_settings().posting_dry_run,
+        "recording": recording,
+        "posted_total": posted,
     }
+
+
+@router.get("/setup")
+def setup_steps() -> list[dict]:
+    """
+    The Home page's "Finish setting up" checklist, from the real state of the app:
+    Telegram, a channel with accounts, YouTube API, logged-in bot browsers, clipping sites, a joined
+    campaign, real posting. Each step: key, label, hint, done, action (where to go / what to run).
+    """
+    from samclips.core.models import Account, Campaign, Channel
+    from samclips.services.posting import youtube
+
+    settings = get_settings()
+    with session_scope() as s:
+        channel = s.scalars(select(Channel)).first()
+        accounts = s.scalars(select(Account)).all() if channel else []
+        joined = s.scalar(select(func.count(Campaign.id)).where(Campaign.joined_at.is_not(None))) or 0
+    slug = channel.slug if channel else None
+    browser = lambda name: (paths.browser_dir(name) / "Default").exists()  # noqa: E731 - logged in once
+    platforms = {a.platform for a in accounts}
+    return [
+        {"key": "telegram", "label": "Connect Telegram", "hint": "Alerts + clip previews on the phone",
+         "done": bool(settings.telegram_bot_token and settings.telegram_chat_id), "action": "samclips telegram setup"},
+        {"key": "channel", "label": "Create your channel", "hint": "Your clip accounts (YT, IG, TikTok)",
+         "done": bool(channel and accounts), "action": "/posting"},
+        {"key": "youtube", "label": "Connect the YouTube API", "hint": "Uploads Shorts through the official API",
+         "done": bool(slug and "youtube" in platforms and youtube._token_file(slug).exists()),
+         "action": f"samclips youtube connect {slug or '<channel>'}"},
+        {"key": "browser", "label": "Log in to Instagram (channel browser)", "hint": "Posts Reels from instagram.com",
+         "done": bool(slug and browser(slug)), "action": f"samclips browser login {slug or '<channel>'}"},
+        {"key": "hub", "label": "Log in to your clipping sites", "hint": "Scout + auto-submit use the hub browser",
+         "done": browser("hub"), "action": "samclips browser login hub"},
+        {"key": "join", "label": "Join your first campaign", "hint": "Tap Join on a campaign (needed for auto-submit)",
+         "done": joined > 0, "action": "/campaigns"},
+        {"key": "live", "label": "Turn on real posting", "hint": "Dry run fills everything in but never publishes",
+         "done": not settings.posting_dry_run, "action": "SAMCLIPS_POSTING_DRY_RUN=false in .env"},
+    ]  # fmt: skip
 
 
 @router.get("/stats/daily")

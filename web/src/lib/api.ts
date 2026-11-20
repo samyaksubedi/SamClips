@@ -15,7 +15,15 @@ export type Overview = {
   claude_cost_today: number
   disk_free_gb: number
   disk_total_gb: number
+  /** posting still in dry-run mode (nothing is published) */
+  dry_run: boolean
+  /** live streams being recorded now */
+  recording: number
+  posted_total: number
 }
+
+/** One step of Home's "Finish setting up" checklist */
+export type SetupStep = { key: string; label: string; hint: string; done: boolean; action: string }
 
 export type DailyStat = { day: string; clips: number; claude_calls: number }
 export type LayoutStat = { layout: string; seconds: number }
@@ -263,6 +271,7 @@ const post = <T>(path: string, body?: unknown) =>
 
 export const api = {
   overview: () => request<Overview>('/api/overview'),
+  setup: () => request<SetupStep[]>('/api/setup'),
   daily: (days = 14) => request<DailyStat[]>(`/api/stats/daily?days=${days}`),
   layouts: () => request<LayoutStat[]>('/api/stats/layouts'),
   sources: () => request<Source[]>('/api/sources'),

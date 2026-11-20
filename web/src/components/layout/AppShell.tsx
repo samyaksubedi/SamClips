@@ -1,17 +1,31 @@
 // components/layout/AppShell.tsx — the frame around every page:
-// collapsible sidebar (navigation + live counts), top bar (page title, theme switch), content area.
-import { CalendarClock, Clapperboard, LayoutDashboard, ListChecks, Moon, Palette, Radio, Sun, Target, Users, Video } from 'lucide-react'
+// light sidebar grouped like "Clips / Grow / System" (active item = grey pill, live counts),
+// a status card at the bottom, and a quiet top bar (page title left, theme + user pill right).
+import {
+  CalendarClock,
+  Clapperboard,
+  House,
+  ListChecks,
+  Moon,
+  Palette,
+  Radio,
+  Sun,
+  Target,
+  Users,
+  Video,
+  type LucideIcon,
+} from 'lucide-react'
 import { useTheme } from 'next-themes'
 import type { ReactNode } from 'react'
 import { NavLink, useLocation } from 'react-router'
 import { Button } from '@/components/ui/button'
-import { Separator } from '@/components/ui/separator'
 import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
+  SidebarGroupLabel,
   SidebarHeader,
   SidebarInset,
   SidebarMenu,
@@ -23,27 +37,69 @@ import {
 } from '@/components/ui/sidebar'
 import { useOverview } from '@/hooks/queries'
 
-// Navigation entries (path, label, icon)
-const NAV = [
-  { to: '/', label: 'Overview', icon: LayoutDashboard },
-  { to: '/review', label: 'Review', icon: Clapperboard },
-  { to: '/videos', label: 'Videos', icon: Video },
-  { to: '/live', label: 'Live', icon: Radio },
-  { to: '/creators', label: 'Creators', icon: Users },
-  { to: '/campaigns', label: 'Campaigns', icon: Target },
-  { to: '/posting', label: 'Posting', icon: CalendarClock },
-  { to: '/jobs', label: 'Jobs', icon: ListChecks },
-  { to: '/styles', label: 'Styles', icon: Palette },
+type NavItem = { to: string; label: string; icon: LucideIcon }
+
+// Navigation, grouped under small grey labels
+const GROUPS: { label: string; items: NavItem[] }[] = [
+  {
+    label: 'Clips',
+    items: [
+      { to: '/', label: 'Home', icon: House },
+      { to: '/review', label: 'Review', icon: Clapperboard },
+      { to: '/videos', label: 'Videos', icon: Video },
+      { to: '/live', label: 'Live', icon: Radio },
+    ],
+  },
+  {
+    label: 'Grow',
+    items: [
+      { to: '/creators', label: 'Creators', icon: Users },
+      { to: '/campaigns', label: 'Campaigns', icon: Target },
+      { to: '/posting', label: 'Posting', icon: CalendarClock },
+    ],
+  },
+  {
+    label: 'System',
+    items: [
+      { to: '/jobs', label: 'Jobs', icon: ListChecks },
+      { to: '/styles', label: 'Styles', icon: Palette },
+    ],
+  },
 ]
+const NAV = GROUPS.flatMap((g) => g.items)
 
 /** Light/dark switch (next-themes adds/removes the `dark` class on <html>). */
 function ThemeToggle() {
   const { resolvedTheme, setTheme } = useTheme()
   const dark = resolvedTheme === 'dark'
   return (
-    <Button variant="ghost" size="icon" onClick={() => setTheme(dark ? 'light' : 'dark')} aria-label="Toggle dark mode">
+    <Button variant="ghost" size="icon" className="rounded-full" onClick={() => setTheme(dark ? 'light' : 'dark')} aria-label="Toggle dark mode">
       {dark ? <Sun /> : <Moon />}
     </Button>
+  )
+}
+
+/** Bottom-of-sidebar card: posting mode, live recordings, disk (like a small status widget). */
+function StatusCard() {
+  const { data: o } = useOverview()
+  if (!o) return null
+  const rows = [
+    { label: 'Posting', value: o.dry_run ? 'Dry run' : 'Live', tone: o.dry_run ? 'text-tint-orange-fg' : 'text-tint-green-fg' },
+    { label: 'Recording', value: o.recording ? `${o.recording} stream${o.recording > 1 ? 's' : ''}` : 'Off', tone: o.recording ? 'text-tint-green-fg' : 'text-muted-foreground' },
+    { label: 'Disk', value: `${Math.round(o.disk_free_gb)} GB free`, tone: 'text-muted-foreground' },
+  ]
+  return (
+    <div className="bg-card rounded-2xl border p-3 text-xs group-data-[collapsible=icon]:hidden">
+      <div className="mb-2 text-sm font-semibold">SamClips status</div>
+      <div className="grid gap-1.5">
+        {rows.map((r) => (
+          <div key={r.label} className="flex items-center justify-between gap-2">
+            <span className="text-muted-foreground">{r.label}</span>
+            <span className={`font-medium ${r.tone}`}>{r.value}</span>
+          </div>
+        ))}
+      </div>
+    </div>
   )
 }
 
@@ -54,7 +110,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   // Small live counters next to nav items
   const badge: Record<string, number | undefined> = {
-    '/review': overview?.pending_review,
+    '/review': overview?.pending_review || undefined,
     '/videos': overview?.videos_processing || undefined,
     '/jobs': overview?.jobs_waiting || undefined,
   }
@@ -63,51 +119,58 @@ export function AppShell({ children }: { children: ReactNode }) {
     <SidebarProvider>
       <Sidebar collapsible="icon">
         <SidebarHeader>
-          <div className="flex items-center gap-2 px-2 py-1.5">
-            <div className="bg-primary text-primary-foreground grid size-7 place-items-center rounded-md text-sm font-bold">
-              S
-            </div>
-            <span className="font-semibold group-data-[collapsible=icon]:hidden">SamClips</span>
+          <div className="flex items-center gap-2 px-2 py-2">
+            <div className="bg-primary text-primary-foreground grid size-8 place-items-center rounded-xl text-sm font-bold">S</div>
+            <span className="text-[15px] font-semibold tracking-tight group-data-[collapsible=icon]:hidden">SamClips</span>
           </div>
         </SidebarHeader>
         <SidebarContent>
-          <SidebarGroup>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                {NAV.map((item) => (
-                  <SidebarMenuItem key={item.to}>
-                    <SidebarMenuButton asChild isActive={current?.to === item.to} tooltip={item.label}>
-                      <NavLink to={item.to}>
-                        <item.icon />
-                        <span>{item.label}</span>
-                      </NavLink>
-                    </SidebarMenuButton>
-                    {badge[item.to] ? <SidebarMenuBadge>{badge[item.to]}</SidebarMenuBadge> : null}
-                  </SidebarMenuItem>
-                ))}
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
+          {GROUPS.map((group) => (
+            <SidebarGroup key={group.label}>
+              <SidebarGroupLabel className="text-muted-foreground text-xs font-normal">{group.label}</SidebarGroupLabel>
+              <SidebarGroupContent>
+                <SidebarMenu>
+                  {group.items.map((item) => (
+                    <SidebarMenuItem key={item.to}>
+                      <SidebarMenuButton
+                        asChild
+                        isActive={current?.to === item.to}
+                        tooltip={item.label}
+                        className="h-9 rounded-xl text-[15px] data-[active=true]:font-medium [&>svg]:size-[18px] [&>svg]:opacity-70"
+                      >
+                        <NavLink to={item.to}>
+                          <item.icon />
+                          <span>{item.label}</span>
+                        </NavLink>
+                      </SidebarMenuButton>
+                      {badge[item.to] ? <SidebarMenuBadge className="rounded-full">{badge[item.to]}</SidebarMenuBadge> : null}
+                    </SidebarMenuItem>
+                  ))}
+                </SidebarMenu>
+              </SidebarGroupContent>
+            </SidebarGroup>
+          ))}
         </SidebarContent>
-        <SidebarFooter>
-          <p className="text-muted-foreground px-2 text-xs group-data-[collapsible=icon]:hidden">
-            {overview ? `${overview.disk_free_gb} GB free` : ' '}
-          </p>
+        <SidebarFooter className="p-3">
+          <StatusCard />
         </SidebarFooter>
       </Sidebar>
 
-      <SidebarInset>
-        {/* Top bar */}
-        <header className="flex h-14 shrink-0 items-center gap-2 border-b px-4">
-          <SidebarTrigger className="-ml-1" />
-          <Separator orientation="vertical" className="mr-2 data-[orientation=vertical]:h-4" />
+      <SidebarInset className="bg-background">
+        {/* Quiet top bar: page title left, theme + user pill right */}
+        <header className="flex h-14 shrink-0 items-center gap-2 px-4 md:px-6">
+          <SidebarTrigger className="-ml-1 rounded-full" />
           <h1 className="text-sm font-medium">{current?.label ?? 'SamClips'}</h1>
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-2">
             <ThemeToggle />
+            <div className="bg-card flex items-center gap-2 rounded-full border py-1 pr-1 pl-3 text-sm font-medium">
+              Samyak
+              <span className="from-tint-orange-fg to-tint-purple-fg size-7 rounded-full bg-gradient-to-br" />
+            </div>
           </div>
         </header>
         {/* Page content */}
-        <main className="flex-1 p-4 md:p-6">{children}</main>
+        <main className="flex-1 px-4 pb-8 md:px-6">{children}</main>
       </SidebarInset>
     </SidebarProvider>
   )

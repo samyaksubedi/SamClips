@@ -8,6 +8,7 @@ const LIVE = 5_000
 const SLOW = 30_000
 
 export const useOverview = () => useQuery({ queryKey: ['overview'], queryFn: api.overview, refetchInterval: LIVE })
+export const useSetup = () => useQuery({ queryKey: ['setup'], queryFn: api.setup, refetchInterval: SLOW })
 export const useDaily = (days = 14) =>
   useQuery({ queryKey: ['daily', days], queryFn: () => api.daily(days), refetchInterval: SLOW })
 export const useLayouts = () => useQuery({ queryKey: ['layouts'], queryFn: api.layouts, refetchInterval: SLOW })
