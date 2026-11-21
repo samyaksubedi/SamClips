@@ -231,6 +231,8 @@ class Campaign(Base):
     pool_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     budget_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     spent_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # How many clippers joined (as the site shows it; Content Rewards cards) — the competition
+    clippers: Mapped[int | None] = mapped_column(Integer, nullable=True)
     platforms: Mapped[list] = mapped_column(JSON, default=list)
     tags: Mapped[list] = mapped_column(JSON, default=list)  # niche tags: gta, ishowspeed, podcast, ...
     gambling: Mapped[bool] = mapped_column(default=False)

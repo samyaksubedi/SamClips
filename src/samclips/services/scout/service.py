@@ -133,8 +133,32 @@ def top(n: int = 20, site: str | None = None, creator: str | None = None) -> lis
 
 
 def _collect(page, site: Site) -> str:  # noqa: ANN001 - Playwright Page (one tab reused for all sites)
-    """Open the site's list page like a person (scroll until nothing new loads) and read it."""
-    page.goto(site.url, wait_until="domcontentloaded", timeout=60_000)
+    """
+    Read the site's list page + its extra pages ("See all" rows) and merge them: a campaign seen
+    on several pages is kept once (links mode: by its URL; text mode: pages are simply joined).
+    """
+    parts = [_collect_page(page, site, site.url)]
+    for url in site.extra_urls:
+        try:
+            parts.append(_collect_page(page, site, url))
+        except Exception:  # an extra page failing never loses the main one
+            log.warning("Scout %s: extra page %s failed", site.name, url, exc_info=True)
+    if site.mode != "links":
+        return "\n\n".join(parts)
+    seen: set[str] = set()
+    lines = []
+    for part in parts:
+        for line in part.splitlines():
+            url = line.split(" | ", 1)[0]
+            if url not in seen:
+                seen.add(url)
+                lines.append(line)
+    return "\n".join(lines)
+
+
+def _collect_page(page, site: Site, url: str) -> str:  # noqa: ANN001 - Playwright Page
+    """Open one list page like a person (scroll until nothing new loads) and read it."""
+    page.goto(url, wait_until="domcontentloaded", timeout=60_000)
     pause(5, 8)
     last = 0
     for _ in range(8):  # scroll to load lazy cards, stop when the page stops growing
@@ -157,23 +181,39 @@ def _collect(page, site: Site) -> str:  # noqa: ANN001 - Playwright Page (one ta
     _IMAGES_BY_TITLE.update({_norm(alt): src for alt, src in titled})
     if site.mode == "links":
         links = page.evaluate(
-            "(p) => [...document.querySelectorAll(`a[href^='${p}']`)]"
-            ".map(a => [a.getAttribute('href'), a.innerText.trim().replace(/\\s+/g, ' ')])",
+            # card text + "clippers: N" when the card shows a 👥 people icon with a number next to it
+            # (Content Rewards: <img src=".../people-14.svg"><span>832</span>) — the count of clippers
+            # Cards whose text is drawn outside the link (Content Rewards' ranked rows) have only an
+            # aria-label "7. $9,000 Jason Pool Campaign, 3,094 creators" → that is used as the text
+            "(p) => [...document.querySelectorAll(`a[href^='${p}']`)].map(a => {"
+            "  const label = (a.getAttribute('aria-label') || '').trim();"
+            "  let text = a.innerText.trim().replace(/\\s+/g, ' ');"
+            "  if (text.length < 8 && label.length >= 8) text = label;"
+            "  const ic = a.querySelector(\"img[src*='people'], img[src*='users']\");"
+            "  let n = ic && ic.parentElement ? (ic.parentElement.textContent || '').trim() : '';"
+            "  const m = label.match(/([0-9][0-9.,]*[KkMm]?) (creators|clippers)/);"
+            "  if (!n && m) n = m[1];"
+            "  return [a.getAttribute('href'), n ? text + ' | clippers: ' + n : text]; })",
             site.link_prefix,
         )
         # Each card's picture (the large one; the 32-px one is the agency logo) → saved with the campaign
         pics = page.evaluate(
-            "(p) => Object.fromEntries([...document.querySelectorAll(`a[href^='${p}']`)].map(a => {"
+            "(p) => Object.fromEntries([...document.querySelectorAll(`a[href^='${p}']`)]"
+            ".filter(a => !a.getAttribute('href').includes('?')).map(a => {"
             "  let box = a;"
             "  for (let k = 0; k < 3 && box.parentElement && !box.querySelector('img'); k++) box = box.parentElement;"
             "  const big = [...box.querySelectorAll('img')].find(i => (i.naturalWidth || i.width) >= 100);"
             "  return [a.getAttribute('href').split('?')[0], big ? (big.currentSrc || big.src) : null]; }))",
             site.link_prefix,
         )
-        _IMAGES.update({site.base + h: src for h, src in pics.items() if src})
+        for h, src in pics.items():
+            if src:
+                _IMAGES.setdefault(site.base + h, src)  # first page / first card wins
         seen: set[str] = set()
         lines = []
         for href, text in links:
+            if "group=" in href:
+                continue  # a group banner ("Reach GTA 6 campaigns $37,500+") — its campaigns have own cards
             url = site.base + href.split("?")[0]
             # skip bare buttons ("View campaign"); Promote.fun cards are short ("$4,000.00 $2.00 Music")
             if text and len(text) >= 8 and text.lower() not in _BUTTONS and url not in seen:
@@ -249,6 +289,8 @@ def _save(site: Site, campaigns: list[dict]) -> tuple[int, list[int]]:
             row.kind, row.pay_model = c.get("kind", "other"), c.get("pay_model", "other")
             row.rate_per_1k, row.pool_usd = c.get("rate_per_1k"), c.get("pool_usd")
             row.budget_usd, row.spent_usd = c.get("budget_usd"), c.get("spent_usd")
+            # How many clippers joined (competition); keep the last known number if the card hides it
+            row.clippers = c.get("clippers") if c.get("clippers") is not None else row.clippers
             row.platforms, row.tags = c.get("platforms") or [], c.get("tags") or []
             row.gambling, row.status = gambling, c.get("status", "open")
             row.url = c.get("url") or site.url

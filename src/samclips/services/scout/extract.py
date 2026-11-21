@@ -32,6 +32,7 @@ SCHEMA = {
                     "pool_usd": {"type": ["number", "null"]},
                     "budget_usd": {"type": ["number", "null"]},
                     "spent_usd": {"type": ["number", "null"]},
+                    "clippers": {"type": ["integer", "null"], "description": "clippers who joined"},
                     "platforms": {"type": "array", "items": {"type": "string"}},
                     "tags": {"type": "array", "items": {"type": "string"}},
                     "gambling": {"type": "boolean"},
@@ -62,6 +63,11 @@ Rules:
 - status: "locked" if it says locked for new posts, "application" if you must apply first, else open.
 - url: the full link when given (lines start with the URL), else null.
 - age_text: how old as shown ("2d", "1w"), else null.
+- clippers: how many clippers joined, from "clippers: 832" → 832, "clippers: 1.3K" → 1300,
+  "3,094 creators" → 3094; else null.
+- Some lines are short labels like "7. $9,000 Jason Pool Campaign, 3,094 creators" (the "7." is a
+  rank on the site, not part of the title): still a campaign — title "$9,000 Jason Pool Campaign",
+  "$9,000 … Pool" → pool_usd 9000.
 Skip menus, footers and anything that isn't a campaign card.
 
 PAGE CONTENT:

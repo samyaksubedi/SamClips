@@ -255,6 +255,8 @@ def cmd_campaigns() -> Reply:
         chips = [ch for ch in [_pay_chip(c)] if ch]
         if c.budget_usd:
             chips.append((f"{_money(max(0.0, c.budget_usd - (c.spent_usd or 0)))} left", "orange"))
+        if c.clippers:
+            chips.append((f"{_crowd(c.clippers)} clippers", "grey"))
         if c.joined_at:
             chips.append(("Joined", "green"))
         items.append(
@@ -290,6 +292,11 @@ def cmd_campaigns() -> Reply:
 def _short(text: str, n: int) -> str:
     """Cut `text` to n characters with …"""
     return text if len(text) <= n else text[: n - 1].rstrip() + "…"
+
+
+def _crowd(n: int) -> str:
+    """832 → '832', 1300 → '1.3K'."""
+    return f"{n / 1000:.1f}K".replace(".0K", "K") if n >= 1000 else str(n)
 
 
 def cmd_creators() -> Reply:

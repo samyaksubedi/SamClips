@@ -249,6 +249,12 @@ def campaign(site_name: str, fee: float, c: Any) -> str:
         if brief.get("qualify_total_views"):
             left += f" · needs {brief['qualify_total_views']:,.0f} total views to qualify"
     who = " · ".join(x for x in (c.creator, c.organizer) if x)
+    # Competition: how many clippers joined (+ for a pool, what that is per clipper)
+    crowd = ""
+    if getattr(c, "clippers", None):
+        crowd = f"{c.clippers:,} clippers joined"
+        if c.pay_model == "pool" and c.pool_usd:
+            crowd += f" · ≈ {_money(c.pool_usd / c.clippers)} each if split evenly"
     kind = {"clipping": "Clipping", "logo": "Logo / brand", "music": "Music", "ugc": "UGC"}.get(c.kind, "Other")
     return build(
         "🎯",
@@ -257,6 +263,7 @@ def campaign(site_name: str, fee: float, c: Any) -> str:
         facts=[
             ("💰", pay),
             ("📊", left),
+            ("👥", crowd),
             ("👤", who),
             ("🎬", kind),
             ("📱", ", ".join(c.platforms or [])),

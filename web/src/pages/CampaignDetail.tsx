@@ -157,6 +157,12 @@ export function CampaignPage() {
             <Figure label="Paid out" value={c.spent_usd != null ? `$${compact(c.spent_usd)}` : '—'} />
             <Figure label="Left" value={moneyLeft(c) ? `$${compact(moneyLeft(c))}` : '—'} />
           </div>
+          {c.clippers != null && (
+            <p className="text-muted-foreground mt-3 text-sm">
+              <span className="text-foreground font-semibold tabular-nums">{c.clippers.toLocaleString('en')}</span> clippers joined
+              {c.pay_model === 'pool' && c.pool_usd ? ` · ≈ $${compact(c.pool_usd / c.clippers)} each if split evenly` : ''}
+            </p>
+          )}
           {spentPct !== null && (
             <div className="bg-muted mt-4 h-2 overflow-hidden rounded-full" role="progressbar" aria-valuenow={Math.round(spentPct)} aria-label="Budget used">
               <div className="bg-primary h-full rounded-full" style={{ width: `${spentPct}%` }} />

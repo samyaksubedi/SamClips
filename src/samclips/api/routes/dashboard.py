@@ -587,6 +587,7 @@ def _campaign_dict(c) -> dict:  # noqa: ANN001 - Campaign row
         "pool_usd": c.pool_usd,
         "budget_usd": c.budget_usd,
         "spent_usd": c.spent_usd,
+        "clippers": c.clippers,
         "platforms": c.platforms or [],
         "tags": c.tags or [],
         "status": c.status,

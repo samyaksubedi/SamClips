@@ -1,7 +1,7 @@
 // components/campaign/CampaignCard.tsx — a campaign as a discover-style card:
 // big picture on top (joined / score badges), then site · age · platforms, title, spent of budget, pay chips.
 // Click → /campaigns/<id>.
-import { Check, Sparkles } from 'lucide-react'
+import { Check, Sparkles, Users } from 'lucide-react'
 import { Link } from 'react-router'
 import { CampaignImage, Chip, PlatformIcons, SiteMark, payText } from '@/components/campaign/bits'
 import type { Campaign } from '@/lib/api'
@@ -50,6 +50,11 @@ export function CampaignCard({ c, className }: { c: Campaign; className?: string
               </span>
             ) : null}
             <Chip tone={c.pay_model === 'pool' ? 'purple' : 'green'}>{payText(c)}</Chip>
+            {c.clippers != null && (
+              <span className="text-muted-foreground inline-flex items-center gap-1 text-xs tabular-nums" title="Clippers who joined">
+                <Users className="size-3.5" /> {compact(c.clippers)}
+              </span>
+            )}
             {c.status !== 'open' && <Chip>{c.status}</Chip>}
             {c.fee > 0 && <Chip>{Math.round(c.fee * 100)}% fee</Chip>}
           </div>

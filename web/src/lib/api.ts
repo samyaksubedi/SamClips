@@ -144,6 +144,8 @@ export type Campaign = {
   pool_usd: number | null
   budget_usd: number | null
   spent_usd: number | null
+  /** clippers who joined (Content Rewards shows it), null = unknown */
+  clippers: number | null
   platforms: string[]
   tags: string[]
   status: 'open' | 'locked' | 'application' | 'ended' | 'gone'

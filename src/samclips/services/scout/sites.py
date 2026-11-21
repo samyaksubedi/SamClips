@@ -24,12 +24,14 @@ class Site:
     fee: float  # share of earnings the site keeps
     link_prefix: str = ""  # for mode=links: hrefs of campaign cards start with this
     base: str = ""  # to turn relative hrefs into full URLs
+    extra_urls: tuple[str, ...] = ()  # more list pages read in the same scan ("See all" rows)
 
 
 SITES = [
     Site(
         "contentrewards", "Content Rewards", "https://contentrewards.com/c/discover", "links", 0.10,
         link_prefix="/c/campaigns/", base="https://contentrewards.com",
+        extra_urls=("https://contentrewards.com/c/discover/gtavi",),  # "GTA 6 campaigns → See all"
     ),
     # links mode = one link per campaign card (real campaign URL + card picture); text = page text only
     Site("vyro", "Vyro", "https://vyro.com/campaigns", "links", 0.0, link_prefix="/campaigns/", base="https://vyro.com"),
