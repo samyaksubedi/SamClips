@@ -6,7 +6,7 @@ people talk — Whisper writes it all down as if the streamer said it, so captio
 
 Fix, per clip (only the moment being rendered):
     1. the moment's audio, voices only (Demucs — the same track caption timing uses, align.py)
-    2. pyannote speaker diarization ("speaker-diarization-3.1", GPU) → speaker turns
+    2. pyannote speaker diarization ("speaker-diarization-community-1", pyannote 4, GPU) → speaker turns
        [(0.0, 3.2, "SPEAKER_00"), (3.2, 4.0, "SPEAKER_01"), …]
     3. every word gets the speaker whose turn overlaps it most
     4. the STREAMER = the speaker with the most talking time in the clip (the streamer talks
@@ -17,8 +17,7 @@ Fix, per clip (only the moment being rendered):
 
 Setup (once): pyannote's model is free but "gated":
     1. make a Hugging Face account → accept the terms on
-       https://huggingface.co/pyannote/speaker-diarization-3.1 and
-       https://huggingface.co/pyannote/segmentation-3.0
+       https://huggingface.co/pyannote/speaker-diarization-community-1
     2. create a READ token at https://huggingface.co/settings/tokens
     3. .env:  SAMCLIPS_HF_TOKEN=hf_…   and   SAMCLIPS_CAPTION_SPEAKERS=streamer_only
     4. install the extra:  uv sync --extra speakers   (stop the worker first)
@@ -37,7 +36,7 @@ from samclips.services.transcribe.schemas import Word
 
 log = logging.getLogger(__name__)
 
-PIPELINE_NAME = "pyannote/speaker-diarization-3.1"
+PIPELINE_NAME = "pyannote/speaker-diarization-community-1"  # pyannote 4 (works with huggingface_hub 1.x+)
 _SR = 16_000
 _lock = threading.Lock()  # the model is loaded once and used by one render at a time
 _pipeline = None

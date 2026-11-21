@@ -131,8 +131,7 @@ worker. See [posting-and-tracking.md](posting-and-tracking.md).
 Leaves game characters / other people out of the captions:
 
 1. Free account on <https://huggingface.co>. Accept the terms on
-   <https://huggingface.co/pyannote/speaker-diarization-3.1> **and**
-   <https://huggingface.co/pyannote/segmentation-3.0>.
+   <https://huggingface.co/pyannote/speaker-diarization-community-1>.
 2. <https://huggingface.co/settings/tokens> → new **Read** token.
 3. `.env`: `SAMCLIPS_HF_TOKEN=hf_…` and `SAMCLIPS_CAPTION_SPEAKERS=streamer_only`.
 4. Stop the worker, then `uv sync --extra speakers` (always add `--extra speakers` to later
