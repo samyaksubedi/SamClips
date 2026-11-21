@@ -21,7 +21,7 @@ in headless mode (`claude -p`), so it runs on your Claude subscription and needs
 | **Live recorder** | Watchlist of YouTube / Twitch / Kick channels; records live streams; chat spikes, audio spikes and a periodic Claude sweep turn moments into clips while the stream runs |
 | **Styles** | Niche + creator style layers, learned from real viral Shorts (Viral Indexer) |
 | **Campaign Scout** | Reads Content Rewards, Vyro, Promote.fun, Clipster and Clipstake every hour, scores campaigns 0–100 for your niche, alerts the good ones as picture cards, reads their rules, joins on one tap |
-| **Posting** | Approved clips are scheduled into your audience's best hours; posted to YouTube (official API, Studio fallback), Instagram and TikTok (bot browser); links submitted to the campaign. **Dry run by default** |
+| **Posting** | Approved clips are scheduled into your audience's best hours; posted to YouTube (YouTube Studio; official API optional), Instagram and TikTok (bot browser); links submitted to the campaign. **Dry run by default** |
 | **Self-healing scripts** | When a site changes a button, Claude finds the new one from a screenshot. The fix is tested on the page and proven by a dry run before a real post uses it |
 | **Tracker** | Views / likes / comments of every post (30 min → 3 h → daily), estimated earnings per campaign, payouts, a daily Telegram summary, and a learning loop: your best and worst hooks feed back into clip picking |
 | **Dashboard** | `http://127.0.0.1:8000` — Home, Review, Videos, Live, Creators, Campaigns, Posting, Stats, Jobs, Styles, Settings; pause / resume everything; settings change live without a restart |

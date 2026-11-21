@@ -6,7 +6,7 @@
 approve (dashboard / Telegram)
   → scheduler: one post per account of the channel, in the audience's best hours,
     ≤ posts_per_day, ≥ min_gap apart, duplicate guard (same clip / same moment never twice)
-  → publisher (worker, when the time comes): YouTube API (Studio fallback) · Instagram bot browser · TikTok Studio upload (bot browser)
+  → publisher (worker, when the time comes): YouTube Studio · Instagram · TikTok Studio — all in the channel bot browser (YouTube API optional: Settings → Posting)
   → submitter: post link → the campaign's Submit form (Content Rewards wants it within 30 min)
   → tracker: views / likes / comments read on a schedule → earnings estimate → daily summary
   → learning loop: best + worst hooks go into the next clip-picking prompt
