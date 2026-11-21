@@ -542,7 +542,7 @@ connected, Whop connected. SamClips channel `clipped-in-vice`: YouTube + Instagr
 
 **Waiting on the user**
 2. Join a campaign (Telegram /campaigns → Rules → Join), say so before "Make clips".
-3. Vyro / Promote.fun / Clipster accounts + payouts (Nepal). Delete clip #103's private YouTube draft.
+3. Vyro / Promote.fun / Clipster accounts + payouts (Nepal).
 4. Check NAO / Tokyo Girl pictures. Optional: Twitch + Kick developer apps.
 
 **To build next**
