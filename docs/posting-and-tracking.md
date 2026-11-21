@@ -6,7 +6,7 @@
 approve (dashboard / Telegram)
   → scheduler: one post per account of the channel, in the audience's best hours,
     ≤ posts_per_day, ≥ min_gap apart, duplicate guard (same clip / same moment never twice)
-  → publisher (worker, when the time comes): YouTube API (Studio fallback) · Instagram bot browser
+  → publisher (worker, when the time comes): YouTube API (Studio fallback) · Instagram bot browser · TikTok Studio upload (bot browser)
   → submitter: post link → the campaign's Submit form (Content Rewards wants it within 30 min)
   → tracker: views / likes / comments read on a schedule → earnings estimate → daily summary
   → learning loop: best + worst hooks go into the next clip-picking prompt
@@ -30,7 +30,7 @@ Sites change their buttons. When an element isn't found:
    get a "🩹 Fixed a changed page by itself" message.
 
 Limits: `SAMCLIPS_HEAL_PER_DAY` (default 6) Claude repairs per day. A key that couldn't be
-repaired waits an hour. Used by Instagram, YouTube Studio and the Content Rewards submit form.
+repaired waits an hour. Used by Instagram, TikTok, YouTube Studio and the Content Rewards submit form.
 `samclips heal list` shows repairs; `samclips heal clear instagram` forgets them.
 
 ## Auto-submit

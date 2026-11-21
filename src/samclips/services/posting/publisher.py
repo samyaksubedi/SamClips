@@ -25,7 +25,7 @@ from samclips.core.jobs import enqueue, job_handler
 from samclips.core.models import Account, Channel, Clip, Moment, Post
 from samclips.services.notify import messages
 from samclips.services.notify.telegram import notify, notify_photo
-from samclips.services.posting import instagram, youtube
+from samclips.services.posting import instagram, tiktok, youtube
 from samclips.services.posting.instagram import DryRun, PostError
 
 log = logging.getLogger(__name__)
@@ -49,7 +49,11 @@ def publish_job(payload: dict) -> None:
     publish(int(payload["post_id"]))
 
 
-SCRIPT_OF = {"instagram": "instagram", "youtube": "youtube_studio"}  # healing script names per platform
+SCRIPT_OF = {
+    "instagram": "instagram",
+    "youtube": "youtube_studio",
+    "tiktok": "tiktok",
+}  # healing script names per platform
 
 
 def publish(post_id: int, dry_run: bool | None = None, *, _healing_retry: bool = False) -> str | None:
@@ -130,6 +134,8 @@ def _publish(post_id: int, dry: bool, *, quiet: bool = False) -> str | None:
             raise PostError("the clip's video file is missing")
         if job["platform"] == "instagram":
             url = instagram.post_reel(job["channel"], job["handle"], job["video"], job["caption"], dry_run=dry)
+        elif job["platform"] == "tiktok":
+            url = tiktok.post_video(job["channel"], job["handle"], job["video"], job["caption"], dry_run=dry)
         elif job["platform"] == "youtube":
             url = youtube.upload(job["channel"], job["video"], job["title"], job["caption"], job["tags"], dry_run=dry)
         else:
