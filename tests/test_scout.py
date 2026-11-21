@@ -74,3 +74,15 @@ def test_rules_hidden_until_join_are_flagged() -> None:
     text = messages.campaign_brief(1, "Backyard Breaks", "Content Rewards", b, joined=False)
     assert "2 rules and 4 files are only visible after joining" in text and "every rule" not in text
     assert "every rule here" in messages.campaign_brief(1, "t", "s", {**b, "hidden_rules": 0, "hidden_files": 0}, False)
+
+
+def test_published_google_doc_links_are_found() -> None:
+    """'…/document/d/e/2PACX-…/pub' (Publish to web) and normal '…/document/d/<id>' links are both found."""
+    from samclips.services.scout import brief
+
+    text = (
+        "RULES: https://docs.google.com/document/d/e/2PACX-1vQGh4gvrS4vs5YUVd3JHwGa3L5SaNhgEEu/pub and "
+        "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz012345/edit"
+    )
+    assert brief._GDOC_PUB.findall(text) == ["2PACX-1vQGh4gvrS4vs5YUVd3JHwGa3L5SaNhgEEu"]
+    assert "1AbCdEfGhIjKlMnOpQrStUvWxYz012345" in brief._GDOC.findall(text)

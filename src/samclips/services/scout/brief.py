@@ -93,6 +93,8 @@ text says — don't invent rules. Include links to the footage to clip in source
 blockers: every REQUIRED rule that SamClips can't do by itself according to the list below (e.g.
 "add the Kick logo watermark" → can't put a logo on the video). Leave out what it can do and
 optional suggestions. Empty list if everything required is possible.
+A list of platforms you MAY post on ("post on TikTok, Shorts, Reels & X") is NOT a blocker as long as
+SamClips can post on at least one of them — only a rule that REQUIRES a platform it can't use is.
 
 {capabilities}
 
@@ -126,6 +128,8 @@ def hidden_until_join(page_text: str) -> dict:
 
 
 _GDOC = re.compile(r"https://docs\.google\.com/document/d/([\w-]{20,})")
+# A doc shared with "Publish to web": …/document/d/e/2PACX-…/pub (no /export there → read the page)
+_GDOC_PUB = re.compile(r"https://docs\.google\.com/document/d/e/([\w-]{20,})/pub")
 
 
 def read_brief(campaign_id: int, notify_user: bool = True) -> dict:
@@ -256,8 +260,22 @@ def _page_text(url: str) -> str:
 
 def _rules_docs(page_text: str) -> str:
     """Plain text of public Google Docs linked from the page (fetched directly, no browser)."""
+    from samclips.services.scout.reach import html_text
+
     out = []
+    # "Published to the web" docs (Kai Cenat's rules, 2026-11): the /pub page IS the document
+    for pub_id in dict.fromkeys(_GDOC_PUB.findall(page_text)):
+        try:
+            resp = httpx.get(f"https://docs.google.com/document/d/e/{pub_id}/pub", timeout=30, follow_redirects=True)
+            if resp.status_code == 200:
+                out.append(f"--- doc {pub_id[:12]}… (published) ---\n{html_text(resp.text)}")
+            else:
+                log.info("Published rules doc %s… not readable (%s)", pub_id[:12], resp.status_code)
+        except httpx.HTTPError as exc:
+            log.warning("Published rules doc %s… failed: %s", pub_id[:12], exc)
     for doc_id in dict.fromkeys(_GDOC.findall(page_text)):  # unique, in order
+        if doc_id == "e":
+            continue  # the "/d/e/…" form above
         try:
             resp = httpx.get(
                 f"https://docs.google.com/document/d/{doc_id}/export?format=txt", timeout=30, follow_redirects=True
