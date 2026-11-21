@@ -222,6 +222,9 @@ def _pay_chip(c) -> tuple[str, str] | None:  # noqa: ANN001 - Campaign row
     return None
 
 
+_KEYCAP = {1: "1️⃣", 2: "2️⃣", 3: "3️⃣", 4: "4️⃣", 5: "5️⃣"}  # number emojis matching the picture's rank badges
+
+
 def cmd_campaigns() -> Reply:
     """Top 5 open campaigns as a picture board; numbered caption; Rules / Join / Open buttons per campaign."""
     from samclips.services import avatars
@@ -251,8 +254,10 @@ def cmd_campaigns() -> Reply:
                 avatar_name=who, chips=chips, score=c.score,
             )
         )  # fmt: skip
+        # Caption: ONE short line per campaign (the picture has the full titles) — fits a phone line
         pay = _pay_chip(c)
-        lines.append(f"<b>{rank}.</b> {esc(_short(c.title, 46))}" + (f" — {esc(pay[0])}" if pay else ""))
+        pay_text = pay[0].replace(" views", "") if pay else "pay ?"
+        lines.append(f"{_KEYCAP[rank]} <b>{esc(_short(who, 16))}</b> · {esc(pay_text)} · Fit {c.score:.0f}")
         # One row of buttons per campaign, numbered like the picture
         row = [{"text": f"📋 Rules {rank}", "callback_data": f"cb:{c.id}"}]
         if not c.joined_at:
@@ -261,9 +266,7 @@ def cmd_campaigns() -> Reply:
             row.append({"text": f"🌐 Open {rank}", "url": c.url})
         buttons.append(row)
     caption = (
-        "🎯 <b>Top campaigns</b>\n\n"
-        + "\n".join(lines)
-        + "\n\n<i>Rules = read them first · Join = join on the site</i>"
+        "🎯 <b>Top campaigns</b>\n\n" + "\n".join(lines) + "\n\n<i>📋 Rules  ·  ✅ Join  ·  🌐 Open — tap below</i>"
     )
     try:
         photo = boards.campaigns_board(items)

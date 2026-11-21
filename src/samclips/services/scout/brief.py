@@ -2,7 +2,8 @@
 scout/brief.py — read a campaign's rules ("brief") and join campaigns (PLAN Phase 6b).
 
     read_brief(campaign_id)   hub browser opens the campaign page ("Show more" expanded) + any linked
-                              Google Docs rules (fetched as plain text, no browser) → Claude → Brief
+                              Google Docs rules (fetched as plain text, no browser) + for Reach-run
+                              campaigns their reachclipping.com page (scout/reach.py) → Claude → Brief
                               saved on the campaign → formatted summary to Telegram
     join(campaign_id)         clicks "Join Campaign" on the site — ONLY when the user asked (Telegram
                               button / dashboard / CLI), then reads the brief again (more unlocks)
@@ -70,9 +71,16 @@ def read_brief(campaign_id: int, notify_user: bool = True) -> dict:
         c = s.get(Campaign, campaign_id)
         if c is None or not c.url:
             raise ValueError(f"Campaign {campaign_id} not found / has no page")
-        url, site = c.url, c.site
+        url, site, title, organizer = c.url, c.site, c.title, c.organizer
+        amount = c.pool_usd or c.budget_usd  # helps pick the right Reach page (scout/reach.py)
     page_text = _page_text(url)
-    docs = _rules_docs(page_text)
+    # Reach Clipping campaigns: their own page has the full rules (MVR, audience, hashtags) → add it,
+    # and follow the rules docs it links to as well (scout/reach.py)
+    from samclips.services.scout import reach
+
+    reach_page = reach.rules_page(title, organizer, page_text, amount)
+    reach_text = f"--- Reach campaign page ({reach_page[0]}) ---\n{reach_page[1][:15000]}" if reach_page else ""
+    docs = "\n\n".join(x for x in (reach_text, _rules_docs(page_text + "\n" + reach_text)) if x)
     brief = claude.ask_json(
         PROMPT.format(page=page_text[:15000], docs=docs[:25000] or "(none)"), BRIEF_SCHEMA, purpose="campaign_brief"
     )
@@ -156,7 +164,18 @@ def _page_text(url: str) -> str:
             {
                 u
                 for u in links
-                if any(d in u for d in ("docs.google", "drive.google", "youtu", "twitch.tv", "kick.com", "dropbox"))
+                if any(
+                    d in u
+                    for d in (
+                        "docs.google",
+                        "drive.google",
+                        "youtu",
+                        "twitch.tv",
+                        "kick.com",
+                        "dropbox",
+                        "reachclipping",
+                    )
+                )
             }
         )
     )
