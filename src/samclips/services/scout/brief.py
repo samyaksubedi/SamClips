@@ -14,6 +14,7 @@ Both run as worker jobs (they need the `hub` bot browser) — see the job handle
 import logging
 import re
 from datetime import UTC, datetime
+from urllib.parse import urlparse
 
 import httpx
 
@@ -66,6 +67,21 @@ BRIEF_SCHEMA = {
         "submit_within_min": {"type": ["number", "null"], "description": "submit link within N minutes"},
         "language": {"type": ["string", "null"]},
         "deadline": {"type": ["string", "null"]},
+        # Every file / link / reference the campaign shares (scout/resources.py marks which we use)
+        "resources": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "what": {"type": "string", "description": "short name, e.g. 'Example clip', 'Kick logo'"},
+                    "url": {"type": ["string", "null"], "description": "its link, null if none is given"},
+                    "kind": {"type": "string", "enum": ["footage", "reference_clip", "rules_doc", "asset", "sound",
+                                                        "community", "form", "files", "other"]},
+                    "purpose": {"type": "string", "description": "what it's for, short"},
+                },
+                "required": ["what", "kind", "purpose"],
+            },
+        },  # fmt: skip
         "blockers": {
             "type": "array",
             "description": "rules SamClips can NOT follow by itself (see CAPABILITIES)",
@@ -116,6 +132,11 @@ Caption fields are applied to every post EXACTLY, so be precise:
 - title_tags: only tags/words the rules require in the TITLE.
 - disclosure_type "label" for a platform toggle (paid partnership, branded / promotional content),
   "text" for something typed in the caption (#ad, #sponsored, "sponsored by X").
+
+resources: EVERY file, link or reference material the campaign shares or mentions — footage links,
+example / reference clips, sounds, logos and overlays, shared folders, Discord / chat invites, forms,
+rules pages — each with what it's for. Include ones without a link too (e.g. "4 files unlock after
+joining", "use the sound from the brief") with url null.
 
 blockers: every REQUIRED rule that SamClips can't do by itself according to the list below (e.g.
 "add the Kick logo watermark" → can't put a logo on the video). Leave out what it can do and
@@ -195,6 +216,10 @@ def read_brief(campaign_id: int, notify_user: bool = True) -> dict:
     # What the site hides until you join ("Join to unlock 2 rules and 4 files") → shown in the message,
     # and the brief is read again after joining (join() below)
     brief.update(hidden_until_join(page_text))
+    # Shared files / links: which ones SamClips uses, which the user should look at (scout/resources.py)
+    from samclips.services.scout import resources
+
+    brief["resources"] = resources.collect(brief, page_links(page_text))
     # The campaign takes none of our platforms (e.g. X only, while its rules doc lists more) → blocker
     from samclips.services.posting.scheduler import OUR_PLATFORMS, platform_names
 
@@ -287,30 +312,33 @@ def _page_text(url: str) -> str:
                 pause(0.8, 1.5)
             except Exception:  # hidden / already expanded
                 pass
-        # Links are part of the rules (Google Docs, Drive folders with footage)
-        links = page.evaluate("() => [...document.querySelectorAll('a[href]')].map(a => a.href)")
-        text = page.inner_text("body")
-    extra = "\n".join(
-        sorted(
-            {
-                u
-                for u in links
-                if any(
-                    d in u
-                    for d in (
-                        "docs.google",
-                        "drive.google",
-                        "youtu",
-                        "twitch.tv",
-                        "kick.com",
-                        "dropbox",
-                        "reachclipping",
-                    )
-                )
-            }
+        # Links are part of the rules: footage, rules docs, Drive folders, example clips, Discord …
+        # ([label, href] of every link; the site's own navigation is dropped below)
+        links = page.evaluate(
+            "() => [...document.querySelectorAll('a[href]')].map(a => [(a.innerText || '').trim(), a.href])"
         )
-    )
+        text = page.inner_text("body")
+    host = urlparse(url).netloc
+    keep: dict[str, str] = {}
+    for label, href in links:
+        if not href.startswith("http") or urlparse(href).netloc == host or href in keep:
+            continue  # the site's own pages (menus, "All campaigns", profile)
+        keep[href] = " ".join(label.split())[:80]
+    # "label — url" per line (page_links() reads them back; the rules docs are found by their URL)
+    extra = "\n".join(f"{label} — {href}" if label else href for href, label in keep.items())
     return f"{text}\n\nLINKS ON THE PAGE:\n{extra}"
+
+
+def page_links(page_text: str) -> list[tuple[str, str]]:
+    """The (label, url) pairs listed under "LINKS ON THE PAGE:" by _page_text()."""
+    block = page_text.split("LINKS ON THE PAGE:", 1)[1] if "LINKS ON THE PAGE:" in page_text else ""
+    out = []
+    for line in block.splitlines():
+        label, _, url = line.rpartition(" — ")
+        url = url.strip()
+        if url.startswith("http"):
+            out.append((label.strip(), url))
+    return out
 
 
 def _rules_docs(page_text: str) -> str:

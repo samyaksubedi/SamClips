@@ -371,9 +371,26 @@ def campaign_brief(campaign_id: int, title: str, site_name: str, b: dict, joined
                     for x in b.get("blockers") or []
                 ],
             ),
+            # Shared files / links SamClips can't use by itself (scout/resources.py) — worth a human look
+            ("📎 Files & links to check yourself", _resource_lines(b.get("resources") or [])),
         ],
         note=_brief_note(b, joined),
     )
+
+
+_RESOURCE_ICONS = {"reference_clip": "🎞", "asset": "🖼", "sound": "🎵", "community": "💬", "form": "📝",
+                   "files": "📁", "rules_doc": "📄", "footage": "🎬"}  # fmt: skip
+
+
+def _resource_lines(resources: list[dict]) -> list[str]:
+    """'🎞 Example clip — tiktok.com/… · what it's for' for each resource SamClips doesn't use (max 10)."""
+    lines = []
+    for r in [x for x in resources if not x.get("handled")][:10]:
+        url = (r.get("url") or "").removeprefix("https://").removeprefix("www.")
+        why = r.get("purpose") or r.get("status") or ""
+        lines.append(f"{_RESOURCE_ICONS.get(r.get('kind'), '🔗')} {r.get('what')}"
+                     + (f" — {url}" if url else "") + (f" · {why}" if why else ""))  # fmt: skip
+    return lines
 
 
 def _brief_note(b: dict, joined: bool) -> str:

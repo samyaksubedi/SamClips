@@ -1,7 +1,7 @@
 // pages/CampaignDetail.tsx — one campaign (/campaigns/<id>): hero banner with title + summary,
 // info chips, the orange main action (Join → Make clips), then pay, fit, rules, Do / Don't and footage
 // in cards. Actions run as worker jobs in the hub bot browser (same as the Telegram buttons).
-import { ArrowLeft, Ban, CalendarDays, Check, Clapperboard, ExternalLink, Eye, FileText, LogIn, Sparkles, Users, Video, X } from 'lucide-react'
+import { ArrowLeft, Ban, CalendarDays, Check, Clapperboard, ExternalLink, Eye, FileText, LogIn, Paperclip, Sparkles, Users, Video, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
@@ -240,6 +240,30 @@ export function CampaignPage() {
                   </a>
                 ))}
               </div>
+            </Box>
+          )}
+          {(b.resources?.length ?? 0) > 0 && (
+            <Box
+              icon={<Paperclip />}
+              title="Files & links"
+              right={<span className="text-muted-foreground">{b.resources!.filter((r) => !r.handled).length} to check yourself</span>}
+            >
+              {/* Shared by the campaign: what SamClips uses by itself, and what needs a human look */}
+              <ul className="grid gap-1">
+                {[...b.resources!].sort((x, y) => Number(x.handled) - Number(y.handled)).map((r, i) => (
+                  <li key={`${r.url ?? r.what}-${i}`} className="flex items-start gap-2 rounded-lg px-2 py-1.5">
+                    <Chip tone={r.handled ? 'green' : 'orange'} className="mt-0.5 shrink-0">{r.handled ? 'Used' : 'Check yourself'}</Chip>
+                    <div className="min-w-0">
+                      {r.url ? (
+                        <a href={r.url} target="_blank" rel="noreferrer" className="font-medium hover:underline">{r.what}</a>
+                      ) : (
+                        <span className="font-medium">{r.what}</span>
+                      )}
+                      <p className="text-muted-foreground text-xs">{[r.purpose, r.status].filter(Boolean).join(' · ')}</p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
             </Box>
           )}
         </>

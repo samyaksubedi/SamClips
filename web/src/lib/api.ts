@@ -241,6 +241,8 @@ export type CampaignBrief = {
     must_not: string[]
     /** rules SamClips can't follow by itself (watermark, set song …) */
     blockers?: { rule: string; why: string; you_can?: string }[]
+    /** every file / link the campaign shares; handled = SamClips uses it, else the user should look */
+    resources?: { what: string; url: string | null; kind: string; purpose: string; handled: boolean; status: string }[]
     /** rules / files the site only shows after joining (the brief is read again then) */
     hidden_rules?: number
     hidden_files?: number
