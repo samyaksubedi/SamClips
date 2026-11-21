@@ -48,7 +48,13 @@ def _media_url(file_path: str | None) -> str | None:
         rel = Path(file_path).resolve().relative_to(paths.clips_dir().resolve())
     except ValueError:
         return None
-    return "/media/" + rel.as_posix()
+    # ?v=<file time>: a re-render writes the SAME path, so without this the browser keeps
+    # playing its cached old video (new captions "didn't change")
+    try:
+        version = f"?v={int(Path(file_path).stat().st_mtime)}"
+    except OSError:
+        version = ""
+    return "/media/" + rel.as_posix() + version
 
 
 def _thumb_url(clip_id: int, file_path: str | None) -> str | None:
