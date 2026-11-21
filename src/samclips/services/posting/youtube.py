@@ -236,10 +236,20 @@ def delete_draft(page, channel_id: str | None, title: str) -> bool:  # noqa: ANN
     if not channel_id:
         return False
     for tab in ("short", "upload"):
-        page.goto(f"https://studio.youtube.com/channel/{channel_id}/videos/{tab}", wait_until="domcontentloaded")
-        try:  # the list loads late (seen: empty after 9 s) → wait for the first row
-            page.wait_for_selector("ytcp-video-row", timeout=30_000)
-        except Exception:
+        url = f"https://studio.youtube.com/channel/{channel_id}/videos/{tab}"
+        # Studio sometimes bounces a fresh navigation back to the dashboard → try again (up to 3×)
+        found = False
+        for _ in range(3):
+            page.goto(url, wait_until="load")
+            try:  # the list loads late (seen: empty after 9 s) → wait for the first row
+                page.wait_for_selector("ytcp-video-row", timeout=20_000)
+                found = True
+                break
+            except Exception:
+                if "/videos/" in page.url:
+                    break  # really on the list, it's just empty
+                pause(2, 3)
+        if not found:
             continue  # nothing on this tab
         pause(2, 3)
         rows = page.locator("ytcp-video-row")
@@ -271,7 +281,11 @@ def delete_drafts(channel: str, titles: list[str]) -> list[str]:
     with open_browser(channel) as ctx:
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         page.goto("https://studio.youtube.com/", wait_until="domcontentloaded", timeout=60_000)
-        pause(5, 8)
+        try:  # Studio moves to /channel/UC… a moment after loading (slow sometimes → no channel id)
+            page.wait_for_url(re.compile(r"/channel/UC"), timeout=30_000)
+        except Exception:
+            pass
+        pause(2, 4)
         cid = _channel_id(page)
         for t in titles:
             if delete_draft(page, cid, t):
