@@ -92,10 +92,17 @@ function StatusCard() {
   const paused = !!ctl?.paused
   const rows = [
     // Worker heartbeat (core/control.py): is the background worker running at all?
+    // No answer from /api/control (e.g. an older API still running) → "—", never a false "Stopped"
     {
       label: 'Worker',
-      value: paused ? 'Paused' : ctl?.worker_alive ? 'Running' : 'Stopped',
-      tone: paused ? 'text-tint-orange-fg' : ctl?.worker_alive ? 'text-tint-green-fg' : 'text-destructive',
+      value: !ctl ? '—' : paused ? 'Paused' : ctl.worker_alive ? 'Running' : 'Stopped',
+      tone: !ctl
+        ? 'text-muted-foreground'
+        : paused
+          ? 'text-tint-orange-fg'
+          : ctl.worker_alive
+            ? 'text-tint-green-fg'
+            : 'text-destructive',
     },
     { label: 'Posting', value: o.dry_run ? 'Dry run' : 'Live', tone: o.dry_run ? 'text-tint-orange-fg' : 'text-tint-green-fg' },
     { label: 'Recording', value: o.recording ? `${o.recording} stream${o.recording > 1 ? 's' : ''}` : 'Off', tone: o.recording ? 'text-tint-green-fg' : 'text-muted-foreground' },
@@ -117,7 +124,7 @@ function StatusCard() {
         variant="secondary"
         size="sm"
         className="mt-3 w-full rounded-full"
-        disabled={setControl.isPending}
+        disabled={setControl.isPending || !ctl}
         onClick={() => setControl.mutate(paused ? 'resume' : 'pause')}
       >
         {paused ? <Play /> : <Pause />} {paused ? 'Resume' : 'Pause all'}
