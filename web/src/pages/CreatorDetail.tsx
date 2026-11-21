@@ -138,7 +138,7 @@ export function CreatorPage() {
           hint={c ? `${c.approved} approved · ${c.rejected} rejected` : undefined}
         />
         <StatTile icon={<Target className="size-4" />} label="Open campaigns" value={c ? c.campaigns : '—'} hint={c?.best_campaign ? `best: ${c.best_campaign.pay}` : undefined} />
-        <StatTile icon={<Eye className="size-4" />} label="Views" value={c ? compact(c.views) : '—'} hint={c ? `${c.posted} posted · tracking starts in Phase 6` : undefined} />
+        <StatTile icon={<Eye className="size-4" />} label="Views" value={c ? compact(c.views) : '—'} hint={c ? `${c.posted} posts live · views read by the tracker` : undefined} />
       </div>
 
       {/* Why clips get rejected (feeds Claude's moment picking) */}

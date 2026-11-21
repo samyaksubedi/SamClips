@@ -1,13 +1,15 @@
 """
-core/models.py — database tables for Phase 1.
+core/models.py — the database tables (overview: docs/architecture.md).
 
-    Source      one downloaded long video (podcast, VOD, ...)
-    Moment      a time range inside a Source that Claude picked as clip-worthy
-    Clip        a rendered 9:16 video made from a Moment, waiting for review
-    Job         a unit of background work for the worker (job queue)
-    ClaudeCall  log of every `claude -p` call (to watch Pro-plan usage)
+    Source / Moment / Clip     a long video → moments Claude picked → rendered 9:16 clips (review)
+    Job · ClaudeCall           the work queue · a log of every Claude call
+    LayoutProfile              remembered facecam position per channel
+    LiveChannel / LiveSession  live watchlist + recordings
+    Campaign · Creator         Campaign Scout's campaigns · the streamers we clip
+    Channel / Account / Post   our posting channels, their social accounts, each clip on each account
+    PostStat · Submission · Payout   view history · links sent to campaigns · money received
 
-More tables (campaigns, channels, accounts, posts, ...) arrive in later phases (PLAN.md §8).
+New columns are added automatically on start (core/db.py, additive only).
 """
 
 from datetime import UTC, datetime

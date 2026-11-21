@@ -102,6 +102,8 @@ uv run samclips channel add "GTA 6 Moments" --niche gta --audience tier1
 uv run samclips channel account gta-6-moments youtube @yourhandle
 uv run samclips channel account gta-6-moments instagram @yourhandle
 uv run samclips browser login gta-6-moments --url https://www.instagram.com   # log in by hand
+uv run samclips channel account gta-6-moments tiktok @yourhandle
+uv run samclips browser login gta-6-moments --url https://www.tiktok.com/login  # same window: TikTok too
 ```
 
 **YouTube upload through the official API** (recommended):

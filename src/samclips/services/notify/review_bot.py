@@ -37,7 +37,7 @@ log = logging.getLogger(__name__)
 
 _API = "https://api.telegram.org/bot{token}/{method}"
 
-# One-tap reject reasons (code → text saved on the clip; they feed the learning loop later)
+# One-tap reject reasons (code → text saved on the clip; Claude sees recent ones as "avoid similar")
 REASONS = {
     "weak": "Weak moment",
     "crop": "Bad crop / layout",

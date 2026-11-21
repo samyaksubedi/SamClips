@@ -1,11 +1,12 @@
 """
-posting/publisher.py — publish scheduled posts when their time comes (PLAN Phase 6d–f).
+posting/publisher.py — publish scheduled posts when their time comes (PLAN Phase 6d–f, 6e TikTok).
 
     queue_due()        (worker, every minute) scheduled posts whose time has come → `publish_post` jobs
-    publish(post_id)   run the platform's poster: Instagram (browser) · YouTube (API → Studio fallback)
+    publish(post_id)   run the platform's poster: Instagram + TikTok (channel bot browser) · YouTube (API →
+                       Studio fallback)
 
 Results:
-    posted     link saved, Telegram "✅ Posted"  (next: auto-submit to the campaign, PLAN 6g)
+    posted     link saved, Telegram "✅ Posted"; campaign clips are then submitted (posting/submitter.py)
     dry_run    setting posting_dry_run=true: everything filled in, stopped before Share/Publish,
                screenshot to Telegram — nothing is published
     failed     reason saved + Telegram; a logged-out account is marked so nothing else posts to it

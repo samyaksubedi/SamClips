@@ -1,4 +1,4 @@
-// pages/Live.tsx — Phase 5: the live watchlist + recordings.
+// pages/Live.tsx — the live watchlist + recordings (Twitch / YouTube / Kick).
 //   Watchlist  channels checked every few minutes; recorded automatically when they go live
 //   Sessions   each recording with chat volume, chat spikes found and clips queued, plus its
 //              strongest spikes (chat ratio + top words) — every spike became a clip job
@@ -104,7 +104,7 @@ export function LivePage() {
       <Card>
         <CardHeader>
           <CardTitle>Watchlist</CardTitle>
-          <CardDescription>Twitch and YouTube (live chat supported). Kick records, but its chat is not supported yet.</CardDescription>
+          <CardDescription>Twitch, YouTube and Kick — recording and live chat on all three.</CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3">
           <AddChannel />

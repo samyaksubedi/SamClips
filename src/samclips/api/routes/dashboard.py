@@ -164,7 +164,8 @@ def setup_steps() -> list[dict]:
         {"key": "youtube", "label": "Connect the YouTube API", "hint": "Uploads Shorts through the official API",
          "done": bool(slug and "youtube" in platforms and youtube._token_file(slug).exists()),
          "action": f"samclips youtube connect {slug or '<channel>'}"},
-        {"key": "browser", "label": "Log in to Instagram (channel browser)", "hint": "Posts Reels from instagram.com",
+        {"key": "browser", "label": "Log in to Instagram + TikTok (channel browser)",
+         "hint": "Posts Reels from instagram.com and videos from TikTok Studio",
          "done": bool(slug and browser(slug)), "action": f"samclips browser login {slug or '<channel>'}"},
         {"key": "hub", "label": "Log in to your clipping sites", "hint": "Scout + auto-submit use the hub browser",
          "done": browser("hub"), "action": "samclips browser login hub"},
@@ -402,7 +403,7 @@ def approve(clip_id: int) -> dict:
 
 @router.post("/clips/{clip_id}/reject")
 def reject(clip_id: int, body: RejectBody) -> dict:
-    """Reject a clip; the reason will feed the learning loop later."""
+    """Reject a clip; the reason goes into Claude's prompt for this creator's next videos ("avoid similar")."""
     _set_status(clip_id, "rejected", body.reason.strip() or None)
     return {"ok": True}
 
@@ -638,6 +639,20 @@ def scan_campaigns() -> dict:
 # ---------------------------------------------------------------- Creators (Phase 3b)
 
 
+def _creator_posts(s, slug: str) -> dict:  # noqa: ANN001 - Session
+    """How many of this creator's clips went live, and their views (latest tracker readings)."""
+    from samclips.core.models import Post
+
+    posted, views = s.execute(
+        select(func.count(Post.id), func.coalesce(func.sum(Post.views), 0))
+        .join(Clip, Clip.id == Post.clip_id)
+        .join(Moment, Moment.id == Clip.moment_id)
+        .join(Source, Source.id == Moment.source_id)
+        .where(Source.creator_slug == slug, Post.status == "posted")
+    ).one()
+    return {"posted": int(posted or 0), "views": int(views or 0)}
+
+
 def _creator_stats(s, slug: str) -> dict:  # noqa: ANN001 - Session
     """Clip counts by status, sources, campaigns and top reject reasons for one creator."""
     from samclips.core.models import Campaign
@@ -688,9 +703,8 @@ def _creator_stats(s, slug: str) -> dict:  # noqa: ANN001 - Session
             else None
         ),
         "reject_reasons": [{"reason": r, "count": n} for r, n in reasons],
-        # Filled once Phase 6 posts + tracks videos
-        "posted": 0,
-        "views": 0,
+        # Posts that went live + their latest view counts (tracker)
+        **_creator_posts(s, slug),
     }
 
 

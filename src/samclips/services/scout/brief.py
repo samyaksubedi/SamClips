@@ -70,12 +70,12 @@ CAPABILITIES = """SamClips CAN by itself:
 - cut 15–90 s vertical 9:16 clips: facecam + gameplay split, face tracking, blurred background
 - burned-in word-by-word captions and a hook title text at the top
 - post caption text with any #hashtags, @mentions, links in caption, and a disclosure like #ad
-- post to YouTube Shorts and Instagram Reels; submit the post link to the campaign site
+- post to YouTube Shorts, Instagram Reels and TikTok; submit the post link to the campaign site
 - spread posts over the day, limit posts per day, keep clips within a length range
 SamClips CAN NOT (yet):
 - put a logo, watermark, image, sticker, QR code or channel-name overlay ON the video
 - add or use a specific song / sound / audio track, voice-over, or the platform's own sound library
-- post to TikTok, X/Twitter, Facebook or Snapchat (TikTok coming later)
+- post to X/Twitter, Facebook or Snapchat; use a TikTok sound from TikTok's library
 - Instagram "paid partnership" toggle, collab posts, pinned comments, editing the profile bio/link
 - film original / face-cam / UGC content, reviews, or anything not cut from existing footage
 - custom effects or edits: memes, zooms, transitions, specific fonts/colors, green screen

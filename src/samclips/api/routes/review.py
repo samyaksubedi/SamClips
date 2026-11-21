@@ -107,14 +107,14 @@ def add_source(url: str = Form(...), count: int = Form(5)) -> RedirectResponse:
 
 @router.post("/clips/{clip_id}/approve")
 def approve_clip(clip_id: int) -> RedirectResponse:
-    """Approve a clip (Phase 6: approving will also schedule posting)."""
+    """Approve a clip (legacy page: only marks it approved; the dashboard / Telegram also schedule posts)."""
     _set_clip_status(clip_id, "approved")
     return RedirectResponse("/legacy/", status_code=303)
 
 
 @router.post("/clips/{clip_id}/reject")
 def reject_clip(clip_id: int, reason: str = Form("")) -> RedirectResponse:
-    """Reject a clip; the reason will feed the learning loop later."""
+    """Reject a clip; the reason goes into Claude's prompt for this creator's next videos ("avoid similar")."""
     _set_clip_status(clip_id, "rejected", reason.strip() or None)
     return RedirectResponse("/legacy/", status_code=303)
 

@@ -40,7 +40,7 @@ src/samclips/
     live/        watcher, recorder, chat (Twitch IRC, YouTube), kick_chat (Centrifugo), official_api,
                  campaign_watch (joined-campaign creators live? → Telegram Record; worker thread)
     scout/       campaign sites, extraction, scoring, briefs, pictures
-    posting/     scheduler, publisher, youtube, instagram, submitter, audiences
+    posting/     scheduler, publisher, youtube, instagram, tiktok, submitter, audiences
     browser/     session (bot browsers), healing (self-healing selectors), youtube_ask
     tracker/     stats (read numbers), service (schedule), earnings, learning, summary
     notify/      telegram (send), review_bot (buttons + commands loop), commands, messages, cards

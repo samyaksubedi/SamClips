@@ -2,7 +2,7 @@
 //   Cards: thumbnail (click → big player window), hook, score/length/cold open, quick actions.
 //   Player window (components/ClipPlayer): full-height uncropped clip + details, keyboard review
 //   (← → next/previous, A approve, R reject, C copy caption) — fast to go through a whole queue.
-// Tabs filter by status. Reject asks for an optional reason (feeds the learning loop later).
+// Tabs filter by status. Reject asks for an optional reason (Claude avoids similar moments next time).
 import { Check, Clapperboard, Copy, Play, RefreshCw, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
@@ -221,7 +221,7 @@ export function ReviewPage({ creator }: { creator?: string } = {}) {
         onCopy={copyCaption}
       />
 
-      {/* Reject dialog: the reason feeds the learning loop later */}
+      {/* Reject dialog: the reason teaches Claude what to avoid for this creator */}
       <Dialog open={rejecting !== null} onOpenChange={(o) => !o && setRejecting(null)}>
         <DialogContent>
           <DialogHeader>

@@ -6,8 +6,8 @@ live/discover.py — "who is live in GTA 6 right now?" (PLAN 2b: discovery).
     alert_new()        Telegram: creators with an OPEN CAMPAIGN who are live and not on the watchlist,
                        with a [🔴 Record] button (adds them to the live watchlist)
 
-Twitch: needs the official Twitch API (a free Twitch developer app: client id + secret) — not built
-yet; using Twitch's own website keys from our app isn't allowed.
+YouTube only: Twitch / Kick have no keyless search we may use. Creators you care about on any
+platform are watched by live/campaign_watch.py (joined campaigns + creators you clipped).
 """
 
 import logging

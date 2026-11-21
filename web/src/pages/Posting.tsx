@@ -1,5 +1,5 @@
 // pages/Posting.tsx — our channels + their accounts, and the queue of scheduled / finished posts.
-// Approving a clip (Review or Telegram) schedules it here; the posters (Phase 6d–f) publish them.
+// Approving a clip (Review or Telegram) schedules it here; the posters (YouTube, Instagram, TikTok) publish them.
 import { Ban } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'

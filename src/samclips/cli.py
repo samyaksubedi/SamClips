@@ -805,13 +805,13 @@ app.add_typer(post_app, name="post")
 @post_app.command("test")
 def post_test(
     clip_id: int = typer.Argument(..., help="Clip to try (any clip with a video file)"),
-    platform: str = typer.Option("instagram", "--platform", help="instagram | youtube"),
+    platform: str = typer.Option("instagram", "--platform", help="instagram | youtube | tiktok"),
     channel: str = typer.Option(None, "--channel", help="Channel slug (default: the first channel)"),
     real: bool = typer.Option(False, "--real", help="Actually publish (default: dry run, stop before Share)"),
 ) -> None:
     """Try posting one clip now, outside the schedule (dry run unless --real)."""
     from samclips.core.models import Account, Channel, Clip, Moment
-    from samclips.services.posting import instagram, youtube
+    from samclips.services.posting import instagram, tiktok, youtube
     from samclips.services.posting.instagram import DryRun
 
     with session_scope() as s:
@@ -829,6 +829,8 @@ def post_test(
     try:
         if platform == "instagram":
             url = instagram.post_reel(slug, handle, video, caption, dry_run=not real)
+        elif platform == "tiktok":
+            url = tiktok.post_video(slug, handle, video, caption, dry_run=not real)
         else:
             url = youtube.upload(slug, video, title, caption, hashtags, dry_run=not real)
         console.print(f"[green]Posted:[/] {url}")
@@ -957,7 +959,7 @@ def heal_list() -> None:
 
 
 @heal_app.command("clear")
-def heal_clear(script: str = typer.Argument(..., help="Script name, e.g. instagram / youtube_studio")) -> None:
+def heal_clear(script: str = typer.Argument(..., help="Script name, e.g. instagram / tiktok / youtube_studio")) -> None:
     """Forget the repairs of one script (the code's own selectors are used again)."""
     from samclips.services.browser import healing
 
