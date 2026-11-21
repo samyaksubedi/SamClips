@@ -104,6 +104,25 @@ class LiveInfo:
     video_id: str
 
 
+def _bot_cookies() -> tuple | None:
+    """
+    yt-dlp cookies for YouTube's "confirm you're not a bot" check: the setting ytdlp_cookies_browser,
+    else a logged-in bot browser (ask = Google account, then the posting channels). None if none.
+    """
+    from samclips import paths
+    from samclips.config import get_settings
+
+    chosen = get_settings().ytdlp_cookies_browser
+    if chosen:
+        name, _, profile = chosen.partition(":")
+        return (name, profile or None, None, None)
+    root = paths.data_dir() / "browser"
+    for folder in [root / "ask", *sorted(p for p in root.iterdir() if p.is_dir() and p.name not in ("ask", "hub"))]:
+        if (folder / "Default" / "Network" / "Cookies").exists() or (folder / "Default" / "Cookies").exists():
+            return ("brave", str(folder / "Default"), None, None)
+    return None
+
+
 def check_live(channel: Channel, max_height: int = 1080) -> LiveInfo | None:
     """
     Is the channel live? If yes, return the stream details (incl. a recordable URL); else None.
@@ -129,13 +148,26 @@ def check_live(channel: Channel, max_height: int = 1080) -> LiveInfo | None:
         "no_warnings": True,
         "logger": _Quiet(),
         "skip_download": True,
-        # Separate best video ≤ max_height + best audio (YouTube live), else one combined stream (Twitch/Kick)
-        "format": f"bv*[height<={max_height}]+ba/best[height<={max_height}]/best",
+        # ONE stream with picture + sound together first (YouTube live HLS 91–96 / 300–301, Twitch, Kick):
+        # recording YouTube's separate video + audio streams and joining them left the Speed clips'
+        # picture late vs the voice (2026-11-20/22). Separate streams only if no combined one exists.
+        "format": (
+            f"best[height<={max_height}][vcodec!=none][acodec!=none]"
+            f"/bv*[height<={max_height}]+ba/best[height<={max_height}]/best"
+        ),
         "js_runtimes": {"node": {}, "deno": {}},
     }
     try:
-        with YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(channel.live_url, download=False)
+        try:
+            with YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(channel.live_url, download=False)
+        except Exception as exc:
+            # YouTube's "Sign in to confirm you're not a bot" → once more with a bot browser's cookies
+            cookies = _bot_cookies() if "not a bot" in str(exc).lower() else None
+            if not cookies:
+                raise
+            with YoutubeDL({**opts, "cookiesfrombrowser": cookies}) as ydl:
+                info = ydl.extract_info(channel.live_url, download=False)
     except Exception as exc:
         # "not currently live" / "This live event will begin in..." are the normal offline answers
         msg = str(exc).lower()
