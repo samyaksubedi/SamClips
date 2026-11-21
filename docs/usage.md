@@ -14,6 +14,7 @@
 | **Stats** | views per day, posts by views, estimated pay, "what works", earnings + payouts |
 | Jobs | the worker's queue |
 | Styles | style layers and learned playbooks |
+| **Settings** | every setting with switches / dropdowns: posting, Telegram, scout, live, clips, captions, downloads, keys — saved instantly, used within a minute (no restart) |
 
 The sidebar card shows whether the worker is running and has a **Pause all / Resume** button.
 
@@ -33,6 +34,7 @@ Type a command to the bot (or tap it in the `/` menu):
 | `/earnings` | estimated earnings per campaign + paid out |
 | `/summary` | the daily summary, right now |
 | `/pause` · `/resume` | stop / restart all automation (running recordings finish) |
+| `/settings` | change settings with buttons: switches flip on tap, numbers/choices show quick values; turning real posting on asks first; keys + text settings only on the dashboard |
 
 Only your own chat (`SAMCLIPS_TELEGRAM_CHAT_ID`) gets answers.
 

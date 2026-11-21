@@ -89,8 +89,12 @@ def add_channel(url: str, *, niche: str | None = None, creator: str | None = Non
 class Watcher:
     """The live loop. `run()` blocks until `stop()` (Ctrl+C in the CLI)."""
 
+    @property
+    def settings(self):  # noqa: ANN201 - Settings
+        """Always the current settings (changed from the dashboard / Telegram → used on the next check)."""
+        return get_settings()
+
     def __init__(self) -> None:
-        self.settings = get_settings()
         self.stop_event = threading.Event()
         self.active: dict[int, _Active] = {}  # channel row id → running recording
         self.last_ram_check = 0.0

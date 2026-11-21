@@ -24,8 +24,8 @@ in headless mode (`claude -p`), so it runs on your Claude subscription and needs
 | **Posting** | Approved clips are scheduled into your audience's best hours; posted to YouTube (official API, Studio fallback) and Instagram (bot browser); links submitted to the campaign. **Dry run by default** |
 | **Self-healing scripts** | When a site changes a button, Claude finds the new one from a screenshot. The fix is tested on the page and proven by a dry run before a real post uses it |
 | **Tracker** | Views / likes / comments of every post (30 min → 3 h → daily), estimated earnings per campaign, payouts, a daily Telegram summary, and a learning loop: your best and worst hooks feed back into clip picking |
-| **Dashboard** | `http://127.0.0.1:8000` — Home, Review, Videos, Live, Creators, Campaigns, Posting, Stats, Jobs, Styles; pause / resume everything |
-| **Telegram** | Clip previews with Approve / Reject / Re-render, campaign alerts, and commands: `/status /review /posts /campaigns /creators /live /earnings /summary /pause /resume` |
+| **Dashboard** | `http://127.0.0.1:8000` — Home, Review, Videos, Live, Creators, Campaigns, Posting, Stats, Jobs, Styles, Settings; pause / resume everything; settings change live without a restart |
+| **Telegram** | Clip previews with Approve / Reject / Re-render, campaign alerts, and commands: `/status /review /posts /campaigns /creators /live /earnings /summary /settings /pause /resume` |
 
 ## Requirements
 

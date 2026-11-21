@@ -11,6 +11,7 @@ notify/commands.py — the Telegram mini dashboard: type a command to the bot, g
     /summary    the daily summary right now
     /pause      stop taking jobs, posting, scanning and new recordings
     /resume     start again
+    /settings   change settings with buttons (notify/settings_bot.py)
     /help       this list
 
 Replies use the same layout as every other alert (notify/messages.py). Only the configured chat
@@ -71,6 +72,7 @@ MENU = [
     ("summary", "Today's summary"),
     ("pause", "Pause everything"),
     ("resume", "Resume"),
+    ("settings", "Change settings"),
     ("help", "All commands"),
 ]
 
@@ -99,7 +101,8 @@ HELP_GROUPS = [
     ("🎬 Clips & posts", [("review", "📥", "clips waiting for you"), ("posts", "📤", "scheduled + latest posts")]),
     ("🎯 Find work", [("campaigns", "🎯", "best campaigns right now"), ("creators", "👤", "who we clip"),
                      ("live", "🔴", "streamers live / recording")]),
-    ("⚙️ Control", [("pause", "⏸", "stop everything new"), ("resume", "▶️", "start again")]),
+    ("⚙️ Control", [("pause", "⏸", "stop everything new"), ("resume", "▶️", "start again"),
+                    ("settings", "⚙️", "change settings")]),
 ]  # fmt: skip
 
 
@@ -443,6 +446,14 @@ def cmd_summary() -> Reply:
     return summary.build_text(summary.day_numbers(), title="Summary so far"), None
 
 
+def cmd_settings() -> Reply:
+    """The settings menu (notify/settings_bot.py) — its buttons change settings in place."""
+    from samclips.services.notify import settings_bot
+
+    text, rows = settings_bot.home()
+    return Reply(text, rows)
+
+
 def cmd_pause() -> Reply:
     """Pause the automation."""
     control.pause("telegram")
@@ -477,6 +488,7 @@ COMMANDS: dict[str, Callable[[], Reply]] = {
     "summary": cmd_summary,
     "pause": cmd_pause,
     "resume": cmd_resume,
+    "settings": cmd_settings,
 }
 
 

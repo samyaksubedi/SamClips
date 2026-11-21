@@ -324,7 +324,27 @@ export type Earnings = {
   payouts: Payout[]
 }
 
-export type ControlState = { paused: { by: string; at: string | null } | null; worker_alive: boolean; live_alive: boolean }
+/** One editable setting (services/settings_ui.py). Secrets never come with a value. */
+export type SettingItem = {
+  key: string
+  label: string
+  help: string
+  kind: 'bool' | 'int' | 'float' | 'choice' | 'text' | 'secret'
+  value: unknown
+  display: string
+  default: unknown
+  changed: boolean
+  options: { value: string | number | boolean; label: string }[]
+  min: number | null
+  max: number | null
+  step: number | null
+  unit: string
+  danger_on: unknown
+  danger_text: string
+}
+export type SettingGroup = { key: string; title: string; icon: string; description: string; items: SettingItem[] }
+
+export type ControlState ={ paused: { by: string; at: string | null } | null; worker_alive: boolean; live_alive: boolean }
 
 export type Templates = Record<'niche' | 'creator', TemplateLayer[]>
 
@@ -398,4 +418,9 @@ export const api = {
   trackNow: () => post<{ job_id: number }>('/api/stats/track'),
   control: () => request<ControlState>('/api/control'),
   setControl: (action: 'pause' | 'resume') => post<ControlState>(`/api/control/${action}`),
+  // Settings page (also /settings in Telegram)
+  settings: () => request<SettingGroup[]>('/api/settings'),
+  saveSetting: (key: string, value: unknown) =>
+    request<SettingItem>(`/api/settings/${key}`, { method: 'PUT', body: JSON.stringify({ value }) }),
+  resetSetting: (key: string) => post<SettingItem>(`/api/settings/${key}/reset`),
 }

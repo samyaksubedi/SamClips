@@ -278,6 +278,25 @@ def handle_press(cq: dict) -> None:
         _call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": f"/{parts[1]}"})
         send_reply(msg["chat"]["id"], commands.answer(f"/{parts[1]}"))
         return
+    # /settings buttons: "st:…" → change the setting, redraw the same message
+    if parts[0] == "st":
+        from samclips.services.notify import settings_bot
+
+        (text, rows), toast = settings_bot.press(cq.get("data") or "")
+        body = {
+            "chat_id": msg["chat"]["id"],
+            "message_id": msg["message_id"],
+            "text": text,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True,
+            "reply_markup": {"inline_keyboard": rows},
+        }
+        try:
+            _call("editMessageText", body)
+        except httpx.HTTPStatusError:
+            pass  # "message is not modified" (same screen tapped twice) — nothing to do
+        _call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": toast})
+        return
     # Discovery alert: record a live YouTube channel (its id isn't a number → handled first)
     if parts[0] == "lr":
         from samclips.services.live import discover

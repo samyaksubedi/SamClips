@@ -10,6 +10,7 @@ import { PostingPage } from '@/pages/Posting'
 import { LivePage } from '@/pages/Live'
 import { OverviewPage } from '@/pages/Overview'
 import { ReviewPage } from '@/pages/Review'
+import { SettingsPage } from '@/pages/Settings'
 import { StatsPage } from '@/pages/Stats'
 import { StylesPage } from '@/pages/Styles'
 import { VideosPage } from '@/pages/Videos'
@@ -30,6 +31,7 @@ export default function App() {
         <Route path="/stats" element={<StatsPage />} />
         <Route path="/jobs" element={<JobsPage />} />
         <Route path="/styles" element={<StylesPage />} />
+        <Route path="/settings" element={<SettingsPage />} />
         {/* Unknown URL → overview */}
         <Route path="*" element={<OverviewPage />} />
       </Routes>

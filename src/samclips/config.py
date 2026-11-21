@@ -7,7 +7,6 @@ Values come from (highest priority first):
     3. the defaults written below
 """
 
-from functools import lru_cache
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -145,7 +144,59 @@ class Settings(BaseSettings):
     api_port: int = 8000
 
 
-@lru_cache
+ENV_FILE = PROJECT_ROOT / ".env"
+_state: dict = {"settings": None, "mtime": None}  # cached Settings + the .env time they were read at
+
+
+def _env_mtime() -> tuple | None:
+    """Which .env and when it last changed (None = no .env)."""
+    try:
+        return (str(ENV_FILE), ENV_FILE.stat().st_mtime_ns)
+    except OSError:
+        return None
+
+
 def get_settings() -> Settings:
-    """Return the settings, loaded once and cached for the whole process."""
-    return Settings()
+    """
+    The settings, cached — but re-read automatically when .env changes, so a setting changed on
+    the dashboard / in Telegram reaches the worker and the live recorder without a restart.
+    (Checking the file's time is one tiny system call; the settings are only parsed again on change.)
+    """
+    mtime = _env_mtime()
+    if _state["settings"] is None or mtime != _state["mtime"]:
+        # _env_file: read the CURRENT ENV_FILE (tests point it at a temp file)
+        _state["settings"], _state["mtime"] = Settings(_env_file=ENV_FILE), mtime
+    return _state["settings"]
+
+
+def _clear_cache() -> None:
+    """Forget the cached settings (tests change environment variables and call this)."""
+    _state["settings"] = None
+
+
+get_settings.cache_clear = _clear_cache  # type: ignore[attr-defined] - same API as the old lru_cache
+
+
+def write_env(name: str, value: str) -> None:
+    """Set NAME=value in the project's .env (created if missing; an existing line is replaced in place)."""
+    lines = ENV_FILE.read_text(encoding="utf-8").splitlines() if ENV_FILE.exists() else []
+    new, done = [], False
+    for ln in lines:
+        if ln.startswith(f"{name}="):
+            if not done:  # keep the line where it was (the .env stays readable)
+                new.append(f"{name}={value}")
+                done = True
+            continue
+        new.append(ln)
+    if not done:
+        new.append(f"{name}={value}")
+    ENV_FILE.write_text("\n".join(new) + "\n", encoding="utf-8")
+    _clear_cache()
+
+
+def unset_env(name: str) -> None:
+    """Remove NAME from .env (→ back to the default written in Settings)."""
+    if ENV_FILE.exists():
+        lines = [ln for ln in ENV_FILE.read_text(encoding="utf-8").splitlines() if not ln.startswith(f"{name}=")]
+        ENV_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _clear_cache()

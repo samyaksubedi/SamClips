@@ -12,6 +12,7 @@ import {
   Moon,
   Palette,
   Radio,
+  Settings as SettingsIcon,
   Sun,
   Target,
   Users,
@@ -67,6 +68,7 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
     items: [
       { to: '/jobs', label: 'Jobs', icon: ListChecks },
       { to: '/styles', label: 'Styles', icon: Palette },
+      { to: '/settings', label: 'Settings', icon: SettingsIcon },
     ],
   },
 ]

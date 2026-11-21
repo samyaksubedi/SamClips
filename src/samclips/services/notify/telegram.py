@@ -20,7 +20,7 @@ import time
 
 import httpx
 
-from samclips.config import PROJECT_ROOT, get_settings
+from samclips.config import get_settings
 
 log = logging.getLogger(__name__)
 
@@ -73,12 +73,10 @@ def find_chat_id(token: str) -> str | None:
 
 
 def save_to_env(name: str, value: str) -> None:
-    """Set NAME=value in the project's .env (created if missing; an existing line is replaced)."""
-    env = PROJECT_ROOT / ".env"
-    lines = env.read_text(encoding="utf-8").splitlines() if env.exists() else []
-    lines = [ln for ln in lines if not ln.startswith(f"{name}=")] + [f"{name}={value}"]
-    env.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    get_settings.cache_clear()  # reload settings with the new value
+    """Set NAME=value in the project's .env (kept for older callers; see config.write_env)."""
+    from samclips.config import write_env
+
+    write_env(name, value)
 
 
 def notify_photo(photo, caption: str, buttons: list | None = None) -> bool:  # noqa: ANN001 - Path

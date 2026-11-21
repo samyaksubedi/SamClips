@@ -68,6 +68,19 @@ export function useSetControl() {
     onSuccess: (data) => qc.setQueryData(['control'], data),
   })
 }
+// --- Settings page ---
+export const useSettings = () => useQuery({ queryKey: ['settings'], queryFn: api.settings, refetchInterval: SLOW })
+export function useSettingChange() {
+  const qc = useQueryClient()
+  // Settings changed in Telegram show up here too (refetch); the sidebar's dry-run badge follows
+  const refresh = () => {
+    for (const key of ['settings', 'overview']) qc.invalidateQueries({ queryKey: [key] })
+  }
+  return {
+    save: useMutation({ mutationFn: (v: { key: string; value: unknown }) => api.saveSetting(v.key, v.value), onSuccess: refresh }),
+    reset: useMutation({ mutationFn: (key: string) => api.resetSetting(key), onSuccess: refresh }),
+  }
+}
 export const useCreators = () => useQuery({ queryKey: ['creators'], queryFn: api.creators, refetchInterval: SLOW })
 export const useCreator = (slug: string) =>
   useQuery({ queryKey: ['creator', slug], queryFn: () => api.creator(slug), refetchInterval: LIVE })

@@ -10,6 +10,9 @@
                      → queues clip jobs for the worker
 ```
 
+Settings live in `.env`; `get_settings()` re-reads it when it changes, so the Settings page / Telegram
+`/settings` (services/settings_ui.py) reach every process within a minute.
+
 They share state only through the SQLite database (WAL mode) and a few small files in the data
 folder: `paused.json` (pause flag), `heartbeat_worker` / `heartbeat_live` (for `/status`),
 `daily_summary.json`, `browser/selector_fixes.json` (self-healing repairs).
