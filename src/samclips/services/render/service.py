@@ -116,6 +116,8 @@ def render_clip(
 
     # --- 2. Layout per segment (segments = kept ranges split at camera cuts) ---
     segments = plan_segments(video_path, video_info, keep, layout=template.layout, facecam=facecam)
+    # Camera-cut splits can leave slivers (0.06 s) → join them to the touching neighbour
+    segments = merge_slivers(segments)
 
     # --- 3. Timeline: [teaser segments] + [all moment segments] ---
     pieces = [_Piece(seg, 0, start) for seg in segments]
@@ -166,7 +168,12 @@ def render_clip(
         else:
             lines.append(f"[f{i}]null[v{i}]")
         if video_info.has_audio:
-            lines.append(f"[{inp}:a]atrim=start={a:.3f}:end={b:.3f},asetpts=PTS-STARTPTS[a{i}]")
+            # 15 ms fade in/out at every cut: a hard audio cut clicks / sounds choppy on fast edits
+            fade = AUDIO_FADE_SEC if (b - a) > 4 * AUDIO_FADE_SEC else 0
+            fades = (
+                f",afade=t=in:d={fade}:curve=tri,afade=t=out:st={b - a - fade:.3f}:d={fade}:curve=tri" if fade else ""
+            )
+            lines.append(f"[{inp}:a]atrim=start={a:.3f}:end={b:.3f},asetpts=PTS-STARTPTS{fades}[a{i}]")
             concat_inputs += f"[v{i}][a{i}]"
         else:
             concat_inputs += f"[v{i}]"
@@ -304,6 +311,27 @@ def _resnap(old: list[Word], new: list[Word], a: float, b: float, video_duration
     return max(0.0, min(a, first.start - 0.05)), min(video_duration, max(b, last.end + 0.15))
 
 
+MIN_PIECE_SEC = 0.35  # shorter bits of video/audio sound and look like glitches
+AUDIO_FADE_SEC = 0.015  # tiny fade at each cut so it doesn't click
+
+
+def merge_slivers(segments: list[Segment], min_sec: float = MIN_PIECE_SEC) -> list[Segment]:
+    """
+    Segments shorter than `min_sec` are joined to a neighbour they TOUCH (same time line, a camera-cut
+    split): the longer neighbour's layout is kept. A sliver that touches nothing stays (it's speech
+    between pauses, already padded by the silence cutter).
+    """
+    out: list[Segment] = []
+    for seg in segments:
+        if out and abs(out[-1].b - seg.a) < 1e-3 and (seg.b - seg.a < min_sec or out[-1].b - out[-1].a < min_sec):
+            prev = out[-1]
+            keep = prev if (prev.b - prev.a) >= (seg.b - seg.a) else seg  # the longer one decides the framing
+            out[-1] = Segment(prev.a, seg.b, keep.layout, keep.params)
+        else:
+            out.append(seg)
+    return out
+
+
 def _teaser_pieces(segments: list[Segment], teaser: tuple[float, float]) -> list[_Piece]:
     """
     The parts of the moment's segments that fall inside the teaser window, with the same
@@ -313,9 +341,12 @@ def _teaser_pieces(segments: list[Segment], teaser: tuple[float, float]) -> list
     parts = []
     for seg in segments:
         a, b = max(seg.a, t_a), min(seg.b, t_b)
-        if b - a > 0.05:
+        # Slivers (a 0.06 s piece made clip #1's opening sound garbled) are left out
+        if b - a >= MIN_PIECE_SEC:
             parts.append(Segment(a, b, seg.layout, seg.params))
-    if not parts:
+    # A cold open must be ONE smooth bit of the payoff: chopped into many pieces it sounds broken
+    # → no cold open then (the clip simply starts at the moment)
+    if not parts or len(parts) > 2 or sum(p.b - p.a for p in parts) < 1.5:
         return []
     # Input 1 is seeked to the first teaser part's start
     return [_Piece(p, 1, parts[0].a) for p in parts]
