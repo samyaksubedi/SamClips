@@ -96,3 +96,27 @@ def test_specific_video_links_beat_the_channel(monkeypatch) -> None:  # noqa: AN
     links = ["https://www.twitch.tv/videos/2933247628", "https://twitch.tv/bendadonnn"]
     assert campaign_clips.footage_urls(links, 2) == ["https://www.twitch.tv/videos/2933247628"]
     assert campaign_clips.footage_urls(["https://twitch.tv/asianjeff"], 2) == ["https://www.twitch.tv/videos/999"]
+
+
+def test_youtube_channel_links_map_to_the_channel(monkeypatch) -> None:  # noqa: ANN001
+    """'…/@name/live' (Dylan Page's link) must list the channel's streams, not '…/live/streams'."""
+    import contextlib
+
+    seen = []
+
+    @contextlib.contextmanager
+    def fake_ydl(_opts):  # noqa: ANN001, ANN202
+        class Y:
+            def extract_info(self, url, download=False):  # noqa: ANN001, ANN202, ARG002
+                seen.append(url)
+                return {"entries": [{"url": "https://www.youtube.com/watch?v=a", "duration": 9000}]}
+
+        yield Y()
+
+    import samclips.services.indexer.collect as collect
+
+    monkeypatch.setattr(collect, "_ydl", fake_ydl)
+    assert campaign_clips.footage_urls(["https://www.youtube.com/@dylan.page./live"], 1) == [
+        "https://www.youtube.com/watch?v=a"
+    ]
+    assert seen[0] == "https://www.youtube.com/@dylan.page./streams"

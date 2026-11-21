@@ -93,19 +93,30 @@ def _newest_long_videos(channel_url: str, n: int) -> list[str]:
 
     if "twitch.tv/" in channel_url:
         name = channel_url.rstrip("/").split("twitch.tv/")[1].split("/")[0]
-        listing = f"https://www.twitch.tv/{name}/videos?filter=archives&sort=time"
+        listings = [f"https://www.twitch.tv/{name}/videos?filter=archives&sort=time"]
     elif "youtube.com/" in channel_url:
-        listing = channel_url.rstrip("/").removesuffix("/videos").removesuffix("/streams") + "/streams"
+        # Any channel link (…/@name/live, /featured, /videos, /streams) → the channel itself:
+        # its Live tab (past streams) first, then its Videos tab (channels that upload VODs there)
+        m = re.search(r"youtube\.com/(@[^/?#]+|channel/[^/?#]+|c/[^/?#]+|user/[^/?#]+)", channel_url)
+        if not m:
+            return []
+        base = f"https://www.youtube.com/{m.group(1)}"
+        listings = [f"{base}/streams", f"{base}/videos"]
     else:
         return []
-    try:
-        with _ydl({"extract_flat": True, "playlistend": 12}) as ydl:
-            info = ydl.extract_info(listing, download=False)
-    except Exception as exc:  # channel without a streams tab, private, rate-limited …
-        log.warning("Could not list %s: %s", listing, exc)
-        return []
+    entries: list = []
+    for listing in listings:
+        try:
+            with _ydl({"extract_flat": True, "playlistend": 12}) as ydl:
+                info = ydl.extract_info(listing, download=False)
+        except Exception as exc:  # channel without a streams tab, private, rate-limited …
+            log.warning("Could not list %s: %s", listing, exc)
+            continue
+        entries = [e for e in info.get("entries") or [] if e and e.get("url") and e.get("live_status") != "is_live"]
+        if entries:
+            break
     urls = []
-    for e in info.get("entries") or []:
+    for e in entries:
         if not e or not e.get("url"):
             continue
         if e.get("live_status") == "is_live":

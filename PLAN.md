@@ -545,7 +545,20 @@ connected, Whop connected. SamClips channel `clipped-in-vice`: YouTube + Instagr
 3. Vyro / Promote.fun / Clipster accounts + payouts (Nepal).
 4. Check NAO / Tokyo Girl pictures. Optional: Twitch + Kick developer apps.
 
+**Update 2026-11-22**: dry run OFF, auto-approve ≥ 90 on, Claude → Codex backup, campaign rules
+enforced in code (exact caption, tags, hashtag policy, title tags, label vs text disclosure, per-day
+limit, submit deadline), Record-from-alert links the stream to its campaign. Content Rewards auto-submit
+rebuilt on the REAL form (dry run passes on 3 joined campaigns: Dylan Page, AsianJeff, BenDaDonnn x
+Puffco). The site's platform list wins over the rules doc (Lacy = X only → un-joined in the app).
+Next: first real "Make clips" → post → submit.
+
 **To build next**
+- X (Twitter) posting — A8 below (user links an X account first).
+- Campaign "reference materials": read Google Drive folders / Notion / PDF rules and the campaign's
+  "files" (unlocked after joining); watch example clips (style hints) — today only the page, public
+  Google Docs and the Reach page are read.
+- Footage links still not handled: Google Drive FOLDERS, Kick VODs / channels, X / TikTok / Instagram
+  video links (yt-dlp can do most) — today: YouTube video/live/channel, Twitch VOD/channel, Drive file, .mp4.
 - More automation A1–A7 (see "More automation" below): start on boot, new upload alerts, campaign
   results + earnings, budget guard, auto-approve, repost winners, upkeep.
 - Read campaign verdicts (approved / rejected per submission) from the clipping sites into the tracker
@@ -828,6 +841,7 @@ Order: **A1 → A3 (with Content Rewards auto-submit, once a campaign is joined)
 | A4 | **Budget guard for joined campaigns** | budget ≥ 90 % used / ended / locked → stop scheduling clips for it, cancel not-yet-posted ones for that campaign, Telegram warning + the next best similar campaign | uses Campaign Scout's exact numbers |
 | A5 | **Auto-approve (opt-in, off by default)** | per creator: approval rate ≥ 90 % over ≥ 10 reviewed clips AND clip score ≥ 90 → approved + scheduled automatically, Telegram note with Undo | setting + creator-page switch |
 | A6 | **Repost winners** | a post with strong views (e.g. ≥ 50K or top 10 %) → schedule the same clip on the apps it isn't on yet (never twice on one app — Uniqueness rule) | uses the tracker |
+| A8 | **X (Twitter) as a 4th platform** (asked 2026-11-22) | user creates + links an X account for `clipped-in-vice` (logged into the channel bot browser, connected in Content Rewards) → `posting/x.py`: x.com compose → attach video → caption (+ tags) → Post, read the post URL, dry run like the others; scheduler + "allowed platforms" already know `x`; self-healing selectors; tracker reads X views | unlocks X-only campaigns (e.g. Lacy $5K pool, skipped 2026-11-22); X limits video length/size by account tier — check before building |
 | A7 | **Upkeep** | weekly `yt-dlp` update (it breaks when YouTube changes); nightly database backup (keep 7); weekly Telegram report (views, earnings, best clip, best campaign) | small |
 
 **Not automated, on purpose:** fake engagement to "warm up" accounts (likes / follows / watch bots — gets
