@@ -297,6 +297,16 @@ def handle_press(cq: dict) -> None:
             pass  # "message is not modified" (same screen tapped twice) — nothing to do
         _call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": toast})
         return
+    # Joined-campaign live alert: [🔴 Record] / [Skip] ("lw:twitch:kaicenat" / "lx:…")
+    if parts[0] in ("lw", "lx"):
+        from samclips.services.live import campaign_watch
+
+        data = (cq.get("data") or "")[3:]
+        toast = campaign_watch.record(data) if parts[0] == "lw" else campaign_watch.skip(data)
+        _call("editMessageReplyMarkup", {"chat_id": msg["chat"]["id"], "message_id": msg["message_id"],
+                                         "reply_markup": {"inline_keyboard": []}})  # fmt: skip
+        _call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": toast})
+        return
     # Discovery alert: record a live YouTube channel (its id isn't a number → handled first)
     if parts[0] == "lr":
         from samclips.services.live import discover

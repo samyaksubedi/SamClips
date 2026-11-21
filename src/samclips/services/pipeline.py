@@ -82,6 +82,42 @@ def create_source(url: str, clips_wanted: int | None = None, options: dict | Non
     return source_id
 
 
+def link_creator_from_channel(source_id: int) -> str | None:
+    """
+    Video with no creator yet → link it to the creator of the channel that uploaded it.
+
+    "IShowSpeed" (from yt-dlp) → the existing creator IShowSpeed, or a new one (+ their YouTube
+    picture). The channel decides, never the title: a Kai Cenat video titled "…with Speed" is Kai's.
+    A creator chosen by hand always wins (this does nothing then). Returns the creator slug or None.
+    """
+    from samclips.services import avatars, creators
+    from samclips.services.ingest.service import read_meta
+
+    with session_scope() as s:
+        src = s.get(Source, source_id)
+        if src is None or src.creator_slug:
+            return src.creator_slug if src else None
+    meta = read_meta(source_id)
+    name = (meta.get("channel_name") or "").strip()
+    if not name:
+        return None
+    try:
+        # A creator we know inside the channel name ("Kai Cenat Live" → kai-cenat), else a new one
+        slug = creators.match(name) or creators.ensure(name)
+        if not slug:
+            return None
+        with session_scope() as s:
+            s.get(Source, source_id).creator_slug = slug
+        log.info("Source #%d: linked to creator %s (uploader %r)", source_id, slug, name)
+        # Their picture straight from the uploader's YouTube channel (only if they have none yet)
+        if "youtube.com" in (meta.get("channel_url") or ""):
+            avatars.from_channel(slug, meta["channel_url"])
+        return slug
+    except Exception:  # grouping is a nicety; never fail a clip because of it
+        log.warning("Source #%d: could not link creator %r", source_id, name, exc_info=True)
+        return None
+
+
 def _hype_for(source_id: int, video: Path):  # noqa: ANN202 - returns Hype | None
     """Audio-energy curve of a source (measured once, cached as energy.json). None if it fails."""
     from samclips.services.audio.energy import Hype, load_or_measure
@@ -372,6 +408,8 @@ def process_source(source_id: int) -> list[int]:
                 video_path, title = src.video_path, src.title
         video = Path(video_path)
         info = ffmpeg.probe(video, allow_audio_only=True)
+        # A pasted link without a chosen creator → the uploader's channel decides (new creator if needed)
+        link_creator_from_channel(source_id)
 
         # --- Step 2: transcribe (skipped if transcript.json exists) ---
         if transcript_path and Path(transcript_path).exists():

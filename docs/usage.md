@@ -8,7 +8,7 @@
 | Review | play clips, approve / reject (with a reason) / re-render, copy captions |
 | Videos | every source and where it is in the pipeline; more candidates per video |
 | Live | watchlist, recordings, live-now discovery |
-| Creators | per streamer: clips, campaigns, posts, videos |
+| Creators | per streamer: clips, campaigns, posts, videos. A pasted link is filed under the channel that uploaded it (new creator + picture if needed) |
 | Campaigns | Campaign Scout's ranked list; rules, join, get footage |
 | Posting | channels + accounts, scheduled and finished posts (with views) |
 | **Stats** | views per day, posts by views, estimated pay, "what works", earnings + payouts |

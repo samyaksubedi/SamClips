@@ -197,6 +197,8 @@ def _download_ytdlp(url: str, out_dir: Path) -> IngestResult:
         {
             "channel_key": f"{site}:{channel_id}" if channel_id else None,
             "channel_name": info.get("channel") or info.get("uploader"),
+            # The uploader's channel page (used to link the video to its creator + their picture)
+            "channel_url": info.get("channel_url") or info.get("uploader_url"),
             "webpage_url": info.get("webpage_url"),
         },
     )
@@ -260,6 +262,7 @@ def download_audio(url: str, source_id: int) -> IngestResult:
     site = (info.get("extractor_key") or "web").lower()
     write_meta(out_dir, {"channel_key": f"{site}:{channel_id}" if channel_id else None,
                          "channel_name": info.get("channel") or info.get("uploader"),
+                         "channel_url": info.get("channel_url") or info.get("uploader_url"),
                          "webpage_url": info.get("webpage_url") or url})  # fmt: skip
     title = re.sub(r"\s+", " ", info.get("title") or "").strip() or None
     return IngestResult(video_path=target, title=title, kind="ytdlp")

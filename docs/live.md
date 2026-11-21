@@ -42,7 +42,24 @@ Code: `services/live/kick_chat.py`. Tested 2026-11-21: 126 messages in 40 s from
   full Whisper + Claude flow.
 - **Discovery**: every `SAMCLIPS_LIVE_DISCOVER_MIN` minutes, YouTube live streams matching
   `SAMCLIPS_LIVE_DISCOVER_QUERY` by creators with an open campaign are sent to Telegram as an
-  alert with a Record button.
+  alert with a Record button (runs inside `samclips live run`).
+
+## Creators of campaigns you joined (runs in the worker)
+
+Every `SAMCLIPS_CAMPAIGN_WATCH_SEC` seconds (default 120, 0 = off), the worker checks whether a
+creator of a campaign you **joined** (and that is still running) is live on Twitch, Kick or YouTube.
+
+```
+Kai Cenat goes live → Telegram "🔴 Kai Cenat is live on Twitch"  [🔴 Record] [Skip]
+  Record → watchlist for THIS stream (+ starts `samclips live run` if it isn't running)
+         → spikes + Claude sweeps → clips → Review; the stream ends → switched off again
+  Skip   → no more alerts for this stream; the next stream asks again
+```
+
+One alert per stream. The creator's channels are found once and saved on the creator
+(`creators.stream_channels`): watchlist channels, links in the campaign rules, known channels, then a
+guess from the name (twitch.tv/kaicenat, kick.com/kaicenat; a guessed YouTube channel only if its
+name matches). A channel you already watch for good stays watched for good.
 
 Disk: 1080p60 ≈ 4.7 GB per stream-hour. By default only a rolling 30-minute buffer is kept, and
 spike clips are saved separately. New recordings stop below `SAMCLIPS_LIVE_MIN_FREE_GB`.

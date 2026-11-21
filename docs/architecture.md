@@ -37,7 +37,8 @@ src/samclips/
   core/           db, models, jobs (queue), claude (headless calls), ffmpeg, control (pause/heartbeat)
   services/
     ingest/ transcribe/ moments/ render/ vision/ audio/ styles/ indexer/   ← Clip Factory
-    live/        watcher, recorder, chat (Twitch IRC, YouTube), kick_chat (Centrifugo), official_api
+    live/        watcher, recorder, chat (Twitch IRC, YouTube), kick_chat (Centrifugo), official_api,
+                 campaign_watch (joined-campaign creators live? → Telegram Record; worker thread)
     scout/       campaign sites, extraction, scoring, briefs, pictures
     posting/     scheduler, publisher, youtube, instagram, submitter, audiences
     browser/     session (bot browsers), healing (self-healing selectors), youtube_ask

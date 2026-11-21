@@ -141,7 +141,9 @@ Leaves game characters / other people out of the captions:
 The first clip downloads the model (~30 MB). Without the token or the extra, captions show everyone,
 as before.
 
-## 11. YouTube "Ask" second opinion (optional)
+## 11. YouTube "Ask" (Gemini) — on for every YouTube video
 
-`uv run samclips browser login ask` (log in to a Google account), then `SAMCLIPS_GEMINI_ASK=true`.
-YouTube's Gemini "Ask" panel suggests extra moments for YouTube videos.
+`uv run samclips browser login ask` once (log in to a Google account). From then on every YouTube
+video (not live recordings) also asks YouTube's Gemini "Ask" panel for its best moments; they're
+judged together with Claude's picks. Logged out / no Ask button → Claude alone (Telegram tells you once
+a day). Max `SAMCLIPS_GEMINI_ASK_PER_DAY` (25) a day; `SAMCLIPS_GEMINI_ASK=false` is the off switch.

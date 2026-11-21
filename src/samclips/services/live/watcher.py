@@ -73,15 +73,30 @@ class _Active:
         self.swept_until: float | None = None  # wall time up to which the Claude sweep has looked
 
 
-def add_channel(url: str, *, niche: str | None = None, creator: str | None = None, language: str | None = None) -> int:
-    """Put a channel on the watchlist (or update its options). Returns its id."""
+def add_channel(
+    url: str,
+    *,
+    niche: str | None = None,
+    creator: str | None = None,
+    language: str | None = None,
+    once: bool = False,
+) -> int:
+    """
+    Put a channel on the watchlist (or update its options). Returns its id.
+    `once`: only for the stream that is live now (a Record tap) — switched off again when it ends.
+    A channel you already watch for good stays watched for good.
+    """
     ch = parse_channel(url)
     with session_scope() as s:
         row = s.scalars(select(LiveChannel).where(LiveChannel.url == ch.url)).first()
         if row is None:
             row = LiveChannel(url=ch.url, platform=ch.platform, handle=ch.handle)
             s.add(row)
-        row.niche, row.creator, row.language, row.enabled = niche, creator, language, True
+        always = bool(row.enabled and not row.once and row.id is not None)
+        row.once = None if (always or not once) else True
+        if once and always:
+            return row.id  # already watched for good → keep its options as they are
+        row.niche, row.creator, row.language, row.enabled = niche, creator, language or row.language, True
         s.flush()
         return row.id
 
@@ -454,6 +469,9 @@ class Watcher:
             if row:
                 row.status = "idle"
                 row.last_checked = None  # check again soon (it may come back after a crash)
+                if stream_ended and row.once:
+                    # Recorded from a [🔴 Record] tap → that stream only; the next one asks again
+                    row.enabled, row.once = False, None
         if not self.settings.live_keep_recordings:
             for seg in act.recorder.folder.glob("seg_*.ts"):
                 seg.unlink(missing_ok=True)

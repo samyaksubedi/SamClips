@@ -85,6 +85,8 @@ class Settings(BaseSettings):
     live_sweep_min: int = 10
     # Discovery: every N minutes search YouTube for live streams of this game and alert for creators
     # with an open campaign that we don't record yet (0 = off)
+    # Creators of campaigns you JOINED: "is it live?" every N seconds → Telegram [Record] (0 = off)
+    campaign_watch_sec: int = 120
     live_discover_min: int = 30
     live_discover_query: str = "gta 6"
     # Official developer apps (live/official_api.py) — "is live?" via the platform's own API.
@@ -109,8 +111,8 @@ class Settings(BaseSettings):
 
     # --- YouTube "Ask" (Gemini) second opinion (PLAN: Idea — YouTube Ask) ---
     # Off until the `ask` bot browser is logged in (`samclips browser login ask`).
-    gemini_ask: bool = False  # ask for every YouTube VOD (or per video with the "gemini" option)
-    gemini_ask_per_day: int = 10
+    gemini_ask: bool = True  # Ask on every YouTube video (not lives); off only as an emergency switch
+    gemini_ask_per_day: int = 25
 
     # --- Posting (PLAN 6): true = fill everything in, stop before Share/Publish, screenshot to Telegram ---
     posting_dry_run: bool = True  # low volume on purpose (logged-in account)

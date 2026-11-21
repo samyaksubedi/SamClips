@@ -168,6 +168,8 @@ class LiveChannel(Base):
     creator: Mapped[str | None] = mapped_column(String(100), nullable=True)
     language: Mapped[str | None] = mapped_column(String(10), nullable=True)
     enabled: Mapped[bool] = mapped_column(default=True)
+    # True = added by a [🔴 Record] tap for ONE stream: switched off again when that stream ends
+    once: Mapped[bool | None] = mapped_column(nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="idle")  # idle | live | recording | error
     last_checked: Mapped[datetime | None] = mapped_column(nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -264,6 +266,8 @@ class Creator(Base):
     niche: Mapped[str | None] = mapped_column(String(60), nullable=True)
     # Profile picture cached in <data>/avatars/<slug>.jpg (YouTube avatar, else a campaign picture)
     avatar_source: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Their stream channel URLs (Twitch / Kick / YouTube), found by live/campaign_watch.py; editable
+    stream_channels: Mapped[list | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 

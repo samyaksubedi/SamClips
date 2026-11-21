@@ -87,6 +87,28 @@ def sync(refresh: bool = False, youtube_lookups: bool = True) -> int:
     return saved
 
 
+def from_channel(slug: str, channel_url: str) -> bool:
+    """
+    Picture of a creator from a YouTube channel we KNOW is theirs (the uploader of a pasted video).
+    Only when they have no picture yet. True if one was saved.
+    """
+    target = file_for(slug)
+    if target.exists():
+        return False
+    found = _youtube_channel(channel_url)
+    if not found:
+        return False
+    folder().mkdir(parents=True, exist_ok=True)
+    if not _download(found[0], target):
+        return False
+    with session_scope() as s:
+        row = s.scalar(select(Creator).where(Creator.slug == slug))
+        if row is not None:
+            row.avatar_source = channel_url
+    log.info("Picture for %s from %s", slug, channel_url)
+    return True
+
+
 def upgrade_to_youtube() -> int:
     """Swap campaign-poster pictures for the creator's real YouTube channel picture (tried once each)."""
     with session_scope() as s:

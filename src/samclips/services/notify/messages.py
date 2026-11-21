@@ -207,6 +207,16 @@ def ask_blocked() -> str:
     )
 
 
+def ask_logged_out() -> str:
+    """The `ask` bot browser lost its Google login → clips go on with Claude alone."""
+    return build(
+        "🔑",
+        "Gemini Ask logged out",
+        facts=[("🎬", "YouTube clips continue with Claude's picks only")],
+        note="Run `samclips browser login ask` and sign in to Google again.",
+    )
+
+
 def scout_logged_out(site: str) -> str:
     return build(
         "🔑",

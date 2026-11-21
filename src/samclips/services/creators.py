@@ -29,6 +29,12 @@ KNOWN_ALIASES = {
     "kai-cenat": ["kai cenat", "kaicenat", "kai"],
     "jynxzi": ["jynxzi"],
 }
+# Stream channels we know for sure (the campaign live watch also finds others itself)
+KNOWN_CHANNELS = {
+    "kai-cenat": ["https://www.twitch.tv/kaicenat"],
+    "ishowspeed": ["https://www.youtube.com/@IShowSpeed"],
+    "jynxzi": ["https://www.twitch.tv/jynxzi"],
+}
 MIN_CAMPAIGN_SCORE = 60  # campaigns this strong make their creator appear automatically
 
 

@@ -193,6 +193,10 @@ def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
     from samclips.core import control
     from samclips.core.resources import check_ram
 
+    # "Creator of a joined campaign is live?" → Telegram [Record] — its own thread, so long jobs never delay it
+    from samclips.services.live import campaign_watch
+
+    campaign_watch.start_thread()
     last_ram_check = 0.0
     last_cleanup = 0.0
     while True:

@@ -99,6 +99,9 @@ GROUPS: tuple[Group, ...] = (
              "(~4.7 GB per hour at 1080p). Off = only the last 30 min.", "bool"),
         Item("live_min_free_gb", "Min free disk", "Don't start recording below this much free space.", "int",
              presets=(20, 50, 100), min=5, max=1000, unit="GB"),
+        Item("campaign_watch_sec", "Joined-campaign alerts", "When a creator of a campaign you joined goes live: "
+             "Telegram with a Record button. How often to check.", "choice", options=(0, 60, 120, 180, 300),
+             labels=("Off", "1 min", "2 min", "3 min", "5 min")),
         Item("live_discover_min", "Discovery", "Search YouTube for live streams of campaign creators every N min.",
              "choice", options=(0, 15, 30, 60), labels=("Off", "15 min", "30 min", "1 hour")),
         Item("live_discover_query", "Discovery search", "What discovery searches for.", "text"),
@@ -118,9 +121,10 @@ GROUPS: tuple[Group, ...] = (
              options=("haiku", "sonnet", "opus"), labels=("Haiku", "Sonnet", "Opus")),
         Item("claude_judge_model", "Judge model", "Ranks all candidates of a video together.", "choice",
              options=("haiku", "sonnet", "opus"), labels=("Haiku", "Sonnet", "Opus")),
-        Item("gemini_ask", "Gemini second opinion", "YouTube's Gemini 'Ask' suggests extra moments for YouTube "
-             "videos (needs `samclips browser login ask`).", "bool"),
-        Item("gemini_ask_per_day", "Gemini per day", "Daily limit.", "int", presets=(5, 10, 20), min=0, max=50),
+        Item("gemini_ask", "Gemini Ask on YouTube videos", "On for every YouTube video: YouTube's Gemini 'Ask' "
+             "adds its moments to Claude's, the judge picks the best. Turn off only if Ask misbehaves.", "bool"),
+        Item("gemini_ask_per_day", "Gemini per day", "Daily limit (keeps the Google account safe).", "int",
+             presets=(10, 25, 40), min=0, max=60),
     )),
     Group("captions", "Captions", "💬", "How captions are timed and who is captioned", (
         Item("precise_word_timing", "Precise word timing", "Re-time every word on the voice (GPU, ~+3 s per clip).",

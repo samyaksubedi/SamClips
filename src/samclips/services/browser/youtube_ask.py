@@ -137,6 +137,8 @@ def _ask_in_browser(url: str) -> str:
         pause(3, 5)
         _stop_if_blocked(page)
         if _first(page, "signed_out", wait_ms=1500):
+            # Tell the phone once a day; the clip carries on with Claude's picks alone
+            notify(messages.ask_logged_out(), key="ask_logged_out", cooldown_sec=24 * 3600)
             raise AskUnavailable("the 'ask' bot browser is logged out — run `samclips browser login ask`")
         # Let the video load + play a moment, like a viewer would
         pause(4, 8)
