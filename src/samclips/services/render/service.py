@@ -157,8 +157,9 @@ def render_clip(
     first_main = len(teaser_pieces)  # index of the first moment segment (where the "rewind" happens)
     for i, piece in enumerate(timeline):
         seg, inp = piece.seg, piece.input_index
-        # Times relative to where this input was seeked
-        a, b = seg.a - piece.input_start, seg.b - piece.input_start
+        # Times relative to where this input was seeked — on the 30 fps frame grid, and the SAME
+        # times for picture and sound, so cuts never pull them apart (it added up over many cuts)
+        a, b = _on_grid(seg.a - piece.input_start), _on_grid(seg.b - piece.input_start)
         lines.append(f"[{inp}:v]trim=start={a:.3f}:end={b:.3f},setpts=PTS-STARTPTS[s{i}]")
         # The layout recipe turns [s{i}] into a 1080x1920 frame
         lines += layouts.build(seg, video_info, f"s{i}", f"f{i}")
@@ -238,20 +239,26 @@ def render_clip(
     )
 
     # --- 5. Run ffmpeg ---
-    # Input 0 = the moment. Input 1 (only with a cold open) = the same file seeked to the teaser,
-    # so ffmpeg reads the teaser directly instead of buffering the whole moment in memory.
+    # Both inputs read a clean working copy of the moment (even 30 fps, PCM sound, made below):
+    # seeking in the original stream recording (uneven frame times) put the cold open ~1 frame /
+    # ~50 ms off → it felt laggy. In the copy every seek lands exactly. Input 0 = the moment,
+    # input 1 (only with a cold open) = the same copy seeked to the teaser (no huge frame buffer).
     out_path = out_dir / "clip.mp4"
-    args = ["-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", str(video_path)]
+    work = _working_copy(video_path, start, end, out_dir)
+    args = ["-i", str(work)]
     if teaser_pieces:
         t_a, t_b = teaser_pieces[0].input_start, teaser_pieces[-1].seg.b
-        args += ["-ss", f"{t_a:.3f}", "-t", f"{t_b - t_a + 0.1:.3f}", "-i", str(video_path)]
+        args += ["-ss", f"{_on_grid(t_a - start):.6f}", "-t", f"{t_b - t_a + 0.1:.3f}", "-i", str(work)]
     # Sound-effect files come after the video inputs (their indexes were used in the filter graph)
     args += extra_inputs
     args += ["-/filter_complex", "filter.txt", "-map", "[vout]"]
     if audio_flag:
         args += ["-map", "[aout]", "-c:a", "aac", "-b:a", "192k"]
     args += [*ffmpeg.video_encoder_args(), "-pix_fmt", "yuv420p", "-movflags", "+faststart", out_path.name]
-    ffmpeg.run_ffmpeg(args, cwd=out_dir)
+    try:
+        ffmpeg.run_ffmpeg(args, cwd=out_dir)
+    finally:
+        work.unlink(missing_ok=True)  # the working copy is only needed during this render
 
     log.info(
         "Rendered %s (%.1fs, %d segments%s, layouts %s)",
@@ -309,6 +316,46 @@ def _resnap(old: list[Word], new: list[Word], a: float, b: float, video_duration
         return a, b
     first, last = new[idx[0]], new[idx[-1]]
     return max(0.0, min(a, first.start - 0.05)), min(video_duration, max(b, last.end + 0.15))
+
+
+def _on_grid(t: float) -> float:
+    """A time rounded to the output frame grid (1/30 s) — cuts land between two whole frames."""
+    return round(max(0.0, t) * OUT_FPS) / OUT_FPS
+
+
+def _working_copy(video: Path, start: float, end: float, out_dir: Path) -> Path:
+    """
+    The moment [start, end] as an evenly timed working file: exactly 30 fps, PCM 48 kHz sound,
+    near-lossless picture (GPU encode, a few seconds). Its time 0 = `start` in the original.
+    Stream recordings have uneven frame times; seeking in them twice (moment + cold open) didn't
+    land on the same frame / sample → a laggy-feeling join. In this copy every seek is exact.
+    """
+    work = out_dir / "work.mkv"
+    if ffmpeg.nvenc_available():
+        enc = ["-c:v", "h264_nvenc", "-preset", "p2", "-rc", "constqp", "-qp", "14", "-g", "15"]
+    else:
+        enc = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "12", "-g", "15"]
+    ffmpeg.run_ffmpeg(
+        [
+            "-ss",
+            f"{start:.3f}",
+            "-t",
+            f"{end - start:.3f}",
+            "-i",
+            str(video),
+            "-vf",
+            f"fps={OUT_FPS}",
+            *enc,
+            "-c:a",
+            "pcm_s16le",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+            str(work),
+        ]  # fmt: skip
+    )
+    return work
 
 
 MIN_PIECE_SEC = 0.35  # shorter bits of video/audio sound and look like glitches

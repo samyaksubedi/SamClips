@@ -70,9 +70,9 @@ class PunchStyle(BaseModel):
 class ColdOpenStyle(BaseModel):
     """Show the payoff first, then rewind and play the clip from the start."""
 
-    # OFF by default (user 2026-11-22: the stitched-in payoff at the start felt laggy on stream
-    # recordings). A style layer can still turn it on.
-    enabled: bool = False
+    # ON (user 2026-11-22: keep the payoff-first opening, but the join must be smooth — see
+    # render/service.py: both inputs are normalised to the same frame grid before joining)
+    enabled: bool = True
     # Only on clips long enough to benefit: on a 7–15 s clip the teaser is just the same thing twice
     # (user feedback 2026-11-20). The clip (without teaser) must be ≥ min_clip_sec, and the teaser
     # may be at most max_share of it — otherwise the clip plays normally without a cold open.
