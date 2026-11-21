@@ -555,8 +555,9 @@ Next: first real "Make clips" → post → submit.
 **To build next**
 - X (Twitter) posting — A8 below (user links an X account first).
 - Campaign "reference materials": read Google Drive folders / Notion / PDF rules and the campaign's
-  "files" (unlocked after joining); watch example clips (style hints) — today only the page, public
-  Google Docs and the Reach page are read.
+  "files" (unlocked after joining). ✅ 2026-11-22: every shared file / link is listed and the ones
+  SamClips can't use are sent to the user ("📎 Files & links to check yourself", scout/resources.py).
+- Reference-clip agent — see A9 below (to discuss with the user first).
 - Footage links still not handled: Google Drive FOLDERS, Kick VODs / channels, X / TikTok / Instagram
   video links (yt-dlp can do most) — today: YouTube video/live/channel, Twitch VOD/channel, Drive file, .mp4.
 - More automation A1–A7 (see "More automation" below): start on boot, new upload alerts, campaign
@@ -842,6 +843,7 @@ Order: **A1 → A3 (with Content Rewards auto-submit, once a campaign is joined)
 | A5 | **Auto-approve (opt-in, off by default)** | per creator: approval rate ≥ 90 % over ≥ 10 reviewed clips AND clip score ≥ 90 → approved + scheduled automatically, Telegram note with Undo | setting + creator-page switch |
 | A6 | **Repost winners** | a post with strong views (e.g. ≥ 50K or top 10 %) → schedule the same clip on the apps it isn't on yet (never twice on one app — Uniqueness rule) | uses the tracker |
 | A8 | **X (Twitter) as a 4th platform** (asked 2026-11-22) | user creates + links an X account for `clipped-in-vice` (logged into the channel bot browser, connected in Content Rewards) → `posting/x.py`: x.com compose → attach video → caption (+ tags) → Post, read the post URL, dry run like the others; scheduler + "allowed platforms" already know `x`; self-healing selectors; tracker reads X views | unlocks X-only campaigns (e.g. Lacy $5K pool, skipped 2026-11-22); X limits video length/size by account tier — check before building |
+| A9 | **Reference-clip agent** (asked 2026-11-22, discuss before building) | when a campaign shares example / reference clips (scout/resources.py `reference_clip`): download them (yt-dlp: TikTok / Reels / Shorts / X), transcribe + sample frames, AI (vision) describes the format — hook style, length, layout (facecam / gameplay split), caption look, text overlays, pacing, music, what moments they pick → saved as the campaign's **style notes**, shown on the campaign page + Telegram, and fed into moment picking / posting text / render options (closest Style Template) for that campaign's clips; later: compare our clip to the references before posting ("does it match?") | uses the existing Viral Indexer pieces (style fingerprints); only the campaign's own examples, never re-uploaded; one AI pass per campaign (cheap) |
 | A7 | **Upkeep** | weekly `yt-dlp` update (it breaks when YouTube changes); nightly database backup (keep 7); weekly Telegram report (views, earnings, best clip, best campaign) | small |
 
 **Not automated, on purpose:** fake engagement to "warm up" accounts (likes / follows / watch bots — gets
