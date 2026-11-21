@@ -350,6 +350,18 @@ def campaign_brief(campaign_id: int, title: str, site_name: str, b: dict, joined
     )
 
 
+def _posting_note() -> str:
+    """What happens at those times: dry run (screenshot only) or a real post."""
+    from samclips.config import get_settings
+
+    if get_settings().posting_dry_run:
+        return (
+            "🧪 Dry run: at each time it fills the post in, stops before Post and sends you a screenshot. "
+            "Nothing goes public until you turn dry run off (Settings → Posting)."
+        )
+    return "🚀 Real posts: they go live at these times — you get each link here."
+
+
 def scheduled(clip_id: int, posts: list) -> str:
     """Where and when an approved clip will be posted (posts = Post rows)."""
     lines = []
@@ -366,5 +378,5 @@ def scheduled(clip_id: int, posts: list) -> str:
         if any(p.status == "scheduled" for p in posts)
         else f"Clip #{clip_id} not scheduled",
         facts=lines or [("ℹ️", "No accounts on this channel yet")],
-        note="Posting starts once the accounts are connected (Phase 6).",
+        note=_posting_note(),
     )
