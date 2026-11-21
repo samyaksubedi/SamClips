@@ -114,6 +114,21 @@ def _fail_post(post_id: int, reason: str) -> None:
     notify(messages.build("❌", f"Post #{post_id} failed", facts=[("💬", reason[:250])]))
 
 
+def _frame(video: Path) -> Path | None:
+    """A still from the clip (at 1.5 s, when the hook text is on screen) as a PNG — None if it fails."""
+    from samclips import paths
+    from samclips.core.ffmpeg import run_ffmpeg
+
+    out = paths.tmp_dir() / f"frame_{video.parent.name}.png"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        run_ffmpeg(["-ss", "1.5", "-i", str(video), "-frames:v", "1", "-vf", "scale=540:-2", str(out)])
+        return out if out.exists() else None
+    except Exception:  # no frame → the message goes without a picture
+        log.debug("Frame for %s failed", video, exc_info=True)
+        return None
+
+
 def _publish(post_id: int, dry: bool, *, quiet: bool = False) -> str | None:
     """One attempt (quiet = no Telegram for the dry-run result: used by the repair check)."""
     from samclips.services.browser import healing
@@ -150,20 +165,23 @@ def _publish(post_id: int, dry: bool, *, quiet: bool = False) -> str | None:
         if quiet:
             return None
         # What WOULD be posted (YouTube's API dry run has no page to screenshot → the text is the proof)
-        tags = " ".join(f"#{t.lstrip('#')}" for t in job["tags"])
+        youtube_api = job["platform"] == "youtube" and d.screenshot.suffix != ".png"
         caption = messages.build(
             "🧪", f"Dry run · {job['platform']} {job['handle']}",
-            headline=job["title"] if job["platform"] == "youtube" else None,
+            headline=f"Title: {job['title']}" if job["platform"] == "youtube" else None,
             facts=[("🎬", f"Clip #{job['clip_id']}"),
                    ("📝", (job["caption"] or "⚠️ EMPTY caption")[:300]),
-                   ("🏷", tags if job["platform"] == "youtube" and tags else None),
-                   ("✋", "Stopped before the final Post/Share/Publish click — nothing went public"),
+                   # YouTube tags are hidden search keywords (the #hashtags are in the description above)
+                   ("🔎", f"Hidden tags: {', '.join(job['tags'][:15])}" if job["platform"] == "youtube" and job["tags"]
+                    else None),
+                   ("✋", "YouTube API: everything ready, upload not sent — nothing went public" if youtube_api
+                    else "Stopped before the final Post/Share click — nothing went public"),
                    ("🩹", f"Fixed by itself: {', '.join(k for _s, k, _x in repaired)}" if repaired else None)],
             note="When this looks right: Settings → Posting → Dry run off (dashboard or Telegram /settings).",
         )  # fmt: skip
-        if d.screenshot.suffix == ".png" and d.screenshot.exists():
-            notify_photo(d.screenshot, caption)
-        else:
+        # Picture: the browser screenshot; the YouTube API has no page → a frame of the clip instead
+        picture = d.screenshot if d.screenshot.suffix == ".png" and d.screenshot.exists() else _frame(job["video"])
+        if picture is None or not notify_photo(picture, caption):
             notify(caption)
         return None
     except healing.Healed:
