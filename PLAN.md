@@ -546,6 +546,8 @@ connected, Whop connected. SamClips channel `clipped-in-vice`: YouTube + Instagr
 4. Check NAO / Tokyo Girl pictures. Optional: Twitch + Kick developer apps.
 
 **To build next**
+- More automation A1–A7 (see "More automation" below): start on boot, new upload alerts, campaign
+  results + earnings, budget guard, auto-approve, repost winners, upkeep.
 - Read campaign verdicts (approved / rejected per submission) from the clipping sites into the tracker
   (needs a joined campaign with submissions to see the page).
 - Caption Part B steps 5–7: facecam lip check, `all_styled` policy, speaker tags in Claude's transcript.
@@ -814,6 +816,22 @@ try it in DRY RUN (never presses the final Post/Share/Submit) ──► works?
 Rules: never touches login / captcha / 2FA / payment pages; max 1 self-fix per script per hour;
 every change logged + Telegram "🔧 Fixed the Instagram Share button (new selector)"; selectors move
 to versioned JSON files (`assets/selectors/*.json`) so fixes are data, not code edits.
+
+### More automation (approved by the user 2026-11-21 · ⬜ to build)
+Order: **A1 → A3 (with Content Rewards auto-submit, once a campaign is joined) → A2 → A4 → A5–A7**.
+
+| # | What | How (short) | Notes |
+|---|---|---|---|
+| A1 | **Start on boot + restart after crashes** | Windows Task Scheduler task at log-on starts `samclips api` + `worker` (+ `live run` if channels are on); a small watchdog (or the API) checks the heartbeats every minute and restarts a dead process; Telegram "🔁 worker restarted" | small; no more manual restarts |
+| A2 | **New upload alerts** | every 30–60 min check the YouTube / Twitch / Kick channels of watched creators (joined campaigns + clipped before, same list + on/off as live alerts) for new videos/VODs → Telegram "📺 Kai Cenat uploaded '…' (3 h) [🎬 Clip it] [Skip]"; later an optional per-creator "clip automatically" switch | one alert per video; Shorts / clips ignored |
+| A3 | **Campaign results + earnings, read automatically** | a few times a day the hub browser reads Content Rewards' Submissions + Earnings pages (other sites later) → Submission verdicts (approved / rejected + reason), money earned per post → Stats + Payouts filled in by themselves; rejection reasons go into Claude's "avoid similar" notes | needs a joined campaign with submissions (build together with 6g auto-submit) |
+| A4 | **Budget guard for joined campaigns** | budget ≥ 90 % used / ended / locked → stop scheduling clips for it, cancel not-yet-posted ones for that campaign, Telegram warning + the next best similar campaign | uses Campaign Scout's exact numbers |
+| A5 | **Auto-approve (opt-in, off by default)** | per creator: approval rate ≥ 90 % over ≥ 10 reviewed clips AND clip score ≥ 90 → approved + scheduled automatically, Telegram note with Undo | setting + creator-page switch |
+| A6 | **Repost winners** | a post with strong views (e.g. ≥ 50K or top 10 %) → schedule the same clip on the apps it isn't on yet (never twice on one app — Uniqueness rule) | uses the tracker |
+| A7 | **Upkeep** | weekly `yt-dlp` update (it breaks when YouTube changes); nightly database backup (keep 7); weekly Telegram report (views, earnings, best clip, best campaign) | small |
+
+**Not automated, on purpose:** fake engagement to "warm up" accounts (likes / follows / watch bots — gets
+accounts banned); joining campaigns or accepting terms without the user's tap; captchas and logins.
 
 ### Telegram as a mini dashboard (planned 2026-11-21 · ✅ built: notify/commands.py)
 Bot commands (only the user's chat), answers in the same message layout as the alerts:
