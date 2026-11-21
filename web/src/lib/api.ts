@@ -168,6 +168,29 @@ export type Campaign = {
   last_seen: string
 }
 
+/** A campaign you joined + its progress (GET /api/campaigns/mine — the Campaigns page) */
+export type MyCampaign = Campaign & {
+  joined_at: string
+  /** false = it takes none of our platforms (e.g. X only) — nothing we can post */
+  usable: boolean
+  /** rules SamClips can't follow by itself */
+  blockers: string[]
+  required_tags: string[]
+  deadline: string | null
+  min_views_per_clip: number | null
+  progress: {
+    videos: number
+    videos_working: number
+    clips_waiting: number
+    clips_approved: number
+    posts_scheduled: number
+    posts_live: number
+    submitted: number
+    submit_by_hand: number
+    views: number
+  }
+}
+
 /** One campaign + its rules, for the campaign page (GET /api/campaigns/<id>) */
 export type CampaignDetail = Campaign & { brief: CampaignBrief['brief']; brief_at: string | null }
 
@@ -410,6 +433,7 @@ export const api = {
   jobs: () => request<Job[]>('/api/jobs'),
   campaigns: (creator?: string) => request<Campaign[]>(`/api/campaigns${creator ? `?creator=${encodeURIComponent(creator)}` : ''}`),
   creators: () => request<Creator[]>('/api/creators'),
+  myCampaigns: () => request<MyCampaign[]>('/api/campaigns/mine'),
   campaign: (id: number) => request<CampaignDetail>(`/api/campaigns/${id}`),
   campaignBrief: (id: number) => request<CampaignBrief>(`/api/campaigns/${id}/brief`),
   campaignAction: (id: number, action: 'rules' | 'join' | 'clips') => post<{ job_id: number }>(`/api/campaigns/${id}/${action}`),

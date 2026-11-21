@@ -3,6 +3,7 @@ import { Route, Routes } from 'react-router'
 import { AppShell } from '@/components/layout/AppShell'
 import { CampaignPage } from '@/pages/CampaignDetail'
 import { CampaignsPage } from '@/pages/Campaigns'
+import { DiscoverPage } from '@/pages/Discover'
 import { CreatorPage } from '@/pages/CreatorDetail'
 import { CreatorsPage } from '@/pages/Creators'
 import { JobsPage } from '@/pages/Jobs'
@@ -26,6 +27,7 @@ export default function App() {
         <Route path="/creators" element={<CreatorsPage />} />
         <Route path="/creators/:slug" element={<CreatorPage />} />
         <Route path="/campaigns" element={<CampaignsPage />} />
+        <Route path="/discover" element={<DiscoverPage />} />
         <Route path="/campaigns/:id" element={<CampaignPage />} />
         <Route path="/posting" element={<PostingPage />} />
         <Route path="/stats" element={<StatsPage />} />

@@ -1,250 +1,223 @@
-// pages/Campaigns.tsx — Campaign Scout as a discover feed: a banner carousel of the 3 best campaigns,
-// then one sideways-scrolling row per theme ("GTA 6 campaigns · 25 live, $94K left", Streamer clipping, Music, Brand & UGC).
-// Data: GET /api/campaigns (scored 0–100, gambling hidden). "Scan now" queues a scan in the worker.
-// With `creator` (Creator page → Campaigns tab) it's just that creator's cards.
-import { ArrowDownUp, ArrowLeft, ArrowRight, RefreshCw, Search } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+// pages/Campaigns.tsx — the campaigns you JOINED (like Content Rewards' own "Campaigns" page; everything
+// else is on Discover). One wide card each: picture, pay + budget, required tags, warnings (rules we
+// can't follow, platforms we can't post to), the campaign's progress (videos → clips → posts →
+// submissions → views) and its actions: Make clips · Read rules again · Open on the site.
+// Data: GET /api/campaigns/mine (refreshes every few seconds while the worker is busy).
+import { AlertTriangle, ArrowRight, Clapperboard, Compass, ExternalLink, FileText, Loader2, Target } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
-import { CampaignCard } from '@/components/campaign/CampaignCard'
 import { CampaignImage, Chip, PlatformIcons, SiteMark, moneyLeft, payText } from '@/components/campaign/bits'
-import { CreatorAvatar } from '@/components/CreatorAvatar'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
-import { useCampaigns, useScanCampaigns } from '@/hooks/queries'
-import type { Campaign } from '@/lib/api'
-import { compact } from '@/lib/format'
+import { useCampaignAction, useMyCampaigns } from '@/hooks/queries'
+import type { MyCampaign } from '@/lib/api'
+import { ago, compact } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-/** Sort orders (same as Telegram /campaigns): label + compare function (unknown values last) */
-const last = (v: number | null | undefined, dir: 1 | -1) => (v == null ? Infinity : dir * v)
-const SORTS: Record<string, { label: string; cmp: (a: Campaign, b: Campaign) => number }> = {
-  score: { label: 'Best fit', cmp: (a, b) => b.score - a.score },
-  new: {
-    label: 'Newest',
-    cmp: (a, b) => Date.parse(b.launched_at ?? b.first_seen) - Date.parse(a.launched_at ?? a.first_seen),
-  },
-  quiet: { label: 'Fewest clippers', cmp: (a, b) => last(a.clippers, 1) - last(b.clippers, 1) },
-  crowded: { label: 'Most clippers', cmp: (a, b) => last(a.clippers, -1) - last(b.clippers, -1) },
-  budget: {
-    label: 'Biggest budget / pool',
-    cmp: (a, b) => last(a.pool_usd ?? a.budget_usd, -1) - last(b.pool_usd ?? b.budget_usd, -1),
-  },
-  left: { label: 'Most money left', cmp: (a, b) => moneyLeft(b) - moneyLeft(a) },
-  pay: { label: 'Highest $ per 1K', cmp: (a, b) => last(a.rate_per_1k, -1) - last(b.rate_per_1k, -1) },
-}
-const SORT_KEY = 'samclips.campaigns.sort'
+const ACTION_TEXT = {
+  rules: 'Reading the rules again — about 1–2 minutes',
+  clips: 'Getting the footage — clip previews arrive on Telegram',
+} as const
 
-/** Responsive card grid */
-const GRID = 'grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
-
-/** Big banner carousel of the best campaigns (auto-advances every 7 s, arrows + dots) */
-function Hero({ items }: { items: Campaign[] }) {
-  const [i, setI] = useState(0)
-  useEffect(() => {
-    if (items.length < 2) return
-    const t = setInterval(() => setI((x) => (x + 1) % items.length), 7000)
-    return () => clearInterval(t)
-  }, [items.length])
-  const c = items[i % items.length]
-  if (!c) return null
+/** One number in the progress strip ("3 · Clips waiting"); `tone` highlights what needs you */
+function Step({ value, label, tone }: { value: number; label: string; tone?: 'orange' | 'green' }) {
   return (
-    <section className="relative h-[260px] overflow-hidden rounded-3xl md:h-[320px]">
-      <CampaignImage c={c} />
-      {/* Darken the bottom so the white text reads on any picture */}
-      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-transparent" />
-      <div className="absolute inset-x-0 bottom-0 flex flex-wrap items-end justify-between gap-4 p-5 md:p-7">
-        <div className="min-w-0 text-white">
-          <span className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-1 text-xs font-medium backdrop-blur">
-            <SiteMark name={c.site_name} className="size-4" /> {c.organizer || c.site_name}
-          </span>
-          <h2 className="line-clamp-2 max-w-2xl text-2xl font-semibold tracking-tight md:text-3xl">{c.title}</h2>
-          <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-white/85">
-            <span className="font-semibold text-white">{payText(c)}</span>
-            {moneyLeft(c) > 0 && <span>· ${compact(moneyLeft(c))} left</span>}
-            <PlatformIcons platforms={c.platforms} className="ml-1" />
+    <div className="min-w-0 px-3 py-2.5">
+      <div
+        className={cn(
+          'text-lg font-semibold tabular-nums',
+          tone === 'orange' && value > 0 && 'text-tint-orange-fg',
+          tone === 'green' && value > 0 && 'text-tint-green-fg',
+        )}
+      >
+        {compact(value)}
+      </div>
+      <div className="text-muted-foreground truncate text-xs">{label}</div>
+    </div>
+  )
+}
+
+/** A yellow warning line under the title (blockers, platforms we can't post to) */
+function Warning({ children }: { children: ReactNode }) {
+  return (
+    <p className="bg-tint-orange text-tint-orange-fg flex items-start gap-2 rounded-xl px-3 py-2 text-xs">
+      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" /> <span>{children}</span>
+    </p>
+  )
+}
+
+/** One joined campaign: picture left (top on phones), details + progress + actions right */
+function JoinedCard({ c }: { c: MyCampaign }) {
+  const act = useCampaignAction()
+  const p = c.progress
+  const spentPct = c.budget_usd ? Math.min(100, ((c.spent_usd ?? 0) / c.budget_usd) * 100) : null
+  const busy = p.videos_working > 0
+
+  function run(action: 'rules' | 'clips') {
+    act.mutate(
+      { id: c.id, action },
+      { onSuccess: () => toast.info(ACTION_TEXT[action], { description: c.title }), onError: (e) => toast.error(String(e.message)) },
+    )
+  }
+
+  return (
+    <article className="bg-card overflow-hidden rounded-2xl border">
+      <div className="grid md:grid-cols-[300px_1fr]">
+        {/* Picture — always the whole 16:9 banner (stretching it to the card's height cut the text off) */}
+        <div className="md:p-4 md:pr-0">
+          <Link to={`/campaigns/${c.id}`} className="relative block aspect-[16/9] overflow-hidden md:rounded-xl">
+            <CampaignImage c={c} className="transition-transform duration-300 hover:scale-[1.03]" />
+            {c.status !== 'open' && (
+              <span className="absolute top-2.5 left-2.5 rounded-full bg-black/70 px-2 py-0.5 text-xs font-medium text-white capitalize">
+                {c.status}
+              </span>
+            )}
+          </Link>
+        </div>
+
+        {/* Details */}
+        <div className="grid min-w-0 gap-3 p-4">
+          <div className="text-muted-foreground flex min-w-0 items-center gap-2 text-xs">
+            <SiteMark name={c.site_name} />
+            <span className="truncate">
+              {c.organizer || c.site_name} · joined {ago(c.joined_at)}
+            </span>
+            <PlatformIcons platforms={c.platforms} className="text-foreground/70 ml-auto shrink-0" />
+          </div>
+          <Link to={`/campaigns/${c.id}`} className="hover:underline">
+            <h2 className="line-clamp-2 text-lg font-semibold tracking-tight">{c.title}</h2>
+          </Link>
+
+          {/* Pay, money left, deadline, tags */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip tone={c.pay_model === 'pool' ? 'purple' : 'green'}>{payText(c)}</Chip>
+            {moneyLeft(c) > 0 && <Chip>${compact(moneyLeft(c))} left</Chip>}
+            {c.min_views_per_clip ? <Chip>{compact(c.min_views_per_clip)} views / clip to count</Chip> : null}
+            {/* A date → "Ends 2026-12-21"; a sentence ("Campaign ends when the marathon ends") as written */}
+            {c.deadline && <Chip>{/^\d/.test(c.deadline) ? `Ends ${c.deadline}` : c.deadline}</Chip>}
+            {c.required_tags.map((t) => (
+              <Chip key={t} tone="blue">{t}</Chip>
+            ))}
+            {!c.has_rules && <Chip tone="orange">Rules not read yet</Chip>}
+          </div>
+
+          {/* Budget used */}
+          {spentPct !== null && (
+            <div className="grid gap-1">
+              <div className="bg-muted h-1.5 overflow-hidden rounded-full">
+                <div className="bg-primary h-full rounded-full" style={{ width: `${spentPct}%` }} />
+              </div>
+              <span className="text-muted-foreground text-xs tabular-nums">
+                ${compact(c.spent_usd ?? 0)} of ${compact(c.budget_usd ?? 0)} paid out ({Math.round(spentPct)}%)
+              </span>
+            </div>
+          )}
+
+          {/* Warnings */}
+          {!c.usable && (
+            <Warning>
+              Only accepts posts on {c.platforms.join(', ')} — SamClips posts to YouTube, Instagram and TikTok, so it won't make clips for it.
+            </Warning>
+          )}
+          {c.blockers.filter((b) => c.usable || !/only accepts/i.test(b)).map((b) => (
+            <Warning key={b}>Can't do by itself: {b}</Warning>
+          ))}
+
+          {/* Progress: videos → clips → posts → submissions → views */}
+          <div className="bg-muted/50 grid grid-cols-3 rounded-xl sm:grid-cols-6 sm:divide-x">
+            <Step value={p.videos} label={busy ? `Videos · ${p.videos_working} working` : 'Videos'} />
+            <Step value={p.clips_waiting} label="Clips to review" tone="orange" />
+            <Step value={p.clips_approved} label="Approved" />
+            <Step value={p.posts_scheduled} label="Scheduled" />
+            <Step value={p.posts_live} label="Posted" tone="green" />
+            <Step value={p.views} label="Views" />
+          </div>
+          {(p.submitted > 0 || p.submit_by_hand > 0) && (
+            <p className="text-muted-foreground text-xs">
+              {p.submitted} submitted automatically
+              {p.submit_by_hand > 0 && <span className="text-tint-orange-fg"> · {p.submit_by_hand} to submit by hand (see Telegram)</span>}
+            </p>
+          )}
+
+          {/* Actions */}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              className="rounded-full"
+              onClick={() => run('clips')}
+              disabled={act.isPending || !c.has_rules || !c.usable}
+              title={!c.has_rules ? 'Read the rules first' : !c.usable ? "None of our platforms is accepted" : ''}
+            >
+              {busy ? <Loader2 className="animate-spin" /> : <Clapperboard />} {busy ? 'Making clips…' : 'Make clips'}
+            </Button>
+            <Button variant="secondary" className="rounded-full" onClick={() => run('rules')} disabled={act.isPending}>
+              <FileText /> Read rules again
+            </Button>
+            {c.url && (
+              <Button asChild variant="ghost" className="rounded-full">
+                <a href={c.url} target="_blank" rel="noreferrer">
+                  <ExternalLink /> Open on {c.site_name}
+                </a>
+              </Button>
+            )}
+            <Button asChild variant="ghost" className="ml-auto rounded-full">
+              <Link to={`/campaigns/${c.id}`}>
+                Details <ArrowRight />
+              </Link>
+            </Button>
           </div>
         </div>
-        <Button asChild className="rounded-full bg-white/90 text-neutral-900 hover:bg-white">
-          <Link to={`/campaigns/${c.id}`}>View campaign</Link>
-        </Button>
       </div>
-      {/* Dots + arrows */}
-      {items.length > 1 && (
-        <div className="absolute top-4 right-4 flex items-center gap-1.5 rounded-full bg-white/90 px-2 py-1.5">
-          {items.map((x, k) => (
-            <button
-              key={x.id}
-              aria-label={`Show campaign ${k + 1}`}
-              onClick={() => setI(k)}
-              className={cn('h-1.5 rounded-full transition-all', k === i ? 'w-5 bg-neutral-900' : 'w-1.5 bg-neutral-400')}
-            />
-          ))}
-        </div>
-      )}
-    </section>
+    </article>
   )
 }
 
-// Feed themes, in order; each campaign goes in the first theme it matches
-const THEMES: { key: string; title: string; test: (c: Campaign) => boolean }[] = [
-  { key: 'gta', title: 'GTA 6 campaigns', test: (c) => /gta|grand theft/i.test([c.title, ...c.tags].join(' ')) },
-  { key: 'stream', title: 'Streamer clipping', test: (c) => c.kind === 'clipping' },
-  { key: 'music', title: 'Music campaigns', test: (c) => c.kind === 'music' },
-  { key: 'brand', title: 'Brand & UGC', test: () => true },
-]
+export function CampaignsPage() {
+  const { data, isLoading } = useMyCampaigns()
+  const live = (data ?? []).filter((c) => c.status !== 'gone' && c.status !== 'ended')
+  const over = (data ?? []).filter((c) => c.status === 'gone' || c.status === 'ended')
 
-/** "GTA 6 campaigns · 25 live, $94K left" + a row of cards (scrolls sideways, arrows on wide screens) */
-function ThemeRow({ name, slug, items }: { name: string; slug: string | null; items: Campaign[] }) {
-  const left = items.reduce((a, c) => a + moneyLeft(c), 0)
-  const id = `row-${slug ?? name}`
-  const scroll = (dir: number) => document.getElementById(id)?.scrollBy({ left: dir * 340, behavior: 'smooth' })
   return (
-    <section className="grid gap-3">
-      <div className="flex items-center gap-3">
-        {slug && <CreatorAvatar name={name} src={`/avatars/${slug}.jpg`} className="size-9" />}
-        <div className="min-w-0">
-          <h2 className="truncate text-lg font-semibold tracking-tight">
-            {slug ? <Link to={`/creators/${slug}`} className="hover:underline">{name}</Link> : name}
-          </h2>
+    <div className="mx-auto grid max-w-5xl gap-5 pt-2">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Your campaigns</h1>
           <p className="text-muted-foreground text-sm">
-            {items.length} live{left > 0 && `, $${compact(left)} left`}
+            {data ? `${live.length} joined` : 'Loading…'} · Make clips here; new ones are on Discover.
           </p>
         </div>
-        <div className="ml-auto hidden gap-1.5 md:flex">
-          <Button size="icon" variant="secondary" className="size-8 rounded-full" onClick={() => scroll(-1)} aria-label="Scroll left"><ArrowLeft /></Button>
-          <Button size="icon" variant="secondary" className="size-8 rounded-full" onClick={() => scroll(1)} aria-label="Scroll right"><ArrowRight /></Button>
-        </div>
-      </div>
-      <div id={id} className="-mx-1 flex snap-x gap-4 overflow-x-auto px-1 pb-2 [scrollbar-width:none]">
-        {items.map((c) => <CampaignCard key={c.id} c={c} className="w-[300px] shrink-0 snap-start" />)}
-      </div>
-    </section>
-  )
-}
-
-/** All campaigns; with `creator` only that creator's (Creator page → Campaigns tab, no toolbar) */
-export function CampaignsPage({ creator }: { creator?: string } = {}) {
-  const { data, isLoading } = useCampaigns(creator)
-  const scan = useScanCampaigns()
-  // Filters: site + free-text search over title / creator / tags
-  const [site, setSite] = useState('all')
-  const [q, setQ] = useState('')
-  // Sort (remembered in this browser); anything but "Best fit" shows one sorted grid instead of theme rows
-  const [sort, setSortState] = useState<string>(() => {
-    try {
-      return localStorage.getItem(SORT_KEY) ?? 'score'
-    } catch {
-      return 'score'
-    }
-  })
-  const setSort = (v: string) => {
-    setSortState(v)
-    try {
-      localStorage.setItem(SORT_KEY, v)
-    } catch {
-      /* private window — fine */
-    }
-  }
-
-  const sites = useMemo(() => [...new Set((data ?? []).map((c) => c.site_name))].sort(), [data])
-  const rows = useMemo(() => {
-    const needle = q.trim().toLowerCase()
-    const hits = (data ?? []).filter(
-      (c) =>
-        (site === 'all' || c.site_name === site) &&
-        (!needle || [c.title, c.creator ?? '', c.organizer ?? '', ...c.tags].join(' ').toLowerCase().includes(needle)),
-    )
-    return [...hits].sort((SORTS[sort] ?? SORTS.score).cmp)
-  }, [data, site, q, sort])
-  const filtering = site !== 'all' || q.trim() !== '' || sort !== 'score'
-
-  // Feed layout: one row per theme (rows keep the best-score-first order from the API)
-  const groups = useMemo(() => {
-    const by = new Map<string, Campaign[]>(THEMES.map((t) => [t.key, []]))
-    for (const c of rows) by.get(THEMES.find((t) => t.test(c))!.key)!.push(c)
-    return THEMES.map((t) => ({ ...t, items: by.get(t.key)! })).filter((g) => g.items.length)
-  }, [rows])
-  const hero = useMemo(() => (data ?? []).filter((c) => c.image && c.status === 'open').slice(0, 3), [data])
-
-  async function scanNow() {
-    try {
-      await scan.mutateAsync()
-      toast.success('Scan queued', { description: 'The worker opens the hub browser and reads all sites (a few minutes).' })
-    } catch (err) {
-      toast.error('Could not queue a scan', { description: String((err as Error).message) })
-    }
-  }
-
-  // Creator page tab: plain grid
-  if (creator) {
-    return (
-      <div className={GRID}>
-        {rows.map((c) => <CampaignCard key={c.id} c={c} />)}
-        {!isLoading && rows.length === 0 && <p className="text-muted-foreground col-span-full text-sm">No open campaigns for this creator right now.</p>}
-      </div>
-    )
-  }
-
-  return (
-    <div className="mx-auto grid max-w-7xl gap-8 pt-2">
-      {isLoading ? <Skeleton className="h-[320px] rounded-3xl" /> : !filtering && <Hero items={hero} />}
-
-      {/* Toolbar: search, site pills, scan */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative w-full max-w-xs">
-          <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2" />
-          <Input className="bg-card rounded-full pl-9" placeholder="Search: gta, speed, kai…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search campaigns" />
-        </div>
-        {['all', ...sites].map((s) => (
-          <button
-            key={s}
-            onClick={() => setSite(s)}
-            className={cn(
-              'rounded-full border px-3 py-1.5 text-sm transition-colors',
-              site === s ? 'bg-foreground text-background border-transparent' : 'bg-card hover:bg-muted',
-            )}
-          >
-            {s === 'all' ? 'All sites' : s}
-          </button>
-        ))}
-        <label className="bg-card hover:bg-muted ml-auto inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm">
-          <ArrowDownUp className="text-muted-foreground size-3.5" />
-          <span className="sr-only">Sort campaigns</span>
-          <select className="cursor-pointer bg-transparent outline-none" value={sort} onChange={(e) => setSort(e.target.value)}>
-            {Object.entries(SORTS).map(([k, s]) => (
-              <option key={k} value={k}>{s.label}</option>
-            ))}
-          </select>
-        </label>
-        <Button size="sm" variant="secondary" className="rounded-full" onClick={scanNow} disabled={scan.isPending}>
-          <RefreshCw /> Scan now
+        <Button asChild variant="secondary" className="rounded-full">
+          <Link to="/discover">
+            <Compass /> Discover campaigns
+          </Link>
         </Button>
       </div>
 
       {isLoading ? (
-        <div className={GRID}>{Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="h-64 rounded-2xl" />)}</div>
-      ) : rows.length === 0 ? (
-        <p className="text-muted-foreground py-10 text-center text-sm">
-          {filtering ? 'Nothing matches that search.' : 'No campaigns yet — press “Scan now” (the hub browser must be logged in).'}
-        </p>
-      ) : filtering ? (
-        <>
-          <p className="text-muted-foreground -mb-4 text-sm">{rows.length} campaigns · {(SORTS[sort] ?? SORTS.score).label}</p>
-          <div className={GRID}>{rows.map((c) => <CampaignCard key={c.id} c={c} />)}</div>
-        </>
+        Array.from({ length: 3 }, (_, i) => <Skeleton key={i} className="h-56 rounded-2xl" />)
+      ) : live.length === 0 && over.length === 0 ? (
+        <div className="bg-card grid place-items-center gap-3 rounded-2xl border px-6 py-14 text-center">
+          <Target className="text-muted-foreground size-8" />
+          <p className="font-medium">No campaigns joined yet</p>
+          <p className="text-muted-foreground max-w-sm text-sm">Find one on Discover and tap Join — its rules are read right after, then you can make clips for it.</p>
+          <Button asChild className="rounded-full">
+            <Link to="/discover">
+              <Compass /> Go to Discover
+            </Link>
+          </Button>
+        </div>
       ) : (
         <>
-          {groups.map((g) => (
-            <ThemeRow key={g.key} name={g.title} slug={null} items={g.items} />
-          ))}
+          {live.map((c) => <JoinedCard key={c.id} c={c} />)}
+          {over.length > 0 && (
+            <>
+              <h2 className="text-muted-foreground mt-4 text-sm font-medium">Ended</h2>
+              {over.map((c) => <JoinedCard key={c.id} c={c} />)}
+            </>
+          )}
         </>
       )}
-
-      <p className="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">
-        <Chip>Scanned every hour</Chip> Score = niche fit + type + pay after fees + budget left + freshness. Gambling is hidden.
-      </p>
     </div>
   )
 }

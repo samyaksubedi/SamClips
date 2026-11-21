@@ -18,6 +18,8 @@ export const useClips = (status: string, creator?: string) =>
 export const useJobs = () => useQuery({ queryKey: ['jobs'], queryFn: api.jobs, refetchInterval: LIVE })
 export const useCampaigns = (creator?: string) =>
   useQuery({ queryKey: ['campaigns', creator ?? ''], queryFn: () => api.campaigns(creator), refetchInterval: SLOW })
+export const useMyCampaigns = () =>
+  useQuery({ queryKey: ['my-campaigns'], queryFn: api.myCampaigns, refetchInterval: LIVE })
 export const useCampaign = (id: number) =>
   useQuery({ queryKey: ['campaign', id], queryFn: () => api.campaign(id), refetchInterval: LIVE })
 export const useCampaignBrief = (id: number | null) =>

@@ -4,6 +4,7 @@
 import {
   CalendarClock,
   ChartColumn,
+  Compass,
   Pause,
   Play,
   Clapperboard,
@@ -59,6 +60,7 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
     items: [
       { to: '/creators', label: 'Creators', icon: Users },
       { to: '/campaigns', label: 'Campaigns', icon: Target },
+      { to: '/discover', label: 'Discover', icon: Compass },
       { to: '/posting', label: 'Posting', icon: CalendarClock },
       { to: '/stats', label: 'Stats', icon: ChartColumn },
     ],

@@ -15,7 +15,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useCreator, useCreatorAlerts, useCreatorSources } from '@/hooks/queries'
 import { ago, compact, duration } from '@/lib/format'
-import { CampaignsPage } from '@/pages/Campaigns'
+import { DiscoverPage } from '@/pages/Discover'
 import { PostsTable } from '@/pages/Posting'
 import { ReviewPage } from '@/pages/Review'
 
@@ -161,7 +161,7 @@ export function CreatorPage() {
           <TabsTrigger value="posts"><Send /> Posts</TabsTrigger>
           <TabsTrigger value="videos">Videos{c ? <span className="text-muted-foreground ml-1 tabular-nums">{c.videos}</span> : null}</TabsTrigger>
         </TabsList>
-        <TabsContent value="campaigns" className="mt-4"><CampaignsPage creator={slug} /></TabsContent>
+        <TabsContent value="campaigns" className="mt-4"><DiscoverPage creator={slug} /></TabsContent>
         <TabsContent value="clips" className="mt-4"><ReviewPage creator={slug} /></TabsContent>
         <TabsContent value="posts" className="mt-4"><PostsTab slug={slug} /></TabsContent>
         <TabsContent value="videos" className="mt-4"><VideosTab slug={slug} /></TabsContent>
