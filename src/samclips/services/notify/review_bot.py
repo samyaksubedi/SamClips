@@ -223,10 +223,23 @@ def handle_message(msg: dict) -> None:
     text = msg.get("text") or ""
     if not text.startswith("/"):
         return  # plain chat → nothing to do
-    reply, buttons = commands.answer(text)
-    body = {"chat_id": msg["chat"]["id"], "text": reply, "parse_mode": "HTML", "disable_web_page_preview": True}
-    if buttons:
-        body["reply_markup"] = {"inline_keyboard": buttons}
+    send_reply(msg["chat"]["id"], commands.answer(text))
+
+
+def send_reply(chat_id: int | str, reply) -> None:  # noqa: ANN001 - commands.Reply
+    """Send a command's answer: a picture board with the text as caption, else a text message."""
+    from samclips.services.notify.telegram import notify_photo
+
+    if reply.photo is not None:
+        try:
+            # notify_photo sends to the configured chat (the only one allowed to use the bot)
+            if notify_photo(reply.photo, reply.text, buttons=reply.buttons):
+                return
+        finally:
+            reply.photo.unlink(missing_ok=True)  # the board is a temp file
+    body = {"chat_id": chat_id, "text": reply.text, "parse_mode": "HTML", "disable_web_page_preview": True}
+    if reply.buttons:
+        body["reply_markup"] = {"inline_keyboard": reply.buttons}
     _call("sendMessage", body)
 
 
@@ -258,6 +271,13 @@ def handle_press(cq: dict) -> None:
         return
     msg = cq["message"]
     parts = (cq.get("data") or "").split(":")
+    # /help buttons: "cmd:<name>" → run that command and send its answer as a new message
+    if parts[0] == "cmd":
+        from samclips.services.notify import commands
+
+        _call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": f"/{parts[1]}"})
+        send_reply(msg["chat"]["id"], commands.answer(f"/{parts[1]}"))
+        return
     # Discovery alert: record a live YouTube channel (its id isn't a number → handled first)
     if parts[0] == "lr":
         from samclips.services.live import discover
@@ -274,13 +294,15 @@ def handle_press(cq: dict) -> None:
 
         job = {"cb": "campaign_brief", "cj": "campaign_join", "cc": "campaign_clips"}[action]
         enqueue(job, {"campaign_id": clip_id}, priority=15)
-        if action == "cj":  # one tap is enough: remove the buttons so it isn't joined twice
+        if action == "cj":  # one tap is enough: remove THAT Join button so it isn't joined twice
+            # (a /campaigns board has buttons for 5 campaigns — the others stay)
+            keyboard = (msg.get("reply_markup") or {}).get("inline_keyboard") or []
             _call(
                 "editMessageReplyMarkup",
                 {
                     "chat_id": msg["chat"]["id"],
                     "message_id": msg["message_id"],
-                    "reply_markup": {"inline_keyboard": []},
+                    "reply_markup": {"inline_keyboard": without_button(keyboard, cq.get("data") or "")},
                 },
             )
         toast = {
@@ -338,6 +360,12 @@ def handle_press(cq: dict) -> None:
     else:
         toast = "Unknown button"
     _call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": toast})
+
+
+def without_button(keyboard: list, callback_data: str) -> list:
+    """The keyboard minus the button with this callback_data (rows left empty are dropped)."""
+    rows = [[b for b in row if b.get("callback_data") != callback_data] for row in keyboard]
+    return [row for row in rows if row]
 
 
 def set_clip_status(clip_id: int, status: str, reason: str | None = None) -> None:

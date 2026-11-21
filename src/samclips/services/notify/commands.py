@@ -16,7 +16,8 @@ notify/commands.py — the Telegram mini dashboard: type a command to the bot, g
 Replies use the same layout as every other alert (notify/messages.py). Only the configured chat
 can use the bot (checked in review_bot.handle_message).
 
-Each command is a small function returning (text, buttons) so it can be tested without Telegram.
+Each command is a small function returning a Reply (text, buttons, picture) so it can be tested
+without Telegram. /campaigns, /creators and /live answer with a picture board (notify/boards.py).
 """
 
 import html
@@ -24,6 +25,8 @@ import logging
 import shutil
 from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
+from typing import NamedTuple
 
 from sqlalchemy import func, select
 
@@ -42,11 +45,19 @@ from samclips.core.models import (
     Post,
     Source,
 )
+from samclips.services.notify import boards
 from samclips.services.notify.messages import build, esc
 
 log = logging.getLogger(__name__)
 
-Reply = tuple[str, list | None]  # (Telegram HTML text, inline keyboard rows or None)
+
+class Reply(NamedTuple):
+    """A command's answer: Telegram HTML text, optional tap buttons, optional picture (sent as a photo)."""
+
+    text: str
+    buttons: list | None = None
+    photo: Path | None = None  # a board from notify/boards.py; `text` becomes its caption
+
 
 # Shown in Telegram's "/" menu (setMyCommands) — (command, short description)
 MENU = [
@@ -81,11 +92,33 @@ def _views(n: int | None) -> str:
 # ---------------------------------------------------------------- commands
 
 
+# /help: commands in groups (heading, [(command, icon, what it does)]) + a tap button for each
+HELP_GROUPS = [
+    ("📊 Check in", [("status", "🩺", "is everything running?"), ("summary", "📊", "today in numbers"),
+                    ("earnings", "💰", "money so far")]),
+    ("🎬 Clips & posts", [("review", "📥", "clips waiting for you"), ("posts", "📤", "scheduled + latest posts")]),
+    ("🎯 Find work", [("campaigns", "🎯", "best campaigns right now"), ("creators", "👤", "who we clip"),
+                     ("live", "🔴", "streamers live / recording")]),
+    ("⚙️ Control", [("pause", "⏸", "stop everything new"), ("resume", "▶️", "start again")]),
+]  # fmt: skip
+
+
 def cmd_help() -> Reply:
-    """List of commands."""
-    # Built by hand: build()'s sections show at most 8 lines, the menu has more
-    lines = "\n".join(f"/{c} — {esc(d)}" for c, d in MENU)
-    return f"🤖 <b>SamClips commands</b>\n\n{lines}", None
+    """The command menu: grouped list + one tap button per command (2 per row)."""
+    blocks = ["🎬 <b>SamClips</b> — your clipping assistant"]
+    for heading, cmds in HELP_GROUPS:
+        lines = "\n".join(f"{icon} /{cmd} — {esc(what)}" for cmd, icon, what in cmds)
+        blocks.append(f"<b>{esc(heading)}</b>\n{lines}")
+    blocks.append(
+        "<i>Tap a button below, or type a command. Clip previews and campaign alerts arrive by themselves.</i>"
+    )
+    # Buttons: "cmd:<name>" → review_bot.handle_press runs the command and sends its answer
+    flat = [(cmd, icon) for _h, cmds in HELP_GROUPS for cmd, icon, _w in cmds]
+    buttons = [
+        [{"text": f"{icon} {cmd.capitalize()}", "callback_data": f"cmd:{cmd}"} for cmd, icon in flat[i : i + 2]]
+        for i in range(0, len(flat), 2)
+    ]
+    return Reply("\n\n".join(blocks), buttons)
 
 
 def cmd_status() -> Reply:
@@ -176,30 +209,94 @@ def cmd_posts() -> Reply:
     return text, None
 
 
+def _pay_chip(c) -> tuple[str, str] | None:  # noqa: ANN001 - Campaign row
+    """('$10K pool', 'purple') / ('$2/1K views', 'green') / None."""
+    from samclips.services.notify.cards import _money
+
+    if c.pay_model == "pool" and c.pool_usd:
+        return f"{_money(c.pool_usd)} pool", "purple"
+    if c.rate_per_1k:
+        return f"{_money(c.rate_per_1k)}/1K views", "green"
+    if c.pool_usd:
+        return f"{_money(c.pool_usd)} pool", "purple"
+    return None
+
+
 def cmd_campaigns() -> Reply:
-    """Top open campaigns with Rules / Join buttons."""
+    """Top 5 open campaigns as a picture board; numbered caption; Rules / Join / Open buttons per campaign."""
+    from samclips.services import avatars
+    from samclips.services.notify.cards import _money
+    from samclips.services.scout import pictures
     from samclips.services.scout import service as scout
+    from samclips.services.scout.sites import BY_KEY
 
     camps = [c for c in scout.top(n=12) if c.status != "gone"][:5]
     if not camps:
-        return build("🎯", "No campaigns yet", note="Campaign Scout scans every hour."), None
-    lines, buttons = [], []
-    for c in camps:
-        pay = f"${c.rate_per_1k:g}/1K" if c.rate_per_1k else (f"${c.pool_usd:,.0f} pool" if c.pool_usd else "pay ?")
-        joined = " · ✅ joined" if c.joined_at else ""
-        lines.append(f"#{c.id} {c.title[:60]} — {pay} · score {c.score:.0f}{joined}")
-        row = [{"text": f"📋 #{c.id} rules", "callback_data": f"cb:{c.id}"}]
+        return Reply(build("🎯", "No campaigns yet", note="Campaign Scout scans every hour."))
+    items, lines, buttons = [], [], []
+    for rank, c in enumerate(camps, start=1):
+        site = BY_KEY[c.site].name if c.site in BY_KEY else c.site
+        who = c.creator or c.organizer or site
+        # Chips: pay · money left · joined
+        chips = [ch for ch in [_pay_chip(c)] if ch]
+        if c.budget_usd:
+            chips.append((f"{_money(max(0.0, c.budget_usd - (c.spent_usd or 0)))} left", "orange"))
+        if c.joined_at:
+            chips.append(("Joined", "green"))
+        items.append(
+            boards.CampaignItem(
+                rank=rank, title=c.title, subtitle=f"{who} · {site}",
+                banner=pictures._saved(c.image_url) if c.image_url else None,
+                avatar=avatars.file_for(c.creator_slug) if c.creator_slug else None,
+                avatar_name=who, chips=chips, score=c.score,
+            )
+        )  # fmt: skip
+        pay = _pay_chip(c)
+        lines.append(f"<b>{rank}.</b> {esc(_short(c.title, 46))}" + (f" — {esc(pay[0])}" if pay else ""))
+        # One row of buttons per campaign, numbered like the picture
+        row = [{"text": f"📋 Rules {rank}", "callback_data": f"cb:{c.id}"}]
         if not c.joined_at:
-            row.append({"text": f"➕ Join #{c.id}", "callback_data": f"cj:{c.id}"})
+            row.append({"text": f"✅ Join {rank}", "callback_data": f"cj:{c.id}"})
+        if (c.url or "").startswith("http"):
+            row.append({"text": f"🌐 Open {rank}", "url": c.url})
         buttons.append(row)
-    return build("🎯", "Best open campaigns", sections=[("Top 5", lines)]), buttons
+    caption = (
+        "🎯 <b>Top campaigns</b>\n\n"
+        + "\n".join(lines)
+        + "\n\n<i>Rules = read them first · Join = join on the site</i>"
+    )
+    try:
+        photo = boards.campaigns_board(items)
+    except Exception:  # drawing failed → the text still works
+        log.warning("Campaigns board failed", exc_info=True)
+        photo = None
+    return Reply(caption, buttons, photo)
+
+
+def _short(text: str, n: int) -> str:
+    """Cut `text` to n characters with …"""
+    return text if len(text) <= n else text[: n - 1].rstrip() + "…"
 
 
 def cmd_creators() -> Reply:
-    """Creators with their clip / post numbers."""
+    """
+    Creators as a picture grid (photo, name, clips + approval, views + campaigns, best campaign pay):
+    the ones we clip first (most clips), then creators with open campaigns (best campaign first).
+    """
+    from samclips.core.models import Campaign
+    from samclips.services import avatars
+
     with session_scope() as s:
-        creators = s.scalars(select(Creator).order_by(Creator.name)).all()
-        lines = []
+        creators = s.scalars(select(Creator)).all()
+        # Open, non-gambling campaigns per creator (best score first)
+        camps: dict[str, list] = {}
+        for c in s.scalars(
+            select(Campaign)
+            .where(Campaign.status != "gone", Campaign.gambling.is_(False), Campaign.creator_slug.is_not(None))
+            .order_by(Campaign.score.desc())
+        ).all():
+            camps.setdefault(c.creator_slug, []).append(c)
+        rows = []  # (sort key, CreatorItem, caption line)
         for cr in creators:
             # Clips of this creator, by status
             statuses = dict(
@@ -219,51 +316,94 @@ def cmd_creators() -> Reply:
                 .where(Source.creator_slug == cr.slug, Post.status == "posted")
             )
             clips = sum(statuses.values())
-            if not clips:
-                continue
+            mine = camps.get(cr.slug, [])
+            if not clips and not mine:
+                continue  # nothing to show for this creator
             reviewed = statuses.get("approved", 0) + statuses.get("rejected", 0)
             rate = f" · {statuses.get('approved', 0) / reviewed:.0%} approved" if reviewed else ""
-            lines.append(f"{cr.name} — {clips} clips{rate} · {_views(int(views or 0))}")
-    if not lines:
-        return build("👤", "No creators with clips yet"), None
-    return build("👤", "Creators", sections=[("Clips · approval · views", lines[:15])]), None
+            line1 = f"{clips} clips{rate}" if clips else "No clips yet"
+            seen = _views(int(views or 0)) if clips else "no views yet"
+            line2 = f"{seen} · {len(mine)} campaign{'s' if len(mine) != 1 else ''}"
+            item = boards.CreatorItem(
+                name=cr.name, avatar=avatars.file_for(cr.slug), line1=line1, line2=line2,
+                chip=_pay_chip(mine[0]) if mine else None,
+            )  # fmt: skip
+            # Clipped creators first (most clips), then by their best campaign's score
+            key = (0, -clips, cr.name) if clips else (1, -(mine[0].score if mine else 0), cr.name)
+            rows.append((key, item, f"{cr.name} — {line1}"))
+    if not rows:
+        return Reply(build("👤", "No creators yet", note="They appear when you clip someone or a campaign names them."))
+    rows.sort(key=lambda r: r[0])
+    shown = rows[:9]
+    caption = "👤 <b>Creators</b>\n\n" + "\n".join(f"• {esc(line)}" for _k, _i, line in shown)
+    if len(rows) > len(shown):
+        caption += f"\n\n<i>+{len(rows) - len(shown)} more on the dashboard's Creators page</i>"
+    try:
+        photo = boards.creators_board([item for _k, item, _l in shown])
+    except Exception:
+        log.warning("Creators board failed", exc_info=True)
+        photo = None
+    return Reply(caption, None, photo)
+
+
+_LIVE_ICON = {"recording": "🔴", "live": "🟢", "off": "⚫", "error": "⚠️"}  # caption line per channel status
+
+
+def _channel_name(c) -> str:  # noqa: ANN001 - LiveChannel row
+    """Readable name of a watchlist channel ('@IShowSpeed', 'kaicenat', a channel id → its creator)."""
+    if c.handle.startswith("channel/"):
+        return c.creator or "YouTube channel"
+    return c.handle
 
 
 def cmd_live() -> Reply:
-    """Watchlist + what's recording."""
-    with session_scope() as s:
-        chans = s.scalars(select(LiveChannel).order_by(LiveChannel.handle)).all()
-        rec = s.execute(
-            select(
-                LiveChannel.handle,
-                LiveSession.chat_messages,
-                LiveSession.spikes,
-                LiveSession.clips_queued,
-                LiveSession.started_at,
-            )  # fmt: skip
-            .join(LiveChannel, LiveChannel.id == LiveSession.channel_id)
-            .where(LiveSession.status == "recording")
-        ).all()
-        icon = {"recording": "🔴", "live": "🟢", "error": "⚠️"}
-        watch = [f"{icon.get(c.status, '⚪')} {c.platform}:{c.handle}" + ("" if c.enabled else " (off)") for c in chans]
+    """Watchlist as a picture board: streamer photo, platform, Recording / Live / Offline / Off."""
+    from samclips.services import avatars, creators
+
     alive = control.alive("live")
-    # Sessions still marked "recording" while the watcher is down are leftovers of a crash
-    # (closed on its next start) → don't show them as recording
-    now_rec = (
-        [f"{h} · since {_local(st)} · {m} chat msgs · {sp} spikes · {cl} clips" for h, m, sp, cl, st in rec]
-        if alive
-        else []
-    )
-    running = "running" if alive else "NOT running — start `samclips live run`"
-    return (
-        build(
-            "🔴",
-            "Live",
-            facts=[("⚙️", f"Live watcher {running}")],
-            sections=[("Recording now", now_rec), ("Watchlist", watch or ["empty"])],
-        ),
-        None,
-    )
+    with session_scope() as s:
+        chans = s.scalars(select(LiveChannel).order_by(LiveChannel.enabled.desc(), LiveChannel.handle)).all()
+        rec = {
+            ch_id: (m, sp, cl, st)
+            for ch_id, m, sp, cl, st in s.execute(
+                select(
+                    LiveSession.channel_id,
+                    LiveSession.chat_messages,
+                    LiveSession.spikes,
+                    LiveSession.clips_queued,
+                    LiveSession.started_at,
+                ).where(LiveSession.status == "recording")  # fmt: skip
+            ).all()
+        }
+        items, lines = [], []
+        for c in chans[:8]:
+            name = _channel_name(c)
+            # Photo: the creator's saved picture (by creator name, else by handle)
+            # (aliases match "kaicenat" → kai-cenat; unknown names fall back to their slug → initials)
+            slug = creators.match(c.creator or name.lstrip("@")) or creators.slugify(c.creator or name.lstrip("@"))
+            # Sessions marked "recording" while the watcher is down are crash leftovers → not recording
+            if not c.enabled:
+                status, detail = "off", "switched off — turn on in the dashboard's Live page"
+            elif alive and c.id in rec:
+                m, sp, cl, st = rec[c.id]
+                status, detail = "recording", f"since {_local(st)} · {m:,} chat msgs · {sp} spikes · {cl} clips"
+            elif alive and c.status == "live":
+                status, detail = "live", "live now"
+            else:
+                status, detail = ("error", c.last_error or "") if c.status == "error" else ("idle", "")
+            items.append(boards.LiveItem(name=name, platform=c.platform, avatar=avatars.file_for(slug),
+                                         status=status, detail=detail[:90]))  # fmt: skip
+            lines.append(f"{_LIVE_ICON.get(status, '⚪')} {esc(name)} · {c.platform}")
+    running = "running" if alive else "NOT running — start <code>samclips live run</code>"
+    caption = f"🔴 <b>Live</b> · watcher {running}\n\n" + ("\n".join(lines) or "Watchlist is empty.")
+    if len(chans) > 8:
+        caption += f"\n<i>+{len(chans) - 8} more on the dashboard's Live page</i>"
+    try:
+        photo = boards.live_board(items, alive) if items else None
+    except Exception:
+        log.warning("Live board failed", exc_info=True)
+        photo = None
+    return Reply(caption, None, photo)
 
 
 def cmd_earnings() -> Reply:
@@ -351,10 +491,11 @@ def answer(text: str) -> Reply:
     name = parse(text)
     func_ = COMMANDS.get(name or "")
     if func_ is None:
-        reply, kb = cmd_help()
-        return ("I don't know that one.\n\n" + reply if name else reply), kb
+        help_ = cmd_help()
+        return help_._replace(text="I don't know that one.\n\n" + help_.text) if name else help_
     try:
-        return func_()
+        # Simple commands return (text, buttons) tuples → normalise to a Reply
+        return Reply(*func_())
     except Exception as exc:  # a broken command must not kill the bot loop
         log.exception("Telegram command /%s failed", name)
-        return build("⚠️", f"/{name} failed", facts=[("💬", str(exc)[:200])]), None
+        return Reply(build("⚠️", f"/{name} failed", facts=[("💬", str(exc)[:200])]))
