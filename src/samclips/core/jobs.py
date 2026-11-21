@@ -138,8 +138,13 @@ def run_job(job: Job) -> None:
         log.info("Job #%d %s done", job.id, job.type)
     except ClaudeLimitError as exc:
         # Plan limit: wait and retry, don't burn an attempt
-        log.warning("Job #%d paused: Claude limit (%s). Retrying in %s", job.id, exc, CLAUDE_LIMIT_PAUSE)
-        _alert(_messages().paused("claude"), key="claude_limit")
+        from samclips.config import get_settings
+
+        settings = get_settings()
+        # Claude with the Codex backup on → reaching here means both are limited
+        provider = "both" if settings.ai_provider == "claude" and settings.codex_fallback else settings.ai_provider
+        log.warning("Job #%d paused: %s limit (%s). Retrying in %s", job.id, provider, exc, CLAUDE_LIMIT_PAUSE)
+        _alert(_messages().paused(provider), key=f"{provider}_limit")
         _finish(job.id, error=str(exc), retry_in=CLAUDE_LIMIT_PAUSE, count_attempt=False)
     except RateLimitedError as exc:
         # YouTube's bot wall: wait and retry like a Claude limit (don't burn an attempt)

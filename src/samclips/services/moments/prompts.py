@@ -177,7 +177,7 @@ TITLE: different from the hook, includes searchable names/keywords (creator, gam
 CAPTION: 1-2 short punchy sentences, may use 1-2 emojis, can ask the viewer a question.
 HASHTAGS: 3-6, without #, the creator / game / topic first.
 Write in the language the audience of this video speaks.
-
+{rules}
 {clips}
 """
 

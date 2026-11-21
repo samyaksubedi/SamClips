@@ -106,7 +106,7 @@ export function ClipPlayer({ clip, hasPrev, hasNext, onPrev, onNext, onClose, on
               </div>
               {clip.reason && (
                 <div className="grid gap-1">
-                  <p className="text-muted-foreground text-xs">Why Claude picked it</p>
+                  <p className="text-muted-foreground text-xs">Why AI picked it</p>
                   <p className="text-sm">{clip.reason}</p>
                 </div>
               )}

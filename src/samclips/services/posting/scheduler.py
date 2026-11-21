@@ -81,7 +81,7 @@ def schedule_clip(clip_id: int, channel_id: int, now: datetime | None = None) ->
                         caption=caption, scheduled_at=now)  # fmt: skip
             try:
                 _guard(s, clip, moment, acc.platform, campaign_id)
-                post.scheduled_at = _next_slot(s, acc, channel, now)
+                post.scheduled_at = _next_slot(s, acc, channel, now, campaign_id)
             except Blocked as exc:
                 post.status, post.error = "blocked", str(exc)
             s.add(post)
@@ -144,11 +144,12 @@ def _guard(s, clip: Clip, moment: Moment, platform: str, campaign_id: int | None
 # ---------------------------------------------------------------- slots
 
 
-def _next_slot(s, acc: Account, channel: Channel, now: datetime) -> datetime:  # noqa: ANN001
+def _next_slot(s, acc: Account, channel: Channel, now: datetime, campaign_id: int | None = None) -> datetime:  # noqa: ANN001
     """
     The account's next free posting time (UTC): inside the channel's audience windows (each in its
     own time zone, see posting/audiences.py), under the daily limit, at least `min_gap_min` from any
-    other post on this account, plus a random 0–15 min offset.
+    other post on this account, plus a random 0–15 min offset. A campaign clip also stays under the
+    campaign's own "max N posts a day" rule (per account), when its rules state one.
     """
     windows = audiences.windows_for(channel.audience, channel.window_start, channel.window_end)
     per_day = WARMING_PER_DAY if acc.status == "warming" else channel.posts_per_day
@@ -160,12 +161,23 @@ def _next_slot(s, acc: Account, channel: Channel, now: datetime) -> datetime:  #
         ).all()
     ]
     per_day_count = Counter(audiences.day_key(t, windows) for t in taken)
+    # The campaign's own daily limit: this account's posts for the same campaign, per day
+    camp_limit = _campaign_daily_limit(s, campaign_id)
+    camp_count = Counter(
+        audiences.day_key(t.replace(tzinfo=UTC) if t.tzinfo is None else t, windows)
+        for t in s.scalars(
+            select(Post.scheduled_at).where(
+                Post.account_id == acc.id, Post.campaign_id == campaign_id, Post.status.in_(ACTIVE_STATUSES)
+            )
+        ).all()
+    ) if camp_limit else Counter()
     candidate = now + timedelta(minutes=5)
     for _ in range(3000):  # 10-minute steps → well over 14 days
         slot = audiences.next_in_window(candidate, windows)
         if slot is None:
             break
-        if per_day_count[audiences.day_key(slot, windows)] >= per_day:
+        day = audiences.day_key(slot, windows)
+        if per_day_count[day] >= per_day or (camp_limit and camp_count[day] >= camp_limit):
             candidate = slot + timedelta(minutes=30)  # day full → move on towards the next day
             continue
         if any(abs(t - slot) < gap for t in taken):
@@ -178,6 +190,15 @@ def _next_slot(s, acc: Account, channel: Channel, now: datetime) -> datetime:  #
 
 
 # ---------------------------------------------------------------- helpers
+
+
+def _campaign_daily_limit(s, campaign_id: int | None) -> int | None:  # noqa: ANN001
+    """The campaign rules' "max N posts a day" (None = no campaign / no limit stated)."""
+    if not campaign_id:
+        return None
+    c = s.get(Campaign, int(campaign_id))
+    limit = (c.brief or {}).get("posts_per_day_limit") if c else None
+    return int(limit) if limit and limit >= 1 else None
 
 
 def _allowed_platforms(s, campaign_id: int | None) -> set[str]:  # noqa: ANN001

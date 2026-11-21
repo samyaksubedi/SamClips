@@ -15,6 +15,8 @@ VODs. Only a few listing requests per campaign (YouTube rate limits, see indexer
 import logging
 import re
 
+from sqlalchemy import select
+
 from samclips.core.db import session_scope
 from samclips.core.models import Campaign, Creator
 
@@ -125,14 +127,78 @@ def brief_for_source(options: dict) -> dict | None:
         return dict(c.brief) if c and c.brief else None
 
 
+def creator_name_for(options: dict) -> str | None:
+    """
+    The creator name a campaign clip's caption must mention: the campaign's creator (its display
+    name, e.g. "Kai Cenat"), else the name the video was queued with. Live cuts are queued with the
+    channel handle ("kaicenat"), so the campaign's own creator wins when there is one.
+    """
+    cid = options.get("campaign_id")
+    if cid:
+        with session_scope() as s:
+            c = s.get(Campaign, int(cid))
+            if c:
+                name = _creator_name(s, c.creator_slug) or c.creator
+                if name:
+                    return name
+    return options.get("creator_name")
+
+
+def campaign_for_creator(slug: str | None) -> int | None:
+    """The joined, still-running campaign of a creator (best score first) — for live recordings."""
+    if not slug:
+        return None
+    with session_scope() as s:
+        return s.scalar(
+            select(Campaign.id)
+            .where(
+                Campaign.creator_slug == slug,
+                Campaign.joined_at.is_not(None),
+                Campaign.status.not_in(("gone", "ended")),
+            )
+            .order_by(Campaign.score.desc())
+            .limit(1)
+        )
+
+
 def rules_block(brief: dict) -> str:
-    """The campaign's rules as a section of Claude's moment-finding prompt."""
-    lines = [f"## CAMPAIGN RULES — every clip MUST follow these\n{brief.get('summary', '')}"]
+    """
+    The campaign's rules as a section of the AI's moment-finding / posting-text prompts — ALL of
+    them (what to clip, length, language, caption, hashtags, title, disclosure, do / don't), so the
+    AI writes clips and posting text that already follow the rules. apply_to_pick() then enforces
+    the exact ones in code, so nothing depends on the AI remembering.
+    """
+    lines = [f"## CAMPAIGN RULES — every clip and its posting text MUST follow these\n{brief.get('summary', '')}"]
+    if brief.get("min_clip_sec") or brief.get("max_clip_sec"):
+        lines.append(f"- Clip length: {brief.get('min_clip_sec') or '?'}–{brief.get('max_clip_sec') or '?'} s")
+    if brief.get("language"):
+        lines.append(f"- Language: {brief['language']}")
+    if brief.get("exact_caption"):
+        lines.append(f'- CAPTION must be exactly: "{brief["exact_caption"]}"')
+    tags = [t for t in brief.get("required_tags") or [] if t.strip()]
+    if tags:
+        lines.append(f"- Required in every post: {' '.join(tags)}")
+    if brief.get("hashtag_policy") == "only_required":
+        lines.append("- HASHTAGS: only the required ones above — no other hashtags")
+    elif brief.get("max_hashtags"):
+        lines.append(f"- HASHTAGS: at most {int(brief['max_hashtags'])}, required ones first")
+    if brief.get("title_tags"):
+        lines.append(f"- TITLE must include: {' '.join(brief['title_tags'])}")
+    if brief.get("disclosure") and _disclosure_is_text(brief):
+        lines.append(f"- Disclosure in the caption: {brief['disclosure']}")
     for item in brief.get("must_do") or []:
         lines.append(f"- DO: {item}")
     for item in brief.get("must_not") or []:
         lines.append(f"- DON'T: {item}")
     return "\n".join(lines)
+
+
+def _disclosure_is_text(brief: dict) -> bool:
+    """A disclosure typed in the caption (#ad) — not a platform toggle like 'paid partnership label'."""
+    from samclips.services.scout.brief import disclosure_kind
+
+    kind = brief.get("disclosure_type") or disclosure_kind(brief.get("disclosure") or "")
+    return kind == "text"
 
 
 def clip_length(brief: dict, min_sec: float, max_sec: float) -> tuple[float, float]:
@@ -144,22 +210,80 @@ def clip_length(brief: dict, min_sec: float, max_sec: float) -> tuple[float, flo
 
 def apply_to_pick(pick, brief: dict, creator_name: str | None) -> None:  # noqa: ANN001 - MomentPick
     """
-    Make the post text satisfy the rules, whatever Claude wrote:
-      * every required #tag / @mention in the hashtags (without '#', like Claude's) or caption
-      * the creator's name in the caption (most clipping rules ask for it)
-      * the required disclosure (e.g. "#ad") at the end of the caption
+    Make the post text satisfy the rules, whatever the AI wrote (works on a MomentPick or a saved
+    Moment — both have title / caption / hashtags):
+      * exact caption → used word for word (the rules' text wins over the AI's)
+      * every required #tag / @mention in the hashtags (without '#', like the AI's) or caption
+      * the creator's name in the caption (most clipping rules ask for it) — not with an exact caption
+      * hashtag policy: only the required ones, or at most N (required ones kept first)
+      * tags the rules require in the (YouTube) title
+      * a text disclosure (#ad) at the end of the caption; a label one (paid partnership) is a
+        platform toggle → never typed into the caption (the post alert reminds the user instead)
     """
     tags = [t.strip() for t in brief.get("required_tags") or [] if t.strip()]
-    have = {h.lower().lstrip("#") for h in pick.hashtags}
+    # Required hashtags; one the AI already wrote keeps the AI's spelling (same tag, any case)
+    ai_spelling = {h.lstrip("#").lower(): h.lstrip("#") for h in pick.hashtags or []}
+    required = [ai_spelling.get(t.lstrip("#").lower(), t.lstrip("#")) for t in tags if not t.startswith("@")]
+    exact = (brief.get("exact_caption") or "").strip()
+    caption = exact or (pick.caption or "")
+    # --- Hashtags: required ones first, then the AI's own (unless the rules forbid them) ---
+    own = [h.lstrip("#") for h in pick.hashtags or [] if h.lstrip("#").lower() not in {r.lower() for r in required}]
+    if brief.get("hashtag_policy") == "only_required" and required:
+        own = []
+    hashtags = required + own
+    if brief.get("max_hashtags"):
+        hashtags = hashtags[: max(int(brief["max_hashtags"]), len(required))]
+    # Hashtags written inside an exact caption are already in the post → don't repeat them below it
+    hashtags = [h for h in hashtags if f"#{h.lower()}" not in caption.lower()]
+    # --- @mentions go in the caption ---
     for tag in tags:
-        if tag.startswith("@"):
-            if tag.lower() not in pick.caption.lower():
-                pick.caption = f"{pick.caption} {tag}".strip()
-        elif tag.lstrip("#").lower() not in have:
-            pick.hashtags.insert(0, tag.lstrip("#"))
-            have.add(tag.lstrip("#").lower())
-    if creator_name and creator_name.lower() not in pick.caption.lower():
-        pick.caption = f"{creator_name}: {pick.caption}".strip()
+        if tag.startswith("@") and tag.lower() not in caption.lower():
+            caption = f"{caption} {tag}".strip()
+    if not exact and creator_name and creator_name.lower() not in caption.lower():
+        caption = f"{creator_name}: {caption}".strip()
     disclosure = (brief.get("disclosure") or "").strip()
-    if disclosure and disclosure.lower() not in pick.caption.lower():
-        pick.caption = f"{pick.caption} {disclosure}".strip()
+    if disclosure and _disclosure_is_text(brief) and disclosure.lower() not in caption.lower():
+        caption = f"{caption} {disclosure}".strip()
+    # --- Title tags (YouTube shows the title, most rules about "in the title" mean it) ---
+    title = pick.title or ""
+    for tag in brief.get("title_tags") or []:
+        if tag.strip() and tag.strip().lower() not in title.lower():
+            title = f"{title} {tag.strip()}".strip()
+    pick.caption, pick.hashtags, pick.title = caption, hashtags, title[:100]  # new list → saved as changed
+
+
+def reapply(campaign_id: int) -> int:
+    """
+    The campaign's rules were (re-)read → re-apply them to its clips that aren't posted yet: their
+    moment's title / caption / hashtags and the text of posts still waiting to go out.
+    Returns how many clips were updated.
+    """
+    from samclips.core.models import Clip, Moment, Post, Source
+    from samclips.services.pipeline import load_options
+    from samclips.services.posting.scheduler import _post_text
+
+    # The campaign's videos: options live in sources/<id>/options.json (not in the database)
+    with session_scope() as s:
+        c = s.get(Campaign, campaign_id)
+        if c is None or not c.brief:
+            return 0
+        brief = dict(c.brief)
+        ids = list(s.scalars(select(Source.id)).all())
+    sources = [(sid, opts) for sid in ids if int((opts := load_options(sid)).get("campaign_id") or 0) == campaign_id]
+    updated = 0
+    with session_scope() as s:
+        for sid, opts in sources:
+            name = creator_name_for(opts)
+            for m in s.scalars(select(Moment).where(Moment.source_id == sid)).all():
+                clips = s.scalars(select(Clip).where(Clip.moment_id == m.id)).all()
+                posts = [p for cl in clips for p in s.scalars(select(Post).where(Post.clip_id == cl.id)).all()]
+                if any(p.status in ("posting", "posted") for p in posts):
+                    continue  # already live → its text can't change any more
+                apply_to_pick(m, brief, name)
+                for p in posts:
+                    if p.status == "scheduled":
+                        p.caption = _post_text(m)
+                updated += 1
+    if updated:
+        log.info("Campaign #%d rules re-applied to %d clip(s) not posted yet", campaign_id, updated)
+    return updated

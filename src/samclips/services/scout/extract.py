@@ -5,9 +5,12 @@ Claude reads the cards (robust to the sites changing their layout); our own code
 so the ranking is predictable and tunable in settings.
 """
 
+import hashlib
+import json
 import logging
 import re
 
+from samclips import paths
 from samclips.core import claude
 from samclips.services.scout.sites import Site
 
@@ -78,13 +81,28 @@ PAGE CONTENT:
 def extract(site: Site, content: str) -> list[dict]:
     """Campaign dicts from one site's list content (split into chunks for long pages)."""
     chunks = [content[i : i + CHUNK_CHARS] for i in range(0, len(content), CHUNK_CHARS)] or [""]
+    digest = hashlib.sha1(content.encode("utf-8")).hexdigest()
+    checkpoint = paths.data_dir() / f"scout_chunks_{site.key}.json"
+    try:
+        saved = json.loads(checkpoint.read_text(encoding="utf-8"))
+        completed = saved["chunks"] if saved.get("digest") == digest and isinstance(saved["chunks"], dict) else {}
+    except (OSError, ValueError, KeyError, TypeError):
+        completed = {}
     out: list[dict] = []
     for i, chunk in enumerate(chunks, start=1):
-        answer = claude.ask_json(
-            PROMPT.format(site=site.name, content=chunk), SCHEMA, purpose=f"scout {site.key} {i}/{len(chunks)}"
-        )
+        answer = completed.get(str(i))
+        if answer is None:
+            answer = claude.ask_json(
+                PROMPT.format(site=site.name, content=chunk), SCHEMA, purpose=f"scout {site.key} {i}/{len(chunks)}"
+            )
+            completed[str(i)] = answer
+            checkpoint.parent.mkdir(parents=True, exist_ok=True)
+            temporary = checkpoint.with_suffix(".tmp")
+            temporary.write_text(json.dumps({"digest": digest, "chunks": completed}), encoding="utf-8")
+            temporary.replace(checkpoint)
         out += answer.get("campaigns", [])
     log.info("Scout %s: %d campaigns read", site.name, len(out))
+    checkpoint.unlink(missing_ok=True)
     return out
 
 

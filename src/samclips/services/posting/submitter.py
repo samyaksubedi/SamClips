@@ -19,8 +19,8 @@ import logging
 from datetime import UTC, datetime
 
 from samclips.core.db import session_scope
-from samclips.core.jobs import enqueue, job_handler
-from samclips.core.models import Campaign, Post, Submission
+from samclips.core.jobs import job_handler
+from samclips.core.models import Campaign, Job, Post, Submission
 from samclips.services.browser.session import human_click, human_type, open_browser, pause
 from samclips.services.notify import messages
 from samclips.services.notify.telegram import notify
@@ -42,8 +42,19 @@ def queue(post_id: int) -> int | None:
         s.add(sub)
         s.flush()
         sub_id = sub.id
-    enqueue("submit_post", {"submission_id": sub_id}, priority=25, max_attempts=2)
+        s.add(Job(type="submit_post", payload={"submission_id": sub_id}, priority=25, max_attempts=2))
     return sub_id
+
+
+def _minutes_late(posted_at, deadline_min: int) -> int:  # noqa: ANN001 - datetime | None
+    """Minutes past the campaign's submit deadline (0 = still in time / unknown)."""
+    if posted_at is None:
+        return 0
+    from datetime import UTC, datetime, timedelta
+
+    posted = posted_at.replace(tzinfo=UTC) if posted_at.tzinfo is None else posted_at
+    over = datetime.now(UTC) - (posted + timedelta(minutes=deadline_min))
+    return max(0, int(over.total_seconds() // 60))
 
 
 @job_handler("submit_post")
@@ -58,7 +69,11 @@ def submit(submission_id: int) -> bool:
         post = s.get(Post, sub.post_id)
         camp = s.get(Campaign, sub.campaign_id)
         info = {"link": post.post_url, "platform": post.platform, "campaign_url": camp.url,
-                "title": camp.title, "site": camp.site, "joined": camp.joined_at is not None}  # fmt: skip
+                "title": camp.title, "site": camp.site, "joined": camp.joined_at is not None,
+                # The campaign's own "submit within N min" rule (else the usual 30 min)
+                "deadline": int((camp.brief or {}).get("submit_within_min") or DEADLINE_MIN),
+                "posted_at": post.posted_at}  # fmt: skip
+    late = _minutes_late(info["posted_at"], info["deadline"])
     try:
         if not info["joined"]:
             raise PostError("the campaign isn't joined yet (tap Join on its alert first)")
@@ -68,15 +83,22 @@ def submit(submission_id: int) -> bool:
         _contentrewards(info["campaign_url"], info["link"])
     except Exception as exc:
         reason = str(exc).splitlines()[0][:300]
-        _done(submission_id, "manual", reason)
-        notify(
+        delivered = notify(
             messages.build(
                 "📨", "Submit this post by hand",
                 headline=info["title"][:100],
-                facts=[("🔗", info["link"]), ("⏰", f"within {DEADLINE_MIN} min of posting"), ("💬", reason)],
+                facts=[("🔗", info["link"]),
+                       ("⏰", f"⚠️ deadline passed {late} min ago ({info['deadline']} min after posting)" if late
+                        else f"within {info['deadline']} min of posting"),
+                       ("💬", reason)],
                 link=("Open campaign", info["campaign_url"] or ""),
             )
         )  # fmt: skip
+        if not delivered:
+            raise RuntimeError(
+                f"Submission #{submission_id} needs manual action, but Telegram delivery failed"
+            ) from exc
+        _done(submission_id, "manual", reason)
         log.warning("Submission #%d needs a manual submit: %s", submission_id, reason)
         return False
     _done(submission_id, "submitted", None)

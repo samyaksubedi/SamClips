@@ -37,8 +37,6 @@ def notify(text: str, *, key: str | None = None, cooldown_sec: float = 0, button
     """
     if key and cooldown_sec and time.time() - _last_sent.get(key, 0) < cooldown_sec:
         return False
-    if key:
-        _last_sent[key] = time.time()
     settings = get_settings()
     if not settings.telegram_bot_token or not settings.telegram_chat_id:
         log.info("[alert, Telegram not set up] %s", text)
@@ -54,6 +52,8 @@ def notify(text: str, *, key: str | None = None, cooldown_sec: float = 0, button
             plain = re.sub(r"<[^>]+>", "", text)
             resp = httpx.post(url, json={**body, "text": html.unescape(plain), "parse_mode": None}, timeout=15)
         resp.raise_for_status()
+        if key:
+            _last_sent[key] = time.time()
         return True
     except Exception as exc:  # network down, bad token, ... → log only
         log.warning("Telegram alert failed: %s", exc)

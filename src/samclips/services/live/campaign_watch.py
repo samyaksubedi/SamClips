@@ -225,9 +225,9 @@ def check_once() -> int:
             live_now.add(ch.url)
             if ch.url in state:
                 continue  # already alerted (or skipped) for this stream
-            state[ch.url] = {"slug": slug, "title": live.title, "skipped": False}
-            _save(state)
             if _alert(ch, name, live.title, campaign, slug):
+                state[ch.url] = {"slug": slug, "title": live.title, "skipped": False}
+                _save(state)
                 sent += 1
     # Offline again → forget it, so the next stream is a new alert
     for url in [u for u in state if u not in live_now]:
@@ -277,7 +277,11 @@ def record(data: str) -> str:
     slug = entry.get("slug")
     with session_scope() as s:
         niche = s.scalar(select(Creator.niche).where(Creator.slug == slug)) if slug else None
-    add_channel(ch.url, niche=niche, creator=slug, once=True)
+    # Alert came from a joined campaign → the recording is FOR that campaign (rules, platforms, submit)
+    from samclips.services.scout.campaign_clips import campaign_for_creator
+
+    campaign_id = campaign_for_creator(slug)
+    add_channel(ch.url, niche=niche, creator=slug, once=True, campaign_id=campaign_id)
     if control.alive("live"):
         return "Recording starts within ~3 min"
     start_live_recorder()

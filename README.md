@@ -5,8 +5,8 @@ it makes vertical 9:16 clips with smart framing and word-synced captions. It als
 clipping campaigns that pay per view, posts the clips you approve and tracks their views and
 earnings. You can control all of it from a local dashboard or from Telegram.
 
-Everything runs on your own computer. The "brain" is [Claude Code](https://claude.com/claude-code)
-in headless mode (`claude -p`), so it runs on your Claude subscription and needs no API key.
+Everything runs on your own computer. AI tasks use [Claude Code](https://claude.com/claude-code)
+by default, or the Codex CLI when selected in Settings. Both use their logged-in CLI accounts.
 
 > Status: personal project, in active use. Built and tested on Windows 11 + an RTX 4050 (6 GB).
 > See [PLAN.md](PLAN.md) for the full roadmap and the current status.
@@ -33,7 +33,7 @@ in headless mode (`claude -p`), so it runs on your Claude subscription and needs
 - Python 3.11 and [uv](https://docs.astral.sh/uv/)
 - FFmpeg on PATH (an NVENC build for GPU encoding), Node.js (yt-dlp uses it for YouTube)
 - An NVIDIA GPU with ≥ 6 GB is strongly recommended (Whisper, Demucs, alignment); CPU works, slowly
-- [Claude Code](https://claude.com/claude-code) installed and logged in (`claude` on PATH)
+- [Claude Code](https://claude.com/claude-code) installed and logged in (`claude` on PATH), or Codex CLI (`codex` on PATH)
 - Brave browser, only for the bot-browser features (campaign sites, Instagram, TikTok, YouTube Studio)
 
 ## Quick start
@@ -41,7 +41,7 @@ in headless mode (`claude -p`), so it runs on your Claude subscription and needs
 ```powershell
 uv sync                          # install Python dependencies into .venv
 copy .env.example .env           # optional: settings (all have defaults)
-uv run samclips doctor           # check ffmpeg, NVENC, CUDA and Claude
+uv run samclips doctor           # check ffmpeg, NVENC, CUDA and the selected AI CLI
 
 cd web; npm install; npm run build; cd ..   # build the dashboard once
 
@@ -57,6 +57,19 @@ uv run samclips clip "https://www.youtube.com/watch?v=..." --queue
 ```
 
 The first run downloads the Whisper model (~1.6 GB) into `C:\SamClipsData\models`.
+
+To switch AI providers, open **Settings → Clips → AI provider** and select **Codex**.
+Install and log in to the Codex CLI first (`codex login status` checks the login). Leave
+**Codex model** empty to use its configured default, or enter a model name. Select
+**Claude Code** to switch back. The provider setting changes live; it does not require
+an API key. Codex runs each JSON task in an isolated read-only CLI session.
+
+**Codex backup** (Settings → Clips, on by default): with Claude selected, a Claude 5-hour or
+weekly limit no longer pauses anything. The same AI call is answered by Codex, even in the
+middle of a job, and Codex keeps answering until Claude responds again (retried every 30 min).
+Telegram tells you when it switches and when Claude is back. Jobs only pause if Codex is limited
+too. If `codex` isn't on PATH, the CLI bundled with the Codex desktop app is used, with the
+`model` from `~/.codex/config.toml`. `samclips doctor` shows the backup's status.
 
 **Full setup guide** (Telegram, YouTube upload, bot browsers, clipping sites, developer apps,
 Hugging Face token): [docs/setup.md](docs/setup.md).
@@ -80,7 +93,7 @@ Hugging Face token): [docs/setup.md](docs/setup.md).
 - Bot browsers act at human pace, one job per browser; logins are always typed by you, never
   by the app. No captcha solving, no rate-limit tricks, and no unofficial API keys.
 - Gambling campaigns are hidden.
-- Claude usage is logged on every call and paused when the plan limit is reached. Work resumes
+- AI usage is logged on every call and paused when the selected provider's limit is reached. Work resumes
   by itself when the limit resets.
 
 ## Development

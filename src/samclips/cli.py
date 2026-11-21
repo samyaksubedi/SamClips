@@ -77,13 +77,25 @@ def doctor() -> None:
     gpus = cuda_device_count()
     table.add_row("CUDA GPUs for Whisper", str(gpus) if gpus else "[yellow]0 → CPU (slower)[/]")
 
-    # Claude CLI
-    claude_path = shutil.which(settings.claude_bin)
-    if claude_path:
-        version = subprocess.run([claude_path, "--version"], capture_output=True, text=True).stdout.strip()
-        table.add_row("Claude CLI", f"OK ({version}, model: {settings.claude_model})")
+    # Selected AI CLI
+    ai_bin = settings.codex_bin if settings.ai_provider == "codex" else settings.claude_bin
+    ai_path = shutil.which(ai_bin)
+    ai_label = "Codex CLI" if settings.ai_provider == "codex" else "Claude CLI"
+    ai_model = (settings.codex_model or "CLI default") if settings.ai_provider == "codex" else settings.claude_model
+    if ai_path:
+        version = subprocess.run([ai_path, "--version"], capture_output=True, text=True).stdout.strip()
+        table.add_row(ai_label, f"OK ({version}, model: {ai_model})")
     else:
-        table.add_row("Claude CLI", "[red]missing[/]")
+        table.add_row(ai_label, "[red]missing[/]")
+    # Codex backup (takes over when Claude hits its limit)
+    if settings.ai_provider == "claude" and settings.codex_fallback:
+        from samclips.core import claude as claude_ai
+        from samclips.core import codex
+
+        codex_path = codex.find_binary()
+        model = settings.codex_model or codex.default_model() or "CLI default"
+        state = " — [yellow]ACTIVE (Claude limited)[/]" if claude_ai.is_on_backup() else ""
+        table.add_row("Codex backup", f"OK (model: {model}){state}" if codex_path else "[yellow]Codex not found[/]")
 
     # Data folder + free disk space
     usage = shutil.disk_usage(paths.data_dir())

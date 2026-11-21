@@ -166,12 +166,32 @@ def job_failed(job_id: int, job_type: str, reason: str) -> str:
 
 
 def paused(what: str) -> str:
-    """Claude usage limit or YouTube rate limit."""
+    """AI usage limit or YouTube rate limit."""
+    if what == "codex":
+        return build("⏸", "Codex limit reached", facts=[("⏳", "Jobs paused, retrying every 30 min")],
+                     note="Nothing is lost — they continue automatically.")  # fmt: skip
     if what == "claude":
         return build("⏸", "Claude limit reached", facts=[("⏳", "Jobs paused, retrying every 30 min")],
                      note="Nothing is lost — they continue automatically.")  # fmt: skip
+    if what == "both":
+        return build("⏸", "Claude + Codex both limited", facts=[("⏳", "Jobs paused, retrying every 30 min")],
+                     note="Nothing is lost — they continue automatically.")  # fmt: skip
     return build("⏸", "YouTube is rate-limiting", facts=[("⏳", "Downloads paused, retrying in 30 min")],
                  note="Normal after many downloads — it continues automatically.")  # fmt: skip
+
+
+def ai_switched_to_codex(claude_says: str) -> str:
+    """Claude hit its 5-hour / weekly limit → Codex took over."""
+    facts = [("🤖", "Codex is answering for now"), ("🔁", "Claude is retried every 30 min")]
+    if claude_says:
+        facts.insert(0, ("⏳", claude_says))
+    return build("🔀", "Claude limit — switched to Codex", facts=facts,
+                 note="Jobs keep running, nothing paused.")  # fmt: skip
+
+
+def ai_back_to_claude() -> str:
+    """Claude answers again after a limit → Codex steps back."""
+    return build("✅", "Claude is back", note="AI tasks run on Claude again.")
 
 
 def low_ram(free_gb: float, total_gb: float, biggest: str, where: str = "") -> str:
@@ -324,8 +344,16 @@ def campaign_brief(campaign_id: int, title: str, site_name: str, b: dict, joined
             ("📱", ", ".join(b.get("platforms") or [])),
             ("⏱", length),
             ("👁", " · ".join(views)),
-            ("🏷", " ".join(b.get("required_tags") or [])),
-            ("⚠️", f"Disclosure: {b['disclosure']}" if b.get("disclosure") else None),
+            ("🏷", " ".join(b.get("required_tags") or [])
+                   + (" (only these hashtags)" if b.get("hashtag_policy") == "only_required" else "")
+                   + (f" (max {int(b['max_hashtags'])} hashtags)" if b.get("max_hashtags") else "")),
+            ("💬", f'Caption: "{b["exact_caption"]}"' if b.get("exact_caption") else None),
+            ("🔤", f"In the title: {' '.join(b['title_tags'])}" if b.get("title_tags") else None),
+            # Label disclosures are a platform toggle we can't tick → the user switches it on per post
+            ("⚠️", (f"Disclosure: {b['disclosure']} — a toggle, you switch it on per post"
+                    if b.get("disclosure_type") == "label" else f"Disclosure: {b['disclosure']}")
+             if b.get("disclosure") else None),
+            ("📅", f"Max {b['posts_per_day_limit']:.0f} posts a day" if b.get("posts_per_day_limit") else None),
             (
                 "⏰",
                 f"Submit within {b['submit_within_min']:.0f} min of posting" if b.get("submit_within_min") else None,

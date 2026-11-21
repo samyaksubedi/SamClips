@@ -15,10 +15,11 @@ import logging
 import re
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from samclips import paths
 from samclips.config import get_settings
+from samclips.core.claude import ClaudeLimitError
 from samclips.core.db import session_scope
 from samclips.core.jobs import enqueue, job_handler
 from samclips.core.models import Campaign
@@ -39,7 +40,6 @@ _LOGGED_OUT = ("log in to continue", "sign in to continue", "create an account t
 def scan(sites: list[Site] | None = None) -> dict:
     """Scan the sites; returns {"sites": {...}, "new": n, "alerted": n}."""
     report: dict = {"sites": {}, "new": 0, "alerted": 0}
-    alerts: list[tuple[Site, int]] = []  # (site, campaign id) of strong new campaigns
     state = _load_state()
     # --- 1. Read every site's list page in ONE tab, then close the browser ---
     # (one tab: closing Brave's last tab quits Brave; and the browser shouldn't sit open while
@@ -60,22 +60,32 @@ def scan(sites: list[Site] | None = None) -> dict:
         if content is None:
             continue
         digest = hashlib.sha1(content.encode("utf-8")).hexdigest()
-        if state.get(site.key) == digest:
+        with session_scope() as s:
+            has_campaigns = bool(s.scalar(select(func.count(Campaign.id)).where(Campaign.site == site.key)))
+        if state.get(site.key) == digest and has_campaigns:
             _touch(site)  # unchanged page → same campaigns still listed
             report["sites"][site.key] = "unchanged"
             continue
         try:
             campaigns = extract.extract(site, content)
+            if not campaigns:
+                raise RuntimeError("no campaigns extracted from the page")
+        except ClaudeLimitError:
+            _send_alerts()
+            raise
         except Exception as exc:
             log.warning("Scout %s: reading campaigns failed — %s", site.name, exc)
             report["sites"][site.key] = f"error: {exc}"[:200]
             continue
-        new, to_alert = _save(site, campaigns)
+        new = _save(site, campaigns)
         state[site.key] = digest
+        _save_state(state)
         report["sites"][site.key] = f"{len(campaigns)} campaigns, {new} new"
         report["new"] += new
-        alerts.extend((site, cid) for cid in to_alert)
-    _save_state(state)
+    failed = [key for key, value in report["sites"].items() if value.startswith("error:")]
+    if failed or not report["sites"]:
+        _send_alerts()
+        raise RuntimeError(f"Campaign scan incomplete; failed sites: {', '.join(failed) or 'none scanned'}")
     # --- 3. Creators + pictures first, so the alerts can show them ---
     from samclips.services import avatars
     from samclips.services.scout import pictures
@@ -83,7 +93,7 @@ def scan(sites: list[Site] | None = None) -> dict:
     creators.sync()  # strong new campaigns → their creators appear on the Creators page
     pictures.sync()  # campaign card pictures → saved locally (some sites' picture links expire)
     avatars.sync()  # creator profile pictures (missing ones; YouTube tried once per creator)
-    report["alerted"] = _send_alerts(alerts)
+    report["alerted"] = _send_alerts()
     log.info("Scout done: %s", report)
     return report
 
@@ -318,12 +328,11 @@ def _picture(url: str | None, title: str) -> str | None:
     return _IMAGES.get(url or "") or _IMAGES_BY_TITLE.get(_norm(title))
 
 
-def _save(site: Site, campaigns: list[dict]) -> tuple[int, list[int]]:
-    """Upsert the site's campaigns, mark vanished ones "gone". Returns (new count, ids to alert)."""
+def _save(site: Site, campaigns: list[dict]) -> int:
+    """Upsert the site's campaigns, mark vanished ones "gone". Returns the new count."""
     settings = get_settings()
     now = datetime.now(UTC)
     new = 0
-    to_alert: list[Campaign] = []
     # Exact fields from the site's own data (Content Rewards) win over Claude's reading of the cards
     exact = {u: f for u, f in _API.items() if site.base and u.startswith(site.base)}
     read_urls = set()
@@ -371,23 +380,15 @@ def _save(site: Site, campaigns: list[dict]) -> tuple[int, list[int]]:
             row.launched_at = c.get("launched_at") or row.launched_at
             row.score, row.score_why = (0.0, "excluded (gambling)") if gambling else (points, why)
             row.last_seen = now
-            if (
-                not row.alerted
-                and not gambling
-                and row.status == "open"
-                and row.score >= settings.scout_alert_min_score
-            ):
-                row.alerted = True
-                to_alert.append(row)
         # Not listed any more → gone (kept for history)
         for key, row in existing.items():
             if key not in seen and row.status != "gone":
                 row.status = "gone"
         s.flush()
-        return new, [r.id for r in to_alert]
+        return new
 
 
-def _send_alerts(alerts: list[tuple[Site, int]]) -> int:
+def _send_alerts() -> int:
     """
     One Telegram alert per strong new campaign: a picture card (banner + creator picture + pay chips),
     the details as caption, and buttons: Read rules · Join · Open on the site. At most 5 per site per scan.
@@ -397,11 +398,20 @@ def _send_alerts(alerts: list[tuple[Site, int]]) -> int:
     from samclips.services.notify.telegram import notify_photo
     from samclips.services.scout import pictures
 
+    with session_scope() as s:
+        pending = s.scalars(select(Campaign).where(
+            Campaign.alerted.is_(False), Campaign.gambling.is_(False), Campaign.status == "open",
+            Campaign.score >= get_settings().scout_alert_min_score,
+        ).order_by(Campaign.score.desc(), Campaign.id)).all()  # best first → the 5 sent are the strongest
+        alerts = [(next((site for site in SITES if site.key == row.site), None), row.id) for row in pending]
     per_site: dict[str, list[int]] = {}
     for site, cid in alerts:
-        per_site.setdefault(site.key, []).append(cid)
+        if site is not None:
+            per_site.setdefault(site.key, []).append(cid)
     sent = 0
     for site, cid in alerts:
+        if site is None:
+            continue
         if cid not in per_site[site.key][:5]:  # never flood the phone
             continue
         with session_scope() as s:
@@ -420,13 +430,23 @@ def _send_alerts(alerts: list[tuple[Site, int]]) -> int:
             card = campaign_card(row, site.name, banner, avatar)
             ok = notify_photo(card, text, buttons=buttons)
             card.unlink(missing_ok=True)
+            if not ok:
+                ok = notify(text, buttons=buttons)
         except Exception as exc:  # drawing failed → plain text alert rather than none
             log.warning("Campaign card failed (%s), sending text", exc)
             ok = notify(text, buttons=buttons)
         sent += ok
+        if ok:
+            with session_scope() as s:
+                s.get(Campaign, cid).alerted = True
+    # --- Overflow: one "N more" message, then count those as alerted ---
+    # (otherwise every scan would send the next 5 + another "more" message until the backlog drains)
     for key, ids in per_site.items():
-        if len(ids) > 5:
-            notify(msg.campaigns_more(len(ids) - 5, next(x.name for x in SITES if x.key == key)))
+        overflow = ids[5:]
+        if overflow and notify(msg.campaigns_more(len(overflow), next(x.name for x in SITES if x.key == key))):
+            with session_scope() as s:
+                for cid in overflow:
+                    s.get(Campaign, cid).alerted = True
     return sent
 
 

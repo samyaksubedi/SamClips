@@ -50,7 +50,15 @@ function StepRow({ step }: { step: SetupStep }) {
         {step.done ? <Check className="size-5" /> : <span className="size-2 rounded-full bg-current" />}
       </div>
       <div className="min-w-0 flex-1">
-        <p className={cn('font-medium', step.done && 'text-muted-foreground')}>{step.label}</p>
+        <p className={cn('font-medium', step.done && 'text-muted-foreground')}>
+          {step.label}
+          {/* Optional steps: a small pill, so they don't read as "still to do" */}
+          {step.optional && (
+            <span className="bg-muted text-muted-foreground ml-2 rounded-full px-2 py-0.5 align-middle text-xs font-normal">
+              Optional
+            </span>
+          )}
+        </p>
         <p className="text-muted-foreground text-sm">{step.done ? "You're all set!" : step.hint}</p>
       </div>
       {!step.done &&
@@ -96,7 +104,9 @@ export function OverviewPage() {
   const daily = useDaily(14)
   const layouts = useLayouts()
   const sources = useSources()
-  const open = (steps ?? []).filter((s) => !s.done).length
+  // Progress counts only the required steps (optional ones never keep the panel open)
+  const required = (steps ?? []).filter((s) => !s.optional)
+  const open = required.filter((s) => !s.done).length
 
   return (
     <div className="mx-auto grid max-w-5xl gap-5">
@@ -111,7 +121,7 @@ export function OverviewPage() {
 
       {/* Finish setting up (hidden once everything is done) */}
       {steps && open > 0 && (
-        <Panel title="Finish setting up" description={`${steps.length - open} of ${steps.length} done — a few steps to get posting and earning.`}>
+        <Panel title="Finish setting up" description={`${required.length - open} of ${required.length} done — a few steps to get posting and earning.`}>
           <div className="divide-y">{steps.map((s) => <StepRow key={s.key} step={s} />)}</div>
         </Panel>
       )}
@@ -142,7 +152,7 @@ export function OverviewPage() {
           refreshing={daily.isFetching && !daily.isLoading}
         />
         <ColumnChart
-          title="Claude calls per day"
+          title="AI calls per day"
           description={o ? `Last 14 days · ${o.claude_calls_today} today` : 'Last 14 days'}
           valueName="Calls"
           data={(daily.data ?? []).map((d) => ({ day: d.day, value: d.claude_calls }))}

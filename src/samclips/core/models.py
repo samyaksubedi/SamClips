@@ -172,6 +172,9 @@ class LiveChannel(Base):
     enabled: Mapped[bool] = mapped_column(default=True)
     # True = added by a [🔴 Record] tap for ONE stream: switched off again when that stream ends
     once: Mapped[bool | None] = mapped_column(nullable=True)
+    # Joined campaign this stream is recorded for (Record tap on a campaign's live alert) → its clips
+    # follow the campaign's rules, post only where it allows, and are submitted to it
+    campaign_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="idle")  # idle | live | recording | error
     last_checked: Mapped[datetime | None] = mapped_column(nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -188,6 +191,8 @@ class LiveSession(Base):
     title: Mapped[str | None] = mapped_column(Text, nullable=True)
     folder: Mapped[str] = mapped_column(Text)  # C:\SamClipsData\recordings\<id>\
     status: Mapped[str] = mapped_column(String(20), default="recording")  # recording | ended | error
+    # Campaign the recording was made for (copied from the channel when it starts; None = no campaign)
+    campaign_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     started_at: Mapped[datetime] = mapped_column(default=utcnow)
     ended_at: Mapped[datetime | None] = mapped_column(nullable=True)
     chat_messages: Mapped[int] = mapped_column(Integer, default=0)

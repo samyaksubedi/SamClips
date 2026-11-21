@@ -13,7 +13,7 @@ export function JobsPage() {
     <div className="mx-auto grid max-w-7xl gap-5">
       <PageHeader
         title="Jobs"
-        description={<>Run by <code className="bg-muted rounded px-1">uv run samclips worker</code>. Failed jobs retry automatically; Claude limit pauses wait 30 min.</>}
+        description={<>Run by <code className="bg-muted rounded px-1">uv run samclips worker</code>. Failed jobs retry automatically; AI limit pauses wait 30 min.</>}
       />
       <Card className="py-0">
         <CardContent className="px-0">

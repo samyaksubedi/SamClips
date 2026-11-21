@@ -23,7 +23,8 @@ export type Overview = {
 }
 
 /** One step of Home's "Finish setting up" checklist */
-export type SetupStep = { key: string; label: string; hint: string; done: boolean; action: string }
+/** One "Finish setting up" step; optional steps don't count towards "x of y done" */
+export type SetupStep = { key: string; label: string; hint: string; done: boolean; action: string; optional?: boolean }
 
 export type DailyStat = { day: string; clips: number; claude_calls: number }
 export type LayoutStat = { layout: string; seconds: number }

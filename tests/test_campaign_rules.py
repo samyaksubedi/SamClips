@@ -1,0 +1,81 @@
+"""Campaign rules → post text: what the code enforces whatever the AI wrote (no AI calls)."""
+
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+from samclips.services.posting import submitter
+from samclips.services.scout import campaign_clips
+from samclips.services.scout.brief import disclosure_kind
+
+
+def _pick(caption="Speed loses it", hashtags=("ishowspeed", "funny", "gaming", "viral"), title="Speed rage"):  # noqa: ANN001, ANN202
+    """A stand-in for a MomentPick / Moment (only the posting-text fields matter)."""
+    return SimpleNamespace(caption=caption, hashtags=list(hashtags), title=title)
+
+
+def test_required_tags_mentions_creator_and_text_disclosure() -> None:
+    p = _pick()
+    campaign_clips.apply_to_pick(p, {"required_tags": ["#speedclips", "@speed"], "disclosure": "#ad"}, "IShowSpeed")
+    assert p.hashtags[0] == "speedclips" and "funny" in p.hashtags
+    assert "@speed" in p.caption and p.caption.endswith("#ad")
+    assert p.caption.startswith("IShowSpeed: ")
+
+
+def test_exact_caption_wins_word_for_word() -> None:
+    p = _pick()
+    campaign_clips.apply_to_pick(p, {"exact_caption": "Watch Speed live on Kick!", "required_tags": []}, "IShowSpeed")
+    assert p.caption == "Watch Speed live on Kick!"  # no creator name prefixed onto an exact caption
+
+
+def test_only_required_hashtags_drops_the_ais_own() -> None:
+    p = _pick()
+    campaign_clips.apply_to_pick(p, {"required_tags": ["#kick", "#speed"], "hashtag_policy": "only_required"}, None)
+    assert p.hashtags == ["kick", "speed"]
+
+
+def test_max_hashtags_keeps_required_first() -> None:
+    p = _pick()
+    campaign_clips.apply_to_pick(p, {"required_tags": ["#kick"], "max_hashtags": 3}, None)
+    assert p.hashtags == ["kick", "ishowspeed", "funny"]
+
+
+def test_title_tags_added_to_title() -> None:
+    p = _pick()
+    campaign_clips.apply_to_pick(p, {"required_tags": [], "title_tags": ["#KickStreaming"]}, None)
+    assert p.title == "Speed rage #KickStreaming"
+
+
+def test_label_disclosure_is_never_typed_into_the_caption() -> None:
+    p = _pick()
+    campaign_clips.apply_to_pick(p, {"required_tags": [], "disclosure": "Paid partnership label"}, None)
+    assert "partnership" not in p.caption.lower()
+    assert disclosure_kind("Paid partnership label") == "label"
+    assert disclosure_kind("#ad") == "text"
+
+
+def test_reapplying_is_stable() -> None:
+    brief = {"required_tags": ["#kick", "@speed"], "disclosure": "#ad", "max_hashtags": 4}
+    p = _pick()
+    campaign_clips.apply_to_pick(p, brief, "IShowSpeed")
+    once = (p.caption, list(p.hashtags), p.title)
+    campaign_clips.apply_to_pick(p, brief, "IShowSpeed")  # rules re-read → applied again
+    assert (p.caption, p.hashtags, p.title) == once
+
+
+def test_rules_block_tells_the_ai_everything() -> None:
+    block = campaign_clips.rules_block({
+        "summary": "Clip Speed's Kick streams", "required_tags": ["#kick"], "exact_caption": "Go watch!",
+        "hashtag_policy": "only_required", "title_tags": ["#Kick"], "disclosure": "#ad", "disclosure_type": "text",
+        "language": "English", "min_clip_sec": 15, "max_clip_sec": 60, "must_do": ["show the chat"],
+        "must_not": ["no other creators"],
+    })  # fmt: skip
+    for expected in ("#kick", "Go watch!", "no other hashtags", "TITLE", "#ad", "English", "15–60",
+                     "show the chat", "no other creators"):  # fmt: skip
+        assert expected in block
+
+
+def test_submit_deadline_lateness() -> None:
+    now = datetime.now(UTC)
+    assert submitter._minutes_late(now - timedelta(minutes=10), 30) == 0
+    assert submitter._minutes_late(now - timedelta(minutes=45), 30) in (14, 15)
+    assert submitter._minutes_late(None, 30) == 0

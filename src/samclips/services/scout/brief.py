@@ -35,6 +35,25 @@ BRIEF_SCHEMA = {
         "platforms": {"type": "array", "items": {"type": "string"}},
         "required_tags": {"type": "array", "items": {"type": "string"}, "description": "#hashtags / @mentions"},
         "disclosure": {"type": ["string", "null"], "description": "e.g. '#ad' or 'paid partnership label'"},
+        # Caption / hashtag / title rules the code enforces exactly (campaign_clips.apply_to_pick)
+        "disclosure_type": {
+            "type": ["string", "null"], "enum": ["text", "label", None],
+            "description": "text = typed in the caption (#ad, #sponsored); label = a platform toggle "
+                           "(paid partnership / branded content / promotional content)",
+        },
+        "exact_caption": {
+            "type": ["string", "null"],
+            "description": "ONLY when the rules give caption text to use word for word; else null",
+        },
+        "hashtag_policy": {
+            "type": ["string", "null"], "enum": ["only_required", "required_plus_own", None],
+            "description": "only_required = rules forbid any other hashtags; else required_plus_own",
+        },
+        "max_hashtags": {"type": ["number", "null"], "description": "most hashtags allowed, if stated"},
+        "title_tags": {
+            "type": "array", "items": {"type": "string"},
+            "description": "#tags / words the rules require IN THE TITLE (YouTube), else empty",
+        },  # fmt: skip
         "min_clip_sec": {"type": ["number", "null"]},
         "max_clip_sec": {"type": ["number", "null"]},
         "min_views_per_clip": {"type": ["number", "null"]},
@@ -90,6 +109,14 @@ PROMPT = """Below is a clipping campaign's page and its rules documents. Extract
 must follow as a short checklist. Keep every list item short (max ~12 words). Only include what the
 text says — don't invent rules. Include links to the footage to clip in source_videos.
 
+Caption fields are applied to every post EXACTLY, so be precise:
+- required_tags: every #hashtag and @mention the rules require, written as given.
+- exact_caption: only when the rules give caption text to copy word for word (else null).
+- hashtag_policy "only_required" only when the rules forbid other hashtags; max_hashtags only if stated.
+- title_tags: only tags/words the rules require in the TITLE.
+- disclosure_type "label" for a platform toggle (paid partnership, branded / promotional content),
+  "text" for something typed in the caption (#ad, #sponsored, "sponsored by X").
+
 blockers: every REQUIRED rule that SamClips can't do by itself according to the list below (e.g.
 "add the Kick logo watermark" → can't put a logo on the video). Leave out what it can do and
 optional suggestions. Empty list if everything required is possible.
@@ -104,6 +131,17 @@ CAMPAIGN PAGE:
 RULES DOCUMENTS:
 {docs}
 """
+
+
+_LABEL_WORDS = ("partnership", "branded", "promotional", "label", "toggle", "paid promotion", "disclosure setting")
+
+
+def disclosure_kind(disclosure: str) -> str:
+    """'label' when the disclosure is a platform toggle ("paid partnership label"), else 'text' (#ad)."""
+    text = disclosure.lower()
+    if any(w in text for w in _LABEL_WORDS) and "#" not in text:
+        return "label"
+    return "text"
 
 
 def hidden_until_join(page_text: str) -> dict:
@@ -159,12 +197,18 @@ def read_brief(campaign_id: int, notify_user: bool = True) -> dict:
     with session_scope() as s:
         c = s.get(Campaign, campaign_id)
         c.brief, c.brief_at = brief, datetime.now(UTC)
+        if brief.get("disclosure") and not brief.get("disclosure_type"):
+            brief["disclosure_type"] = disclosure_kind(brief["disclosure"])  # older answers: guess it
         title, joined = c.title, c.joined_at is not None
         # Rules we can't follow lower the fit right away (the next scan scores it the same way)
         if brief.get("blockers") and "can't do" not in (c.score_why or ""):
             c.score = round(c.score * 0.7, 1)
             c.score_why = f"{c.score_why} · {len(brief['blockers'])} rule(s) we can't do ×0.7"
     log.info("Brief read for campaign #%d (%s)", campaign_id, title)
+    # New / changed rules → captions of this campaign's clips that aren't posted yet follow them too
+    from samclips.services.scout import campaign_clips
+
+    campaign_clips.reapply(campaign_id)
     if notify_user:
         site_name = BY_KEY[site].name if site in BY_KEY else site
         # Next steps right under the rules: make clips from the footage (+ join if not yet)

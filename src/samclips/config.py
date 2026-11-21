@@ -8,6 +8,7 @@ Values come from (highest priority first):
 """
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -33,10 +34,18 @@ class Settings(BaseSettings):
     whisper_device: str = "auto"  # auto | cuda | cpu
     whisper_compute_type: str = "int8_float16"  # used on GPU; CPU always uses int8
 
-    # --- Claude Code headless ---
+    # --- AI provider (Claude remains the default) ---
+    ai_provider: Literal["claude", "codex"] = "claude"
     claude_bin: str = "claude"
     claude_model: str = "sonnet"
     claude_timeout_sec: int = 600
+    # Claude hits its 5-hour / weekly limit → the same call (and the next ones) go to Codex instead
+    codex_fallback: bool = True
+    claude_retry_min: int = 30  # while on Codex, try Claude again this often
+    codex_bin: str = "codex"  # not on PATH → the Codex desktop app's bundled CLI is used
+    codex_model: str = ""  # empty = the `model` in ~/.codex/config.toml (else the CLI default)
+    codex_judge_model: str = ""  # empty = use codex_model for judge/post text
+    codex_timeout_sec: int = 600
 
     # --- Clip Factory defaults ---
     # How many clips to render per video when you don't type a number:

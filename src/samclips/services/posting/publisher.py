@@ -22,8 +22,8 @@ from sqlalchemy import select
 
 from samclips.config import get_settings
 from samclips.core.db import session_scope
-from samclips.core.jobs import enqueue, job_handler
-from samclips.core.models import Account, Channel, Clip, Moment, Post
+from samclips.core.jobs import job_handler
+from samclips.core.models import Account, Channel, Clip, Job, Moment, Post
 from samclips.services.notify import messages
 from samclips.services.notify.telegram import notify, notify_photo
 from samclips.services.posting import instagram, tiktok, youtube
@@ -39,9 +39,8 @@ def queue_due() -> int:
         due = s.scalars(select(Post).where(Post.status == "scheduled", Post.scheduled_at <= now)).all()
         for p in due:
             p.status = "posting"
+            s.add(Job(type="publish_post", payload={"post_id": p.id}, priority=18, max_attempts=1))
         ids = [p.id for p in due]
-    for pid in ids:
-        enqueue("publish_post", {"post_id": pid}, priority=18, max_attempts=1)
     return len(ids)
 
 
@@ -207,10 +206,31 @@ def _publish(post_id: int, dry: bool, *, quiet: bool = False) -> str | None:
     buttons = None
     if not deleter.campaign_linked(job["clip_id"]):
         buttons = [[{"text": "🗑 Delete everywhere", "callback_data": f"dx:{job['clip_id']}"}]]
+    # A campaign whose disclosure is a platform toggle ("paid partnership label") → we can't tick it,
+    # so the "Posted" message says to switch it on for this post (it's never typed into the caption)
+    label = _label_disclosure(post_id)
     notify(messages.build("✅", f"Posted · {job['platform']} {job['handle']}",
-                          facts=[("🎬", f"Clip #{job['clip_id']}")], link=("Open post", url)),
+                          facts=[("🎬", f"Clip #{job['clip_id']}"),
+                                 ("⚠️", f"Turn on the {label} on this post (campaign rule)" if label else None)],
+                          link=("Open post", url)),
            buttons=buttons)  # fmt: skip
     return url
+
+
+def _label_disclosure(post_id: int) -> str | None:
+    """The campaign's toggle-type disclosure ("paid partnership label") for this post, else None."""
+    from samclips.core.models import Campaign
+    from samclips.services.scout.brief import disclosure_kind
+
+    with session_scope() as s:
+        post = s.get(Post, post_id)
+        camp = s.get(Campaign, post.campaign_id) if post and post.campaign_id else None
+        brief = (camp.brief or {}) if camp else {}
+    disclosure = (brief.get("disclosure") or "").strip()
+    if not disclosure:
+        return None
+    kind = brief.get("disclosure_type") or disclosure_kind(disclosure)
+    return disclosure if kind == "label" else None
 
 
 def _finish(

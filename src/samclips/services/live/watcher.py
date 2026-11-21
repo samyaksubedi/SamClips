@@ -80,11 +80,13 @@ def add_channel(
     creator: str | None = None,
     language: str | None = None,
     once: bool = False,
+    campaign_id: int | None = None,
 ) -> int:
     """
     Put a channel on the watchlist (or update its options). Returns its id.
     `once`: only for the stream that is live now (a Record tap) — switched off again when it ends.
     A channel you already watch for good stays watched for good.
+    `campaign_id`: the joined campaign this stream is recorded for (None = a normal recording).
     """
     ch = parse_channel(url)
     with session_scope() as s:
@@ -97,6 +99,7 @@ def add_channel(
         if once and always:
             return row.id  # already watched for good → keep its options as they are
         row.niche, row.creator, row.language, row.enabled = niche, creator, language or row.language, True
+        row.campaign_id = campaign_id
         s.flush()
         return row.id
 
@@ -210,12 +213,12 @@ class Watcher:
         with session_scope() as s:
             rows = s.scalars(select(LiveChannel).where(LiveChannel.enabled.is_(True))).all()
             due = [
-                (r.id, r.url, r.niche, r.creator, r.language)
+                (r.id, r.url, r.niche, r.creator, r.language, r.campaign_id)
                 for r in rows
                 if r.id not in self.active
                 and (r.last_checked is None or r.last_checked.replace(tzinfo=UTC) < due_before)
             ]
-        for row_id, url, niche, creator, language in due:
+        for row_id, url, niche, creator, language, campaign_id in due:
             if self.stop_event.is_set():
                 return
             channel = parse_channel(url)
@@ -244,12 +247,17 @@ class Watcher:
                     self.settings.live_min_free_gb,
                 )
                 continue
-            self._start(row_id, channel, live, {"niche": niche, "creator": creator, "language": language})
+            opts = {"niche": niche, "creator": creator, "language": language}
+            if campaign_id:
+                opts["campaign_id"] = campaign_id  # every cut of this stream is a campaign clip
+            self._start(row_id, channel, live, opts)
 
     def _start(self, row_id: int, channel: Channel, live, opts: dict) -> None:  # noqa: ANN001
         """Create a LiveSession and start its Recorder."""
         with session_scope() as s:
-            session = LiveSession(channel_id=row_id, title=live.title, folder="", status="recording")
+            session = LiveSession(
+                channel_id=row_id, title=live.title, folder="", status="recording", campaign_id=opts.get("campaign_id")
+            )
             s.add(session)
             s.flush()
             session.folder = str(paths.recordings_dir() / str(session.id))
@@ -471,7 +479,7 @@ class Watcher:
                 row.last_checked = None  # check again soon (it may come back after a crash)
                 if stream_ended and row.once:
                     # Recorded from a [🔴 Record] tap → that stream only; the next one asks again
-                    row.enabled, row.once = False, None
+                    row.enabled, row.once, row.campaign_id = False, None, None
         if not self.settings.live_keep_recordings:
             for seg in act.recorder.folder.glob("seg_*.ts"):
                 seg.unlink(missing_ok=True)
@@ -494,6 +502,8 @@ def session_to_source(session_id: int) -> int:
         folder = Path(sess.folder)
         channel = s.get(LiveChannel, sess.channel_id)
         opts = {"niche": channel.niche, "creator": channel.creator, "language": channel.language}
+        if sess.campaign_id:
+            opts["campaign_id"] = sess.campaign_id  # recorded for a campaign → the full video is too
         title = f"{channel.handle} live · {sess.title or ''}".strip(" ·")
 
     # Join all pieces into one file (stream copy) and build the matching chat log

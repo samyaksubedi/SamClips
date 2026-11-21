@@ -173,9 +173,9 @@ def send_if_due() -> bool:
         last = None
     if not is_due(now_local, hour, last):
         return False
-    # Mark first, so a crash while building doesn't send twice
-    _state_file().write_text(json.dumps({"last_sent": now_local.date().isoformat()}), encoding="utf-8")
     text = build_text(day_numbers())
-    notify(text)
+    if not notify(text):
+        return False
+    _state_file().write_text(json.dumps({"last_sent": now_local.date().isoformat()}), encoding="utf-8")
     log.info("Daily summary sent")
     return True

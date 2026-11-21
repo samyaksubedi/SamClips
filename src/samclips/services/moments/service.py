@@ -208,7 +208,8 @@ def find_moments(
         )
 
     # Picks without posting text (Gemini's) get a title, caption and hashtags from Claude
-    fill_post_text(cleaned, transcript, title=title, model=judge_model)
+    # (with the same notes / campaign rules as the moment picking, so their text follows them too)
+    fill_post_text(cleaned, transcript, title=title, model=judge_model, rules=playbook_block)
     log.info("Moments: %d candidates after cleaning%s", len(cleaned), " + judge" if judge_model else "")
     return sorted(cleaned, key=lambda p: p.score, reverse=True)
 
@@ -218,7 +219,9 @@ def missing_text(p: "MomentPick") -> bool:
     return not (p.title and p.caption and p.hashtags)
 
 
-def fill_post_text(picks: list["MomentPick"], transcript: Transcript, *, title: str, model: str | None = None) -> int:
+def fill_post_text(
+    picks: list["MomentPick"], transcript: Transcript, *, title: str, model: str | None = None, rules: str = ""
+) -> int:
     """
     Write title / caption / hashtags for the picks that have none (Gemini only gives times + a hook),
     one Claude call for all of them. Returns how many were filled. Never raises (a clip without
@@ -235,7 +238,7 @@ def fill_post_text(picks: list["MomentPick"], transcript: Transcript, *, title: 
     )
     try:
         answer = claude.ask_json(
-            POST_TEXT_PROMPT.format(title=title or "Untitled", clips=clips),
+            POST_TEXT_PROMPT.format(title=title or "Untitled", clips=clips, rules=rules + "\n" if rules else ""),
             POST_TEXT_SCHEMA,
             purpose=f"post_text {len(todo)}",
             model=model,

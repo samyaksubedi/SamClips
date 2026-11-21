@@ -17,9 +17,11 @@ from sqlalchemy import func, select
 from samclips import paths
 from samclips.config import get_settings
 from samclips.core import ffmpeg
+from samclips.core.claude import ClaudeLimitError
 from samclips.core.db import session_scope
 from samclips.core.jobs import PermanentError, enqueue, job_handler
 from samclips.core.models import Clip, Moment, Source
+from samclips.core.ytdlp import RateLimitedError
 from samclips.services.ingest import service as ingest
 from samclips.services.moments import service as moments
 from samclips.services.notify import review_bot
@@ -485,7 +487,7 @@ def process_source(source_id: int) -> list[int]:
             extra=_gemini_for(source_id, url, info.duration),
         )
         if brief:
-            name = load_options(source_id).get("creator_name")
+            name = campaign_clips.creator_name_for(load_options(source_id))
             for p in picks:
                 campaign_clips.apply_to_pick(p, brief, name)
         # Nothing clip-worthy (e.g. gameplay with almost no talking) is a normal result, not an
@@ -567,6 +569,9 @@ def process_source(source_id: int) -> list[int]:
         _alert_clips_ready(source_id, title or video.stem, render_picks, options)
         return clip_ids
 
+    except (ClaudeLimitError, RateLimitedError):
+        _set_status(source_id, "queued")
+        raise
     except Exception as exc:
         _set_status(source_id, "failed", str(exc)[:2000])
         raise
