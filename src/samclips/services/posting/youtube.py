@@ -188,6 +188,12 @@ def _studio_steps(page, channel: str, video: Path, title: str, description: str,
         shot = _screenshot(page, "youtube_ready")
         if dry_run:
             _need(page, live, "done", 10_000, "Publish button")  # checked, not clicked
+            # Studio saved the upload as a PRIVATE DRAFT the moment the file went up → delete exactly
+            # that draft again, so dry runs leave nothing on the channel
+            channel_id = _channel_id(page)
+            _close_upload_dialog(page)
+            if not delete_draft(page, channel_id, title):
+                log.warning("YouTube dry run: couldn't delete the draft %r — delete it in Studio by hand", title)
             raise DryRun(shot)
         human_click(_need(page, live, "done", 10_000, "Publish button"))
         pause(5, 8)
@@ -195,6 +201,82 @@ def _studio_steps(page, channel: str, video: Path, title: str, description: str,
             raise PostError("published, but the video link wasn't shown")
         vid = re.search(r"(?:youtu\.be/|v=|shorts/)([\w-]{11})", url)
         return f"https://youtube.com/shorts/{vid.group(1)}" if vid else url
+
+
+# ---------------------------------------------------------------- dry-run drafts (checked 2026-11-21)
+
+
+def _channel_id(page) -> str | None:  # noqa: ANN001
+    """'UC…' from Studio's address (studio.youtube.com/channel/UC…/…)."""
+    m = re.search(r"/channel/(UC[\w-]+)", page.url)
+    return m.group(1) if m else None
+
+
+def _close_upload_dialog(page) -> None:  # noqa: ANN001
+    """Close the upload dialog (X) — the upload stays as a draft."""
+    for sel in ("ytcp-uploads-dialog #close-button", "ytcp-uploads-dialog [aria-label='Close']"):
+        btn = page.locator(sel).first
+        try:
+            if btn.count():
+                btn.click(timeout=5000)
+                pause(1.5, 2.5)
+                return
+        except Exception:
+            continue
+    page.keyboard.press("Escape")
+    pause(1, 2)
+
+
+def delete_draft(page, channel_id: str | None, title: str) -> bool:  # noqa: ANN001
+    """
+    Permanently delete ONE draft: the row on Content → Shorts (or Videos) whose title is exactly
+    `title` AND whose status is "Draft" — published / private / unlisted videos are never touched.
+    Studio's own steps: Delete video → tick "I understand…" → Delete draft video. True if deleted.
+    """
+    if not channel_id:
+        return False
+    for tab in ("short", "upload"):
+        page.goto(f"https://studio.youtube.com/channel/{channel_id}/videos/{tab}", wait_until="domcontentloaded")
+        try:  # the list loads late (seen: empty after 9 s) → wait for the first row
+            page.wait_for_selector("ytcp-video-row", timeout=30_000)
+        except Exception:
+            continue  # nothing on this tab
+        pause(2, 3)
+        rows = page.locator("ytcp-video-row")
+        for i in range(rows.count()):
+            row = rows.nth(i)
+            try:
+                name = row.locator("#video-title").first.inner_text().strip()
+                status = row.inner_text()
+            except Exception:
+                continue
+            if name != title.strip() or "Draft" not in status:
+                continue
+            # The row's "Delete video" button only shows on hover → click it from the page itself
+            row.locator("[aria-label='Delete video']").first.evaluate("b => b.click()")
+            pause(1.5, 2.5)
+            dialog = page.locator("ytcp-confirmation-dialog")
+            dialog.locator("#confirm-checkbox").first.click()
+            pause(0.5, 1)
+            dialog.locator("#confirm-button").first.click()
+            pause(3, 5)
+            log.info("YouTube dry run: draft %r deleted", title)
+            return True
+    return False
+
+
+def delete_drafts(channel: str, titles: list[str]) -> list[str]:
+    """Delete these drafts (exact titles, status Draft only) in the channel's bot browser. Returns the deleted ones."""
+    deleted = []
+    with open_browser(channel) as ctx:
+        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+        page.goto("https://studio.youtube.com/", wait_until="domcontentloaded", timeout=60_000)
+        pause(5, 8)
+        cid = _channel_id(page)
+        for t in titles:
+            if delete_draft(page, cid, t):
+                deleted.append(t)
+    return deleted
 
 
 def _need(page, live: bool, key: str, wait_ms: int, what: str):  # noqa: ANN001, ANN202
