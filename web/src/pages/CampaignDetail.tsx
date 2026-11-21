@@ -206,6 +206,13 @@ export function CampaignPage() {
               {b.disclosure && <Chip tone="orange">Disclose: {b.disclosure}</Chip>}
             </div>
           </Box>
+          {/* Rules the site hides until you join: this brief is incomplete until then */}
+          {!c.joined && ((b.hidden_rules ?? 0) > 0 || (b.hidden_files ?? 0) > 0) && (
+            <div className="bg-tint-orange text-tint-orange-fg rounded-2xl px-5 py-3.5 text-sm">
+              🔒 <b>{[b.hidden_rules ? `${b.hidden_rules} rules` : '', b.hidden_files ? `${b.hidden_files} files` : ''].filter(Boolean).join(' and ')}</b>{' '}
+              are only visible after joining — this list is incomplete. They're read automatically after you join.
+            </div>
+          )}
           {/* Rules SamClips can't follow by itself (watermark, a set song …): clips made anyway would break them */}
           {(b.blockers?.length ?? 0) > 0 && (
             <Box icon={<Ban className="text-destructive" />} title="SamClips can't do these" className="border-destructive/40"

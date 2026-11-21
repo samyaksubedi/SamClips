@@ -217,6 +217,9 @@ export type CampaignBrief = {
     must_not: string[]
     /** rules SamClips can't follow by itself (watermark, set song …) */
     blockers?: { rule: string; why: string; you_can?: string }[]
+    /** rules / files the site only shows after joining (the brief is read again then) */
+    hidden_rules?: number
+    hidden_files?: number
   } | null
 }
 

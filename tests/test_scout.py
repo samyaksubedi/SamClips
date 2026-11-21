@@ -60,3 +60,17 @@ def test_new_campaign_alert_shows_clippers_and_share() -> None:
     )  # fmt: skip
     text = messages.campaign("Content Rewards", 0.1, c)
     assert "832 clippers joined" in text and "$12" in text
+
+
+def test_rules_hidden_until_join_are_flagged() -> None:
+    """'Join to unlock 2 rules and 4 files' → counted, and the message no longer says 'every rule is fine'."""
+    from samclips.services.notify import messages
+    from samclips.services.scout.brief import hidden_until_join
+
+    page = "Content requirements | 2 rules | Visible once you join | Join to unlock 2 rules and 4 files"
+    hidden = hidden_until_join(page)
+    assert hidden == {"hidden_rules": 2, "hidden_files": 4} and hidden_until_join("all rules shown") == {}
+    b = {"summary": "s", "platforms": [], "required_tags": [], "must_do": ["x"], "must_not": [], **hidden}
+    text = messages.campaign_brief(1, "Backyard Breaks", "Content Rewards", b, joined=False)
+    assert "2 rules and 4 files are only visible after joining" in text and "every rule" not in text
+    assert "every rule here" in messages.campaign_brief(1, "t", "s", {**b, "hidden_rules": 0, "hidden_files": 0}, False)

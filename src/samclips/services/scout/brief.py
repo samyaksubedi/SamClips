@@ -72,6 +72,8 @@ CAPABILITIES = """SamClips CAN by itself:
 - post caption text with any #hashtags, @mentions, links in caption, and a disclosure like #ad
 - post to YouTube Shorts, Instagram Reels and TikTok; submit the post link to the campaign site
 - spread posts over the day, limit posts per day, keep clips within a length range
+- post on the accounts the user already has: ONE channel "Clipped in Vice" (@clippedinvix on YouTube,
+  Instagram, TikTok) — a GTA 6 / streamer clips channel
 SamClips CAN NOT (yet):
 - put a logo, watermark, image, sticker, QR code or channel-name overlay ON the video
 - add or use a specific song / sound / audio track, voice-over, or the platform's own sound library
@@ -79,7 +81,10 @@ SamClips CAN NOT (yet):
 - Instagram "paid partnership" toggle, collab posts, pinned comments, editing the profile bio/link
 - film original / face-cam / UGC content, reviews, or anything not cut from existing footage
 - custom effects or edits: memes, zooms, transitions, specific fonts/colors, green screen
-- apply, fill forms, send DMs or join Discord servers for you"""
+- apply, fill forms, send DMs or join Discord servers for you
+- post on a DEDICATED page / fan account for one brand or creator ("post on dedicated X pages") —
+  that needs a NEW account the user creates first; also clips of topics far from GTA / streamers
+  don't fit the existing channel"""
 
 PROMPT = """Below is a clipping campaign's page and its rules documents. Extract the rules a clipper
 must follow as a short checklist. Keep every list item short (max ~12 words). Only include what the
@@ -97,6 +102,28 @@ CAMPAIGN PAGE:
 RULES DOCUMENTS:
 {docs}
 """
+
+
+def hidden_until_join(page_text: str) -> dict:
+    """
+    {"hidden_rules": n, "hidden_files": n} when the page says rules / files are only visible after
+    joining (Content Rewards: "Join to unlock 2 rules and 4 files"; "Content requirements · 2 rules ·
+    Visible once you join"). Empty dict when nothing is hidden.
+    """
+    text = " ".join(page_text.split())
+    out: dict = {}
+    m = re.search(r"unlock (\d+) rules?(?: and (\d+) files?)?", text, re.I)
+    if m:
+        out["hidden_rules"] = int(m.group(1))
+        if m.group(2):
+            out["hidden_files"] = int(m.group(2))
+    for key, word in (("hidden_rules", "rules?"), ("hidden_files", "files?")):
+        if key not in out:
+            m = re.search(rf"(\d+) {word}\s*(?:·|\|)?\s*Visible once you join", text, re.I)
+            if m:
+                out[key] = int(m.group(1))
+    return out
+
 
 _GDOC = re.compile(r"https://docs\.google\.com/document/d/([\w-]{20,})")
 
@@ -122,6 +149,9 @@ def read_brief(campaign_id: int, notify_user: bool = True) -> dict:
         BRIEF_SCHEMA,
         purpose="campaign_brief",
     )
+    # What the site hides until you join ("Join to unlock 2 rules and 4 files") → shown in the message,
+    # and the brief is read again after joining (join() below)
+    brief.update(hidden_until_join(page_text))
     with session_scope() as s:
         c = s.get(Campaign, campaign_id)
         c.brief, c.brief_at = brief, datetime.now(UTC)

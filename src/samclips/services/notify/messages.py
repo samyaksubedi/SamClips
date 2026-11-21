@@ -344,10 +344,24 @@ def campaign_brief(campaign_id: int, title: str, site_name: str, b: dict, joined
                 ],
             ),
         ],
-        note="⛔ Joining is your call: you'd have to do the ⛔ part by hand, or skip this one."
-        if b.get("blockers")
-        else "✅ SamClips can follow every rule here.",
+        note=_brief_note(b, joined),
     )
+
+
+def _brief_note(b: dict, joined: bool) -> str:
+    """The verdict under a campaign's rules: blockers, rules still hidden until joining, or all good."""
+    notes = []
+    if b.get("blockers"):
+        notes.append("⛔ Joining is your call: you'd have to do the ⛔ part by hand, or skip this one.")
+    hidden = [f"{b[k]} {w}" for k, w in (("hidden_rules", "rules"), ("hidden_files", "files")) if b.get(k)]
+    if hidden and not joined:
+        notes.append(
+            f"🔒 {' and '.join(hidden)} are only visible after joining — this list is incomplete. "
+            "After you join, the rules are read again with them."
+        )
+    if not notes:
+        notes.append("✅ SamClips can follow every rule here.")
+    return "\n".join(notes)
 
 
 def _posting_note() -> str:
