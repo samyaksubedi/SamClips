@@ -2,7 +2,7 @@
 // then one sideways-scrolling row per theme ("GTA 6 campaigns · 25 live, $94K left", Streamer clipping, Music, Brand & UGC).
 // Data: GET /api/campaigns (scored 0–100, gambling hidden). "Scan now" queues a scan in the worker.
 // With `creator` (Creator page → Campaigns tab) it's just that creator's cards.
-import { ArrowLeft, ArrowRight, RefreshCw, Search } from 'lucide-react'
+import { ArrowDownUp, ArrowLeft, ArrowRight, RefreshCw, Search } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
@@ -16,6 +16,25 @@ import { useCampaigns, useScanCampaigns } from '@/hooks/queries'
 import type { Campaign } from '@/lib/api'
 import { compact } from '@/lib/format'
 import { cn } from '@/lib/utils'
+
+/** Sort orders (same as Telegram /campaigns): label + compare function (unknown values last) */
+const last = (v: number | null | undefined, dir: 1 | -1) => (v == null ? Infinity : dir * v)
+const SORTS: Record<string, { label: string; cmp: (a: Campaign, b: Campaign) => number }> = {
+  score: { label: 'Best fit', cmp: (a, b) => b.score - a.score },
+  new: {
+    label: 'Newest',
+    cmp: (a, b) => Date.parse(b.launched_at ?? b.first_seen) - Date.parse(a.launched_at ?? a.first_seen),
+  },
+  quiet: { label: 'Fewest clippers', cmp: (a, b) => last(a.clippers, 1) - last(b.clippers, 1) },
+  crowded: { label: 'Most clippers', cmp: (a, b) => last(a.clippers, -1) - last(b.clippers, -1) },
+  budget: {
+    label: 'Biggest budget / pool',
+    cmp: (a, b) => last(a.pool_usd ?? a.budget_usd, -1) - last(b.pool_usd ?? b.budget_usd, -1),
+  },
+  left: { label: 'Most money left', cmp: (a, b) => moneyLeft(b) - moneyLeft(a) },
+  pay: { label: 'Highest $ per 1K', cmp: (a, b) => last(a.rate_per_1k, -1) - last(b.rate_per_1k, -1) },
+}
+const SORT_KEY = 'samclips.campaigns.sort'
 
 /** Responsive card grid */
 const GRID = 'grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
@@ -112,17 +131,34 @@ export function CampaignsPage({ creator }: { creator?: string } = {}) {
   // Filters: site + free-text search over title / creator / tags
   const [site, setSite] = useState('all')
   const [q, setQ] = useState('')
+  // Sort (remembered in this browser); anything but "Best fit" shows one sorted grid instead of theme rows
+  const [sort, setSortState] = useState<string>(() => {
+    try {
+      return localStorage.getItem(SORT_KEY) ?? 'score'
+    } catch {
+      return 'score'
+    }
+  })
+  const setSort = (v: string) => {
+    setSortState(v)
+    try {
+      localStorage.setItem(SORT_KEY, v)
+    } catch {
+      /* private window — fine */
+    }
+  }
 
   const sites = useMemo(() => [...new Set((data ?? []).map((c) => c.site_name))].sort(), [data])
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase()
-    return (data ?? []).filter(
+    const hits = (data ?? []).filter(
       (c) =>
         (site === 'all' || c.site_name === site) &&
         (!needle || [c.title, c.creator ?? '', c.organizer ?? '', ...c.tags].join(' ').toLowerCase().includes(needle)),
     )
-  }, [data, site, q])
-  const filtering = site !== 'all' || q.trim() !== ''
+    return [...hits].sort((SORTS[sort] ?? SORTS.score).cmp)
+  }, [data, site, q, sort])
+  const filtering = site !== 'all' || q.trim() !== '' || sort !== 'score'
 
   // Feed layout: one row per theme (rows keep the best-score-first order from the API)
   const groups = useMemo(() => {
@@ -173,7 +209,16 @@ export function CampaignsPage({ creator }: { creator?: string } = {}) {
             {s === 'all' ? 'All sites' : s}
           </button>
         ))}
-        <Button size="sm" variant="secondary" className="ml-auto rounded-full" onClick={scanNow} disabled={scan.isPending}>
+        <label className="bg-card hover:bg-muted ml-auto inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm">
+          <ArrowDownUp className="text-muted-foreground size-3.5" />
+          <span className="sr-only">Sort campaigns</span>
+          <select className="cursor-pointer bg-transparent outline-none" value={sort} onChange={(e) => setSort(e.target.value)}>
+            {Object.entries(SORTS).map(([k, s]) => (
+              <option key={k} value={k}>{s.label}</option>
+            ))}
+          </select>
+        </label>
+        <Button size="sm" variant="secondary" className="rounded-full" onClick={scanNow} disabled={scan.isPending}>
           <RefreshCw /> Scan now
         </Button>
       </div>
@@ -185,7 +230,10 @@ export function CampaignsPage({ creator }: { creator?: string } = {}) {
           {filtering ? 'Nothing matches that search.' : 'No campaigns yet — press “Scan now” (the hub browser must be logged in).'}
         </p>
       ) : filtering ? (
-        <div className={GRID}>{rows.map((c) => <CampaignCard key={c.id} c={c} />)}</div>
+        <>
+          <p className="text-muted-foreground -mb-4 text-sm">{rows.length} campaigns · {(SORTS[sort] ?? SORTS.score).label}</p>
+          <div className={GRID}>{rows.map((c) => <CampaignCard key={c.id} c={c} />)}</div>
+        </>
       ) : (
         <>
           {groups.map((g) => (

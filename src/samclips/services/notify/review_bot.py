@@ -297,6 +297,13 @@ def handle_press(cq: dict) -> None:
             pass  # "message is not modified" (same screen tapped twice) — nothing to do
         _call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": toast})
         return
+    # /campaigns sort buttons ("cs:new") → the board again, sorted that way (a new picture message)
+    if parts[0] == "cs":
+        from samclips.services.notify import commands
+
+        _call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": "Sorting…"})
+        send_reply(msg["chat"]["id"], commands.cmd_campaigns(parts[1] if len(parts) > 1 else "score"))
+        return
     # /alerts buttons + a live alert's "🔕 No more alerts" ("wt:<slug>:<1|0>") → switch it
     if parts[0] == "wt" and len(parts) >= 3:
         from samclips.services.live import campaign_watch

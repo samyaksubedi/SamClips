@@ -1,7 +1,7 @@
 // pages/CampaignDetail.tsx — one campaign (/campaigns/<id>): hero banner with title + summary,
 // info chips, the orange main action (Join → Make clips), then pay, fit, rules, Do / Don't and footage
 // in cards. Actions run as worker jobs in the hub bot browser (same as the Telegram buttons).
-import { ArrowLeft, CalendarDays, Check, Clapperboard, ExternalLink, Eye, FileText, LogIn, Sparkles, Video, X } from 'lucide-react'
+import { ArrowLeft, Ban, CalendarDays, Check, Clapperboard, ExternalLink, Eye, FileText, LogIn, Sparkles, Users, Video, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
@@ -116,11 +116,15 @@ export function CampaignPage() {
         </div>
       </section>
 
+      {/* What the campaign is about (the site's own description) */}
+      {c.description && <p className="text-muted-foreground max-w-3xl text-[15px] leading-relaxed whitespace-pre-line">{c.description}</p>}
+
       {/* Chips + main action */}
       <div className="flex flex-wrap items-center gap-3 border-b pb-5">
         <div className="flex flex-1 flex-wrap items-center gap-2">
           <Chip tone={c.status === 'open' ? 'green' : undefined}><Eye /> {c.status === 'open' ? 'Accepting clips' : c.status}</Chip>
-          <Chip><CalendarDays /> {c.age_text ?? `Seen ${ago(c.first_seen)}`}</Chip>
+          <Chip><CalendarDays /> {c.launched_at ? `Launched ${ago(c.launched_at)}` : (c.age_text ?? `Seen ${ago(c.first_seen)}`)}</Chip>
+          {c.clippers != null && <Chip><Users /> {c.clippers.toLocaleString('en')} clippers</Chip>}
           {c.platforms.length > 0 && <Chip><PlatformIcons platforms={c.platforms} /></Chip>}
           {c.creator && (
             <Chip>{c.creator_slug ? <Link to={`/creators/${c.creator_slug}`} className="hover:underline">{c.creator}</Link> : c.creator}</Chip>
@@ -202,6 +206,20 @@ export function CampaignPage() {
               {b.disclosure && <Chip tone="orange">Disclose: {b.disclosure}</Chip>}
             </div>
           </Box>
+          {/* Rules SamClips can't follow by itself (watermark, a set song …): clips made anyway would break them */}
+          {(b.blockers?.length ?? 0) > 0 && (
+            <Box icon={<Ban className="text-destructive" />} title="SamClips can't do these" className="border-destructive/40"
+              right={<span className="text-muted-foreground">you'd do them by hand, or skip this campaign</span>}>
+              <ul className="grid gap-2">
+                {b.blockers!.map((x) => (
+                  <li key={x.rule} className="grid gap-0.5">
+                    <span className="font-medium">{x.rule}</span>
+                    <span className="text-muted-foreground text-sm">{x.why}{x.you_can ? ` · You: ${x.you_can}` : ''}</span>
+                  </li>
+                ))}
+              </ul>
+            </Box>
+          )}
           <div className="grid gap-5 md:grid-cols-2">
             <Box icon={<Check className="text-tint-green-fg" />} title="Do"><Rules items={b.must_do} good /></Box>
             <Box icon={<X className="text-tint-orange-fg" />} title="Don't"><Rules items={b.must_not} good={false} /></Box>

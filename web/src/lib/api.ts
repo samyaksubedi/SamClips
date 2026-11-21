@@ -153,6 +153,10 @@ export type Campaign = {
   /** the campaign card's picture on the clipping site */
   image: string | null
   age_text: string | null
+  /** what it's about (site text; Content Rewards) */
+  description?: string | null
+  /** when it launched (exact on Content Rewards) */
+  launched_at?: string | null
   score: number
   score_why: string
   /** we joined it on the site */
@@ -211,6 +215,8 @@ export type CampaignBrief = {
     source_videos: string[]
     must_do: string[]
     must_not: string[]
+    /** rules SamClips can't follow by itself (watermark, set song …) */
+    blockers?: { rule: string; why: string; you_can?: string }[]
   } | null
 }
 

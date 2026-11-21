@@ -116,15 +116,40 @@ def schedule_if_due() -> bool:
     return True
 
 
-def top(n: int = 20, site: str | None = None, creator: str | None = None) -> list[Campaign]:
-    """Best currently listed campaigns (gambling hidden), highest score first."""
+# Sort orders for the campaign lists (dashboard + Telegram /campaigns): key → (label, ORDER BY)
+SORTS = {
+    "score": "Best fit",
+    "new": "Newest",
+    "quiet": "Fewest clippers",
+    "crowded": "Most clippers",
+    "budget": "Biggest budget / pool",
+    "pay": "Highest $ per 1K",
+}
+
+
+def _order(sort: str):  # noqa: ANN202 - SQLAlchemy order_by clauses
+    """ORDER BY for one of SORTS (unknown numbers last; ties → best fit)."""
+    from sqlalchemy import func
+
+    money = func.coalesce(Campaign.pool_usd, Campaign.budget_usd)
+    return {
+        "new": (func.coalesce(Campaign.launched_at, Campaign.first_seen).desc(),),
+        "quiet": (Campaign.clippers.is_(None), Campaign.clippers.asc()),
+        "crowded": (Campaign.clippers.is_(None), Campaign.clippers.desc()),
+        "budget": (money.is_(None), money.desc()),
+        "pay": (Campaign.rate_per_1k.is_(None), Campaign.rate_per_1k.desc()),
+    }.get(sort, ()) + (Campaign.score.desc(),)
+
+
+def top(n: int = 20, site: str | None = None, creator: str | None = None, sort: str = "score") -> list[Campaign]:
+    """Currently listed campaigns (gambling hidden), best fit first — or by `sort` (see SORTS)."""
     with session_scope() as s:
         q = select(Campaign).where(Campaign.status != "gone", Campaign.gambling.is_(False))
         if site:
             q = q.where(Campaign.site == site)
         if creator:
             q = q.where(Campaign.creator_slug == creator)
-        rows = s.scalars(q.order_by(Campaign.score.desc()).limit(n)).all()
+        rows = s.scalars(q.order_by(*_order(sort)).limit(n)).all()
         s.expunge_all()
         return rows
 
@@ -137,14 +162,45 @@ def _collect(page, site: Site) -> str:  # noqa: ANN001 - Playwright Page (one ta
     Read the site's list page + its extra pages ("See all" rows) and merge them: a campaign seen
     on several pages is kept once (links mode: by its URL; text mode: pages are simply joined).
     """
-    parts = [_collect_page(page, site, site.url)]
-    for url in site.extra_urls:
-        try:
-            parts.append(_collect_page(page, site, url))
-        except Exception:  # an extra page failing never loses the main one
-            log.warning("Scout %s: extra page %s failed", site.name, url, exc_info=True)
+    from samclips.services.scout import cr_api
+
+    answers: list = []
+
+    def keep_json(resp) -> None:  # noqa: ANN001 - Playwright Response
+        # Content Rewards fills its Discover page from …/api/campaign/campaigns/discover… → keep a copy
+        if "/api/campaign/campaigns/discover" in resp.url:
+            try:
+                answers.append(resp.json())
+            except Exception:  # not JSON / body gone — the card text still covers it
+                pass
+
+    if site.key == "contentrewards":
+        page.on("response", keep_json)
+    try:
+        parts = [_collect_page(page, site, site.url)]
+        for url in site.extra_urls:
+            try:
+                parts.append(_collect_page(page, site, url))
+            except Exception:  # an extra page failing never loses the main one
+                log.warning("Scout %s: extra page %s failed", site.name, url, exc_info=True)
+    finally:
+        if site.key == "contentrewards":
+            page.remove_listener("response", keep_json)
     if site.mode != "links":
         return "\n\n".join(parts)
+    # The site's own data first (exact numbers, every campaign incl. ones without card text) …
+    api_lines, api_urls = [], set()
+    for answer in answers:
+        for item in cr_api.campaigns_in(answer):
+            url = cr_api.url_of(item)
+            if url in api_urls:
+                continue  # the same campaign is in several rows (Trending, GTA 6, New …)
+            api_urls.add(url)
+            _API[url] = cr_api.fields(item)
+            api_lines.append(cr_api.line(item))
+    if api_lines:
+        log.info("Scout %s: %d campaigns from the site's own data", site.name, len(api_lines))
+        parts.insert(0, "\n".join(api_lines))  # … then card lines for anything missing
     seen: set[str] = set()
     lines = []
     for part in parts:
@@ -232,6 +288,7 @@ def _key(site: Site, c: dict) -> str:
 
 
 _IMAGES: dict[str, str] = {}  # campaign URL → card picture (filled while reading the list page)
+_API: dict[str, dict] = {}  # campaign URL → exact fields from the site's own JSON (Content Rewards, cr_api.py)
 _IMAGES_BY_TITLE: dict[str, str] = {}  # normalised picture alt text (= campaign title) → picture
 _BUTTONS = {"view campaign", "view details", "join campaign", "learn more", "see more"}
 
@@ -267,6 +324,17 @@ def _save(site: Site, campaigns: list[dict]) -> tuple[int, list[int]]:
     now = datetime.now(UTC)
     new = 0
     to_alert: list[Campaign] = []
+    # Exact fields from the site's own data (Content Rewards) win over Claude's reading of the cards
+    exact = {u: f for u, f in _API.items() if site.base and u.startswith(site.base)}
+    read_urls = set()
+    for c in campaigns:
+        f = exact.get(c.get("url") or "")
+        if f:
+            c.update({k: v for k, v in f.items() if v is not None and v != []})
+        read_urls.add(c.get("url"))
+    for url, f in exact.items():  # in the data but missed by Claude → still saved (creator/tags unknown)
+        if url not in read_urls and f.get("title"):
+            campaigns.append({"kind": "clipping", "gambling": False, "tags": [], **f})
     with session_scope() as s:
         existing = {c.key: c for c in s.scalars(select(Campaign).where(Campaign.site == site.key)).all()}
         seen: set[str] = set()
@@ -278,8 +346,10 @@ def _save(site: Site, campaigns: list[dict]) -> tuple[int, list[int]]:
                 continue
             seen.add(key)
             gambling = extract.is_excluded(c, settings.scout_exclude)
-            points, why = extract.score(c, site, settings.scout_niches)
             row = existing.get(key)
+            # Rules we already read that SamClips can't follow (watermark, a set song …) lower the score
+            c["blockers"] = len(((row.brief or {}) if row else {}).get("blockers") or [])
+            points, why = extract.score(c, site, settings.scout_niches)
             if row is None:
                 row = Campaign(site=site.key, key=key, first_seen=now)
                 s.add(row)
@@ -296,7 +366,9 @@ def _save(site: Site, campaigns: list[dict]) -> tuple[int, list[int]]:
             row.url = c.get("url") or site.url
             row.age_text = c.get("age_text")
             row.creator_slug = creators.match(" ".join(x for x in (c.get("creator"), c.get("title")) if x))
-            row.image_url = _picture(row.url, row.title) or row.image_url
+            row.image_url = c.get("image_url") or _picture(row.url, row.title) or row.image_url
+            row.description = c.get("description") or row.description
+            row.launched_at = c.get("launched_at") or row.launched_at
             row.score, row.score_why = (0.0, "excluded (gambling)") if gambling else (points, why)
             row.last_seen = now
             if (

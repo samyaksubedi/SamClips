@@ -47,13 +47,49 @@ BRIEF_SCHEMA = {
         "submit_within_min": {"type": ["number", "null"], "description": "submit link within N minutes"},
         "language": {"type": ["string", "null"]},
         "deadline": {"type": ["string", "null"]},
+        "blockers": {
+            "type": "array",
+            "description": "rules SamClips can NOT follow by itself (see CAPABILITIES)",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "rule": {"type": "string", "description": "the rule, short"},
+                    "why": {"type": "string", "description": "what SamClips is missing, short"},
+                    "you_can": {"type": "string", "description": "what the user could do by hand, short"},
+                },
+                "required": ["rule", "why"],
+            },
+        },
     },
     "required": ["summary", "platforms", "required_tags", "must_do", "must_not", "source_videos"],
 }
 
+# What SamClips can do by itself — the rules reader compares each rule with this list
+CAPABILITIES = """SamClips CAN by itself:
+- download long videos / VODs from links (YouTube, Twitch, Kick, Google Drive, video files) and live streams
+- cut 15–90 s vertical 9:16 clips: facecam + gameplay split, face tracking, blurred background
+- burned-in word-by-word captions and a hook title text at the top
+- post caption text with any #hashtags, @mentions, links in caption, and a disclosure like #ad
+- post to YouTube Shorts and Instagram Reels; submit the post link to the campaign site
+- spread posts over the day, limit posts per day, keep clips within a length range
+SamClips CAN NOT (yet):
+- put a logo, watermark, image, sticker, QR code or channel-name overlay ON the video
+- add or use a specific song / sound / audio track, voice-over, or the platform's own sound library
+- post to TikTok, X/Twitter, Facebook or Snapchat (TikTok coming later)
+- Instagram "paid partnership" toggle, collab posts, pinned comments, editing the profile bio/link
+- film original / face-cam / UGC content, reviews, or anything not cut from existing footage
+- custom effects or edits: memes, zooms, transitions, specific fonts/colors, green screen
+- apply, fill forms, send DMs or join Discord servers for you"""
+
 PROMPT = """Below is a clipping campaign's page and its rules documents. Extract the rules a clipper
 must follow as a short checklist. Keep every list item short (max ~12 words). Only include what the
 text says — don't invent rules. Include links to the footage to clip in source_videos.
+
+blockers: every REQUIRED rule that SamClips can't do by itself according to the list below (e.g.
+"add the Kick logo watermark" → can't put a logo on the video). Leave out what it can do and
+optional suggestions. Empty list if everything required is possible.
+
+{capabilities}
 
 CAMPAIGN PAGE:
 {page}
@@ -82,12 +118,18 @@ def read_brief(campaign_id: int, notify_user: bool = True) -> dict:
     reach_text = f"--- Reach campaign page ({reach_page[0]}) ---\n{reach_page[1][:15000]}" if reach_page else ""
     docs = "\n\n".join(x for x in (reach_text, _rules_docs(page_text + "\n" + reach_text)) if x)
     brief = claude.ask_json(
-        PROMPT.format(page=page_text[:15000], docs=docs[:25000] or "(none)"), BRIEF_SCHEMA, purpose="campaign_brief"
+        PROMPT.format(page=page_text[:15000], docs=docs[:25000] or "(none)", capabilities=CAPABILITIES),
+        BRIEF_SCHEMA,
+        purpose="campaign_brief",
     )
     with session_scope() as s:
         c = s.get(Campaign, campaign_id)
         c.brief, c.brief_at = brief, datetime.now(UTC)
         title, joined = c.title, c.joined_at is not None
+        # Rules we can't follow lower the fit right away (the next scan scores it the same way)
+        if brief.get("blockers") and "can't do" not in (c.score_why or ""):
+            c.score = round(c.score * 0.7, 1)
+            c.score_why = f"{c.score_why} · {len(brief['blockers'])} rule(s) we can't do ×0.7"
     log.info("Brief read for campaign #%d (%s)", campaign_id, title)
     if notify_user:
         site_name = BY_KEY[site].name if site in BY_KEY else site

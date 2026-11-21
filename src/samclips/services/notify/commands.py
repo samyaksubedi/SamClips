@@ -236,15 +236,23 @@ def _pay_chip(c) -> tuple[str, str] | None:  # noqa: ANN001 - Campaign row
 _KEYCAP = {1: "1️⃣", 2: "2️⃣", 3: "3️⃣", 4: "4️⃣", 5: "5️⃣"}  # number emojis matching the picture's rank badges
 
 
-def cmd_campaigns() -> Reply:
-    """Top 5 open campaigns as a picture board; numbered caption; Rules / Join / Open buttons per campaign."""
+# /campaigns sort buttons: short label per scout.SORTS key (tap → "cs:<key>" → the board again, sorted)
+SORT_BUTTONS = [("score", "🏆 Best fit"), ("new", "🆕 Newest"), ("quiet", "👥 Fewest clippers"),
+                ("budget", "💰 Biggest"), ("pay", "💵 $ per 1K"), ("crowded", "🔥 Most clippers")]  # fmt: skip
+
+
+def cmd_campaigns(sort: str = "score") -> Reply:
+    """
+    Top 5 campaigns as a picture board; numbered caption; Rules / Join / Open buttons per campaign,
+    then sort buttons (best fit, newest, fewest clippers, biggest, $ per 1K, most clippers).
+    """
     from samclips.services import avatars
     from samclips.services.notify.cards import _money
     from samclips.services.scout import pictures
     from samclips.services.scout import service as scout
     from samclips.services.scout.sites import BY_KEY
 
-    camps = [c for c in scout.top(n=12) if c.status != "gone"][:5]
+    camps = [c for c in scout.top(n=12, sort=sort) if c.status != "gone"][:5]
     if not camps:
         return Reply(build("🎯", "No campaigns yet", note="Campaign Scout scans every hour."))
     items, lines, buttons = [], [], []
@@ -270,7 +278,8 @@ def cmd_campaigns() -> Reply:
         # Caption: ONE short line per campaign (the picture has the full titles) — fits a phone line
         pay = _pay_chip(c)
         pay_text = pay[0].replace(" views", "") if pay else "pay ?"
-        lines.append(f"{_KEYCAP[rank]} <b>{esc(_short(who, 16))}</b> · {esc(pay_text)} · Fit {c.score:.0f}")
+        crowd = f" · 👥 {_crowd(c.clippers)}" if c.clippers else ""
+        lines.append(f"{_KEYCAP[rank]} <b>{esc(_short(who, 16))}</b> · {esc(pay_text)}{crowd} · Fit {c.score:.0f}")
         # One row of buttons per campaign, numbered like the picture
         row = [{"text": f"📋 Rules {rank}", "callback_data": f"cb:{c.id}"}]
         if not c.joined_at:
@@ -278,9 +287,17 @@ def cmd_campaigns() -> Reply:
         if (c.url or "").startswith("http"):
             row.append({"text": f"🌐 Open {rank}", "url": c.url})
         buttons.append(row)
+    label = dict(SORT_BUTTONS).get(sort, "🏆 Best fit")
     caption = (
-        "🎯 <b>Top campaigns</b>\n\n" + "\n".join(lines) + "\n\n<i>📋 Rules  ·  ✅ Join  ·  🌐 Open — tap below</i>"
+        f"🎯 <b>Top campaigns</b> · {esc(label)}\n\n"
+        + "\n".join(lines)
+        + "\n\n<i>📋 Rules  ·  ✅ Join  ·  🌐 Open — tap below · last buttons sort the list</i>"
     )
+    # Sort buttons (the current one marked ✓), 3 per row
+    sort_row = [
+        {"text": ("✓ " if key == sort else "") + text, "callback_data": f"cs:{key}"} for key, text in SORT_BUTTONS
+    ]
+    buttons += [sort_row[i : i + 3] for i in range(0, len(sort_row), 3)]
     try:
         photo = boards.campaigns_board(items)
     except Exception:  # drawing failed → the text still works

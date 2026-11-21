@@ -332,7 +332,21 @@ def campaign_brief(campaign_id: int, title: str, site_name: str, b: dict, joined
             ),
             ("🎬", f"{len(b.get('source_videos') or [])} footage link(s)" if b.get("source_videos") else None),
         ],
-        sections=[("✅ Do", b.get("must_do") or []), ("🚫 Don't", b.get("must_not") or [])],
+        sections=[
+            ("✅ Do", b.get("must_do") or []),
+            ("🚫 Don't", b.get("must_not") or []),
+            # Rules SamClips can't follow by itself — clips made anyway won't meet them
+            (
+                "⛔ SamClips can't do this — clips would break these rules",
+                [
+                    f"{x.get('rule')} — {x.get('why')}" + (f" (you: {x['you_can']})" if x.get("you_can") else "")
+                    for x in b.get("blockers") or []
+                ],
+            ),
+        ],
+        note="⛔ Joining is your call: you'd have to do the ⛔ part by hand, or skip this one."
+        if b.get("blockers")
+        else "✅ SamClips can follow every rule here.",
     )
 
 

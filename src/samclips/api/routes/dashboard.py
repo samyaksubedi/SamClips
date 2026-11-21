@@ -588,6 +588,8 @@ def _campaign_dict(c) -> dict:  # noqa: ANN001 - Campaign row
         "budget_usd": c.budget_usd,
         "spent_usd": c.spent_usd,
         "clippers": c.clippers,
+        "description": c.description,
+        "launched_at": c.launched_at.isoformat() if c.launched_at else None,
         "platforms": c.platforms or [],
         "tags": c.tags or [],
         "status": c.status,
@@ -616,11 +618,13 @@ def get_campaign(campaign_id: int) -> dict:
 
 
 @router.get("/campaigns")
-def list_campaigns(limit: int = 100, site: str | None = None, creator: str | None = None) -> list[dict]:
-    """Best currently listed campaigns (gambling hidden), highest score first."""
+def list_campaigns(
+    limit: int = 400, site: str | None = None, creator: str | None = None, sort: str = "score"
+) -> list[dict]:
+    """Listed campaigns (gambling hidden): best fit first, or `sort` = new | quiet | crowded | budget | pay."""
     from samclips.services.scout import service as scout
 
-    return [_campaign_dict(c) for c in scout.top(limit, site, creator)]
+    return [_campaign_dict(c) for c in scout.top(min(limit, 1000), site, creator, sort)]
 
 
 @router.post("/campaigns/scan")
