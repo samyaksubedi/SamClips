@@ -18,10 +18,21 @@ export function duration(seconds: number | null | undefined): string {
 export const shortDay = (iso: string) =>
   new Date(iso + 'T00:00:00').toLocaleDateString('en', { month: 'short', day: 'numeric' })
 
+/** Backend timestamps are UTC, sometimes without a zone suffix → a Date. */
+const parseUtc = (iso: string) => new Date(iso.endsWith('Z') || iso.includes('+') ? iso : iso + 'Z')
+
+/** ISO timestamp → "Sat 1:05 PM" in the viewer's time zone (12-hour clock everywhere). */
+export const dayTime = (iso: string) =>
+  parseUtc(iso).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit', hour12: true })
+
+/** ISO timestamp → "1:05 PM". */
+export const clockTime = (iso: string) =>
+  parseUtc(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
+
 /** ISO timestamp → "5 min ago" style relative time. */
 export function ago(iso: string): string {
   // Timestamps from the backend are UTC without a zone suffix
-  const then = new Date(iso.endsWith('Z') || iso.includes('+') ? iso : iso + 'Z').getTime()
+  const then = parseUtc(iso).getTime()
   const sec = Math.max(0, (Date.now() - then) / 1000)
   if (sec < 60) return 'just now'
   if (sec < 3600) return `${Math.floor(sec / 60)} min ago`

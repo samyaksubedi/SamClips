@@ -25,7 +25,7 @@ import html
 import logging
 import shutil
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
@@ -81,7 +81,9 @@ def _local(dt: datetime | None) -> str:
     """'Sat 14:05' in the laptop's time zone (DB times are naive UTC)."""
     if dt is None:
         return "?"
-    return (dt if dt.tzinfo else dt.replace(tzinfo=UTC)).astimezone().strftime("%a %H:%M")
+    from samclips.core.timefmt import day_clock
+
+    return day_clock(dt)  # 12-hour clock, e.g. "Sat 1:05 PM"
 
 
 def _views(n: int | None) -> str:

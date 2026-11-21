@@ -22,6 +22,7 @@ from typing import Any
 from pydantic import TypeAdapter, ValidationError
 
 from samclips.config import Settings, get_settings, unset_env, write_env
+from samclips.core.timefmt import hour_label
 
 
 @dataclass(frozen=True)
@@ -67,7 +68,7 @@ GROUPS: tuple[Group, ...] = (
         Item("telegram_clip_previews", "Clip previews", "Every new clip arrives as a video with Approve / Reject "
              "buttons. (Also keeps the command bot running.)", "bool"),
         Item("daily_summary_hour", "Daily summary", "When the day's summary arrives (your local time).", "choice",
-             options=_HOURS, labels=("Off",) + tuple(f"{h:02d}:00" for h in range(24))),
+             options=_HOURS, labels=("Off",) + tuple(hour_label(h) for h in range(24))),
     )),
     Group("scout", "Campaign Scout", "🎯", "Finding campaigns on the clipping sites", (
         Item("scout_every_hours", "Scan every", "How often the clipping sites are checked for campaigns.", "choice",

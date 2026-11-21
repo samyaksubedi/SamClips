@@ -11,10 +11,10 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useCancelPost, useChannels, usePosts } from '@/hooks/queries'
 import { PlatformIcons } from '@/components/campaign/bits'
 import { PageHeader } from '@/components/PageHeader'
+import { dayTime } from '@/lib/format'
 
-/** "Sat 19:40" in the viewer's time zone */
-const when = (iso: string) =>
-  new Date(iso).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })
+/** "Sat 7:40 PM" in the viewer's time zone (12-hour clock) */
+const when = dayTime
 
 const STATUS_VARIANT: Record<string, 'default' | 'secondary' | 'outline' | 'destructive'> = {
   scheduled: 'secondary',

@@ -21,6 +21,8 @@ import html
 import re
 from typing import Any
 
+from samclips.core.timefmt import day_clock
+
 # Facts: (icon, text) — falsy text is skipped, so callers can pass optional facts directly
 Fact = tuple[str, Any]
 
@@ -326,7 +328,7 @@ def scheduled(clip_id: int, posts: list) -> str:
         else:
             when = p.scheduled_at
             when = when if when.tzinfo else when.replace(tzinfo=__import__("datetime").UTC)
-            lines.append(("📅", f"{p.platform}: {when.astimezone():%a %H:%M}"))
+            lines.append(("📅", f"{p.platform}: {day_clock(when)}"))
     return build(
         "🗓",
         f"Clip #{clip_id} scheduled"

@@ -336,7 +336,9 @@ class Watcher:
         act.swept_until = w1
         # Spike windows inside this sweep → "exclude" ranges in the cut's own seconds
         exclude = [[max(0.0, a - w0), min(w1, b) - w0] for a, b in act.cut_windows if b > w0 and a < w1]
-        stamp = datetime.fromtimestamp(w0).strftime("%H:%M")
+        from samclips.core.timefmt import clock
+
+        stamp = clock(datetime.fromtimestamp(w0), local=False)  # "1:05 PM" (already local time)
         self._queue_cut(
             act,
             w0,

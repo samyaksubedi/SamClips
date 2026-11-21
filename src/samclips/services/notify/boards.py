@@ -193,7 +193,9 @@ def _save(img: Image.Image, name: str) -> Path:
 
 
 def _now() -> str:
-    return time.strftime("%a %d %b · %H:%M")
+    from samclips.core.timefmt import now_label
+
+    return now_label()  # "Sat 21 Nov · 1:05 PM"
 
 
 # ---------------------------------------------------------------- /campaigns

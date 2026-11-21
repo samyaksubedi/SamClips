@@ -33,6 +33,7 @@ from samclips import __version__, paths
 from samclips.config import get_settings
 from samclips.core.db import init_db, session_scope
 from samclips.core.logging import setup_logging
+from samclips.core.timefmt import clock
 
 # Typer app = the command group; Console = pretty printing
 app = typer.Typer(help="SamClips — local clipping automation", no_args_is_help=True)
@@ -302,7 +303,7 @@ def live_list() -> None:
             table.add_column(col)
         for r in s.scalars(select(LiveChannel).order_by(LiveChannel.id)).all():
             style = " ".join(x for x in (r.niche, r.creator, r.language) if x)
-            checked = _local(r.last_checked).strftime("%H:%M:%S") if r.last_checked else "-"
+            checked = clock(_local(r.last_checked), local=False) if r.last_checked else "-"
             table.add_row(str(r.id), r.platform, r.handle, r.status, style, "yes" if r.enabled else "no", checked)
         console.print(table)
 
@@ -311,9 +312,10 @@ def live_list() -> None:
             sessions.add_column(col)
         for sess in s.scalars(select(LiveSession).order_by(LiveSession.id.desc()).limit(10)).all():
             ch = s.get(LiveChannel, sess.channel_id)
+            started = _local(sess.started_at)  # shown as "11-21 1:05 PM"
             sessions.add_row(
                 str(sess.id), ch.handle if ch else "?", sess.status, str(sess.chat_messages), str(sess.spikes),
-                str(sess.clips_queued), _local(sess.started_at).strftime("%m-%d %H:%M"), sess.folder,
+                str(sess.clips_queued), f"{started:%m-%d} {clock(started, local=False)}", sess.folder,
             )  # fmt: skip
         console.print(sessions)
 

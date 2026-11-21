@@ -57,7 +57,7 @@ Open the dashboard and press **Make clips** with a YouTube link. The clips appea
 5. Restart `samclips api`. The bot runs inside it. Type `/help` to the bot.
 
 You get clip previews with Approve / Reject / Re-render, campaign alerts, post results, a daily
-summary at `SAMCLIPS_DAILY_SUMMARY_HOUR` (default 21:00) and commands. See [usage.md](usage.md).
+summary at `SAMCLIPS_DAILY_SUMMARY_HOUR` (default 9 PM) and commands. See [usage.md](usage.md).
 
 ## 6. Live recorder (optional)
 
