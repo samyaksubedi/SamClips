@@ -62,14 +62,19 @@ def start(campaign_id: int, videos: int = 2, clips_per_video: int | None = None)
 
 
 def footage_urls(links: list[str], videos: int) -> list[str]:
-    """Turn the brief's footage links into concrete video URLs (newest first, up to `videos`)."""
+    """
+    Turn the brief's footage links into concrete video URLs (newest first, up to `videos`).
+    Rules that link specific videos (a VOD, a stream) mean THOSE videos — e.g. "clip only from Ben's
+    Puffco stream" + his channel link: the channel's other streams would be off-limits footage.
+    So channels are only used when the rules link no single video at all.
+    """
+    urls = [raw if raw.startswith("http") else f"https://{raw.lstrip('/')}" for raw in links]
+    singles = [u for u in urls if _is_single_video(u)]
+    if singles:
+        return list(dict.fromkeys(singles))[:videos]
     out: list[str] = []
-    for raw in links:
-        url = raw if raw.startswith("http") else f"https://{raw.lstrip('/')}"
-        if _is_single_video(url):
-            out.append(url)
-        else:
-            out += _newest_long_videos(url, videos)
+    for url in urls:
+        out += _newest_long_videos(url, videos)
         if len(out) >= videos:
             break
     return list(dict.fromkeys(out))[:videos]

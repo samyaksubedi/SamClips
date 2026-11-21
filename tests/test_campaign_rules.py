@@ -88,3 +88,11 @@ def test_site_platform_list_wins_over_the_rules_text() -> None:
     site = platform_names("X")
     assert site == {"x"} and not site & OUR_PLATFORMS  # X-only → unusable for us
     assert rules == {"youtube", "instagram", "tiktok"}
+
+
+def test_specific_video_links_beat_the_channel(monkeypatch) -> None:  # noqa: ANN001
+    """Rules linking one stream + the channel → only that stream (the channel's others are off-limits)."""
+    monkeypatch.setattr(campaign_clips, "_newest_long_videos", lambda *_a: ["https://www.twitch.tv/videos/999"])
+    links = ["https://www.twitch.tv/videos/2933247628", "https://twitch.tv/bendadonnn"]
+    assert campaign_clips.footage_urls(links, 2) == ["https://www.twitch.tv/videos/2933247628"]
+    assert campaign_clips.footage_urls(["https://twitch.tv/asianjeff"], 2) == ["https://www.twitch.tv/videos/999"]
