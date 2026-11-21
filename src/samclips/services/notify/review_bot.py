@@ -372,6 +372,27 @@ def handle_press(cq: dict) -> None:
         }[action]
         _call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": toast})
         return
+    # 🚪 Leave a joined campaign: cx = ask first, cy = yes → job, cn = keep it (id = the campaign)
+    if action in ("cx", "cy", "cn"):
+        cid = clip_id
+        if action == "cx":
+            rows = [[{"text": "⚠️ Yes, leave this campaign", "callback_data": f"cy:{cid}"}],
+                    [{"text": "Keep it", "callback_data": f"cn:{cid}"}]]  # fmt: skip
+            _edit(msg, None, {"inline_keyboard": rows})
+            toast = "Leaves it on the site, cancels its scheduled posts — confirm below"
+        elif action == "cy":
+            from samclips.core.jobs import enqueue
+
+            enqueue("campaign_leave", {"campaign_id": cid}, priority=16, max_attempts=1)
+            _edit(msg, None, None)
+            toast = "Leaving the campaign…"
+        else:
+            keep = [[{"text": "🎬 Make clips", "callback_data": f"cc:{cid}"},
+                     {"text": "🚪 Leave", "callback_data": f"cx:{cid}"}]]  # fmt: skip
+            _edit(msg, None, {"inline_keyboard": keep})
+            toast = "Kept"
+        _call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": toast})
+        return
     # 🗑 Delete everywhere (non-campaign clips): dx = ask first, dy = yes → job, dn = never mind
     if action in ("dx", "dy", "dn"):
         from samclips.services.posting import deleter

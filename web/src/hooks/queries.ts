@@ -25,7 +25,7 @@ export const useCampaign = (id: number) =>
 export const useCampaignBrief = (id: number | null) =>
   useQuery({ queryKey: ['campaign-brief', id], queryFn: () => api.campaignBrief(id!), enabled: id !== null, refetchInterval: LIVE })
 export function useCampaignAction() {
-  return useMutation({ mutationFn: (v: { id: number; action: 'rules' | 'join' | 'clips' }) => api.campaignAction(v.id, v.action) })
+  return useMutation({ mutationFn: (v: { id: number; action: 'rules' | 'join' | 'clips' | 'leave' }) => api.campaignAction(v.id, v.action) })
 }
 export const useLiveNow = () => useQuery({ queryKey: ['live-now'], queryFn: api.liveNow, refetchInterval: 5 * 60_000 })
 export function useRecordLive() {

@@ -257,6 +257,8 @@ class Campaign(Base):
     brief: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     brief_at: Mapped[datetime | None] = mapped_column(nullable=True)
     joined_at: Mapped[datetime | None] = mapped_column(nullable=True)  # when we joined it on the site
+    # When you LEFT it (🚪 Leave): hidden from Campaigns, Discover and alerts for good, even if listed again
+    left_at: Mapped[datetime | None] = mapped_column(nullable=True)
     image_url: Mapped[str | None] = mapped_column(Text, nullable=True)  # the card's picture on the site
     first_seen: Mapped[datetime] = mapped_column(default=utcnow)
     last_seen: Mapped[datetime] = mapped_column(default=utcnow)

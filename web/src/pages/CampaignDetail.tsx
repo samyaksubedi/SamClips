@@ -6,6 +6,7 @@ import type { ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
 import { CampaignImage, Chip, PlatformIcons, SiteMark, moneyLeft, payText } from '@/components/campaign/bits'
+import { LeaveButton } from '@/components/campaign/LeaveButton'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useCampaign, useCampaignAction } from '@/hooks/queries'
@@ -16,6 +17,7 @@ const ACTION_TEXT = {
   rules: 'Reading the rules — about 1–2 minutes',
   join: 'Joining on the site — the rules are read again after',
   clips: 'Getting the footage — clip previews arrive on Telegram',
+  leave: 'Leaving the campaign — a confirmation arrives on Telegram',
 } as const
 
 /** White rounded card with a small header row (icon + title, optional right side) */
@@ -65,7 +67,7 @@ export function CampaignPage() {
   const { data: c, isLoading, isError } = useCampaign(id)
   const act = useCampaignAction()
 
-  function run(action: 'rules' | 'join' | 'clips') {
+  function run(action: 'rules' | 'join' | 'clips' | 'leave') {
     act.mutate({ id, action }, { onSuccess: () => toast.info(ACTION_TEXT[action]), onError: (e) => toast.error(String(e.message)) })
   }
 
@@ -138,9 +140,13 @@ export function CampaignPage() {
             <FileText /> {b ? 'Read again' : 'Read rules'}
           </Button>
           {c.joined ? (
-            <Button className="rounded-full" onClick={() => run('clips')} disabled={act.isPending || !b} title={b ? '' : 'Read the rules first'}>
-              <Clapperboard /> Make clips
-            </Button>
+            <>
+              <Button className="rounded-full" onClick={() => run('clips')} disabled={act.isPending || !b} title={b ? '' : 'Read the rules first'}>
+                <Clapperboard /> Make clips
+              </Button>
+              {/* Hidden rules you don't like after joining → leave (confirm first), back to your list */}
+              <LeaveButton id={c.id} title={c.title} onLeft={() => navigate('/campaigns')} />
+            </>
           ) : (
             <Button className="rounded-full" onClick={() => run('join')} disabled={act.isPending}>
               <LogIn /> Join campaign

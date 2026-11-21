@@ -861,10 +861,10 @@ def campaign_brief(campaign_id: int) -> dict:
 
 @router.post("/campaigns/{campaign_id}/{action}")
 def campaign_action(campaign_id: int, action: str) -> dict:
-    """rules → read the rules · join → join on the site · clips → make clips (all run in the worker)."""
+    """rules → read the rules · join → join · clips → make clips · leave → leave + forget (all in the worker)."""
     from samclips.core.jobs import enqueue
 
-    jobs = {"rules": "campaign_brief", "join": "campaign_join", "clips": "campaign_clips"}
+    jobs = {"rules": "campaign_brief", "join": "campaign_join", "clips": "campaign_clips", "leave": "campaign_leave"}
     if action not in jobs:
         raise HTTPException(404, f"Unknown action {action}")
     return {"job_id": enqueue(jobs[action], {"campaign_id": campaign_id}, priority=15)}

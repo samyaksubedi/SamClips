@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 from urllib.parse import urlparse
 
 import httpx
+from sqlalchemy import select
 
 from samclips.core import claude
 from samclips.core.db import session_scope
@@ -251,6 +252,8 @@ def read_brief(campaign_id: int, notify_user: bool = True) -> dict:
         buttons = [[{"text": "🎬 Make clips", "callback_data": f"cc:{campaign_id}"}]]
         if not joined:
             buttons[0].append({"text": "✅ Join", "callback_data": f"cj:{campaign_id}"})
+        else:  # joined — hidden rules you don't like? leave right from the rules message
+            buttons[0].append({"text": "🚪 Leave", "callback_data": f"cx:{campaign_id}"})
         notify(messages.campaign_brief(campaign_id, title, site_name, brief, joined), buttons=buttons)
     return brief
 
@@ -294,6 +297,144 @@ def join(campaign_id: int) -> bool:
     notify(messages.build("✅", "Joined campaign", headline=title, note="Reading its full rules now…"))
     read_brief(campaign_id)
     return True
+
+
+def leave(campaign_id: int) -> dict:
+    """
+    🚪 Leave a campaign (user asked: Telegram "Yes, leave" / dashboard): leave it on the site, then
+    forget it in SamClips — hidden for good, nothing more made or posted for it. Posts already live
+    stay up (deleting them is a separate, explicit step). Returns what was cleaned up.
+    """
+    with session_scope() as s:
+        c = s.get(Campaign, campaign_id)
+        if c is None:
+            raise ValueError(f"Campaign {campaign_id} not found")
+        url, title, site = c.url, c.title, c.site
+    # --- 1. On the site (only Content Rewards has a Leave button we know) ---
+    site_note = None
+    if site == "contentrewards" and url:
+        try:
+            _leave_on_site(url)
+        except Exception as exc:  # noqa: BLE001 - still forget it here; the user can leave by hand
+            log.warning("Campaign #%d: leaving on the site failed: %s", campaign_id, exc)
+            site_note = f"Couldn't leave on the site ({str(exc).splitlines()[0][:120]}) — leave it by hand"
+    elif url:
+        site_note = "Leave it on the site by hand (only Content Rewards is automated)"
+    # --- 2. In SamClips ---
+    done = _forget(campaign_id)
+    notify(messages.build(
+        "🚪", "Left campaign", headline=title,
+        facts=[("🗓", f"{done['posts']} scheduled post(s) cancelled" if done["posts"] else None),
+               ("🎬", f"{done['videos']} video(s) stopped" if done["videos"] else None),
+               ("✂️", f"{done['clips']} unposted clip(s) skipped" if done["clips"] else None),
+               ("⚠️", site_note)],
+        link=("Open campaign", url) if site_note and url else None,
+        note="It won't show in Campaigns, Discover or alerts again. Posts already live stay up.",
+    ))  # fmt: skip
+    return done
+
+
+# The campaign page's ⋮ menu → "Leave campaign" → a confirm step (its wording is matched loosely)
+_LEAVE_ITEM = re.compile(r"leave campaign", re.I)
+_LEAVE_CONFIRM = re.compile(r"^\s*(leave( campaign)?|yes,? leave|confirm)\s*$", re.I)
+
+
+def _leave_on_site(url: str) -> None:
+    """Content Rewards: ⋮ next to "Submit clip" → Leave campaign → confirm; checks the Join button is back."""
+    from samclips.services.posting.instagram import PostError, _screenshot
+
+    with open_browser("hub") as ctx:
+        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+        page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+        pause(4, 6)
+        page.keyboard.press("Escape")  # the site's chat panel can sit open and block every click
+        pause(0.8, 1.2)
+        submit = page.locator("button:has-text('Submit clip'):visible").first
+        if not submit.count():
+            log.info("No 'Submit clip' button — not joined on the site (already left?)")
+            return
+        # The ⋮ button sits right of "Submit clip" on the same row
+        box = submit.bounding_box()
+        kebab = None
+        for b in page.locator("button:visible").all():
+            bb = b.bounding_box()
+            right_edge = box["x"] + box["width"]
+            if bb and abs(bb["y"] - box["y"]) < 20 and right_edge - 5 < bb["x"] < right_edge + 80:
+                kebab = b
+        if kebab is None:
+            raise PostError(f"no ⋮ menu next to Submit clip — screenshot: {_screenshot(page, 'leave_no_menu')}")
+        _click_at(page, kebab)
+        pause(1, 1.8)
+        item = page.get_by_role("menuitem", name=_LEAVE_ITEM).first
+        if not item.count():
+            raise PostError(f"no 'Leave campaign' in the menu — screenshot: {_screenshot(page, 'leave_no_item')}")
+        _click_at(page, item)
+        pause(1.5, 2.5)
+        _screenshot(page, "leave_confirm")  # what the site asked (kept for checking)
+        # A confirm step ("Leave campaign?" → Leave), when the site asks
+        dialog = page.locator("[role=dialog]:visible, [role=alertdialog]:visible")
+        confirm = dialog.get_by_role("button", name=_LEAVE_CONFIRM)
+        if confirm.count():
+            _click_at(page, confirm.last)
+            pause(3, 4)
+        # Proof: the Join button is back / Submit clip is gone
+        page.reload(wait_until="domcontentloaded")
+        pause(4, 5)
+        if page.locator("button:has-text('Submit clip'):visible").count():
+            raise PostError(f"still joined after Leave — screenshot: {_screenshot(page, 'leave_still_joined')}")
+
+
+def _click_at(page, loc) -> None:  # noqa: ANN001 - Playwright Page / Locator
+    """
+    Click the middle of an element with the mouse, like a person. Content Rewards keeps its chat panel
+    open as a hidden dialog, which marks the page "inert" — Playwright's normal click then waits forever.
+    """
+    box = loc.bounding_box()
+    if box is None:
+        raise RuntimeError("element has no position on the page")
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(x, y, steps=8)
+    pause(0.2, 0.5)
+    page.mouse.click(x, y)
+
+
+def _forget(campaign_id: int) -> dict:
+    """Left → hidden for good, scheduled posts cancelled, queued videos stopped, unposted clips skipped."""
+    from samclips.core.models import Clip, Job, LiveChannel, Moment, Post, Source
+    from samclips.services.pipeline import load_options
+
+    done = {"posts": 0, "videos": 0, "clips": 0}
+    with session_scope() as s:
+        c = s.get(Campaign, campaign_id)
+        c.joined_at, c.left_at, c.alerted = None, datetime.now(UTC), True
+        # Scheduled posts for it → cancelled (posts already live stay)
+        for post in s.scalars(select(Post).where(Post.campaign_id == campaign_id, Post.status == "scheduled")).all():
+            post.status, post.error = "cancelled", "campaign left"
+            done["posts"] += 1
+        # Live recordings set up for it → no campaign any more
+        for ch in s.scalars(select(LiveChannel).where(LiveChannel.campaign_id == campaign_id)).all():
+            ch.campaign_id = None
+        # Its videos: queued ones stop; their clips that aren't posted are skipped
+        for src in s.scalars(select(Source)).all():
+            if int(load_options(src.id).get("campaign_id") or 0) != campaign_id:
+                continue
+            if src.status == "queued":
+                src.status, src.error = "skipped", "campaign left"
+                for job in s.scalars(select(Job).where(Job.type == "process_source", Job.status == "queued")).all():
+                    if int((job.payload or {}).get("source_id") or 0) == src.id:
+                        job.status, job.error = "failed", "campaign left"
+                done["videos"] += 1
+            for clip in s.scalars(
+                select(Clip).join(Moment, Moment.id == Clip.moment_id).where(
+                    Moment.source_id == src.id, Clip.status.in_(("pending_review", "approved"))
+                )
+            ).all():
+                live = s.scalar(select(Post.id).where(Post.clip_id == clip.id, Post.status.in_(("posted", "posting"))))
+                if not live:
+                    clip.status, clip.error = "skipped", "campaign left"
+                    done["clips"] += 1
+    log.info("Campaign #%d left: %s", campaign_id, done)
+    return done
 
 
 # ---------------------------------------------------------------- helpers
@@ -379,6 +520,12 @@ def _rules_docs(page_text: str) -> str:
 def brief_job(payload: dict) -> None:
     """Read a campaign's rules (Telegram 'Read rules' button / dashboard)."""
     read_brief(int(payload["campaign_id"]))
+
+
+@job_handler("campaign_leave")
+def leave_job(payload: dict) -> None:
+    """Leave a campaign (Telegram "Yes, leave" / dashboard Leave)."""
+    leave(int(payload["campaign_id"]))
 
 
 @job_handler("campaign_join")

@@ -8,6 +8,7 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { CampaignImage, Chip, PlatformIcons, SiteMark, moneyLeft, payText } from '@/components/campaign/bits'
+import { LeaveButton } from '@/components/campaign/LeaveButton'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useCampaignAction, useMyCampaigns } from '@/hooks/queries'
@@ -160,6 +161,7 @@ function JoinedCard({ c }: { c: MyCampaign }) {
                 </a>
               </Button>
             )}
+            <LeaveButton id={c.id} title={c.title} />
             <Button asChild variant="ghost" className="ml-auto rounded-full">
               <Link to={`/campaigns/${c.id}`}>
                 Details <ArrowRight />

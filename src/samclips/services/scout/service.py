@@ -154,7 +154,9 @@ def _order(sort: str):  # noqa: ANN202 - SQLAlchemy order_by clauses
 def top(n: int = 20, site: str | None = None, creator: str | None = None, sort: str = "score") -> list[Campaign]:
     """Currently listed campaigns (gambling hidden), best fit first — or by `sort` (see SORTS)."""
     with session_scope() as s:
-        q = select(Campaign).where(Campaign.status != "gone", Campaign.gambling.is_(False))
+        q = select(Campaign).where(
+            Campaign.status != "gone", Campaign.gambling.is_(False), Campaign.left_at.is_(None)  # left = gone for us
+        )
         if site:
             q = q.where(Campaign.site == site)
         if creator:
@@ -401,6 +403,7 @@ def _send_alerts() -> int:
     with session_scope() as s:
         pending = s.scalars(select(Campaign).where(
             Campaign.alerted.is_(False), Campaign.gambling.is_(False), Campaign.status == "open",
+            Campaign.left_at.is_(None),
             Campaign.score >= get_settings().scout_alert_min_score,
         ).order_by(Campaign.score.desc(), Campaign.id)).all()  # best first → the 5 sent are the strongest
         alerts = [(next((site for site in SITES if site.key == row.site), None), row.id) for row in pending]
