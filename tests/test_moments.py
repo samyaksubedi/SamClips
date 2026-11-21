@@ -49,3 +49,31 @@ def test_auto_clip_count_scales_with_length() -> None:
 def test_heuristic_returns_moments() -> None:
     """The no-AI fallback still produces candidates."""
     assert heuristic_moments(_words(200), count=3, target_sec=30)
+
+
+def test_gemini_picks_get_posting_text(monkeypatch) -> None:  # noqa: ANN001
+    """A pick without title/caption/hashtags (Gemini) gets them from one Claude call; others untouched."""
+    from samclips.core import claude
+    from samclips.services.moments import service
+    from samclips.services.moments.service import MomentPick
+    from samclips.services.transcribe.schemas import Transcript, Word
+
+    words = [Word(text="steal", start=1, end=2), Word(text="cash", start=2, end=3)]
+    tr = Transcript(language="en", duration=60, segments=[], words=words)
+    full = MomentPick(start=0, end=30, hook="h1", title="T", caption="C", hashtags=["gta6"], picked_by="claude")
+    bare = MomentPick(start=0, end=30, hook="Stealing GTA 6 cash IRL?", picked_by="gemini")
+    calls = []
+
+    def fake(prompt, schema, **kw):  # noqa: ANN001, ANN003, ANN202
+        calls.append(prompt)
+        return {
+            "clips": [
+                {"id": 1, "title": "MrBeast GTA 6 heist", "caption": "Would you? 💸", "hashtags": ["#GTA6", "mrbeast"]}
+            ]
+        }
+
+    monkeypatch.setattr(claude, "ask_json", fake)
+    assert service.fill_post_text([full, bare], tr, title="Video") == 1
+    assert (bare.title, bare.caption, bare.hashtags) == ("MrBeast GTA 6 heist", "Would you? 💸", ["GTA6", "mrbeast"])
+    assert full.title == "T" and len(calls) == 1 and "#1 hook: Stealing GTA 6 cash IRL?" in calls[0]
+    assert service.fill_post_text([full], tr, title="Video") == 0 and len(calls) == 1  # nothing missing → no call

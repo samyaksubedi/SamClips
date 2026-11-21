@@ -167,3 +167,36 @@ MOMENTS_SCHEMA = {
     },
     "required": ["moments"],
 }
+
+
+# Posting text for picks that came WITHOUT it (Gemini's picks only give times + a hook)
+POST_TEXT_PROMPT = """Video: {title}. Write the posting text for each short clip below (9:16, posted on
+TikTok, Instagram Reels and YouTube Shorts). Use what is said in the clip.
+
+TITLE: different from the hook, includes searchable names/keywords (creator, game), max 70 chars.
+CAPTION: 1-2 short punchy sentences, may use 1-2 emojis, can ask the viewer a question.
+HASHTAGS: 3-6, without #, the creator / game / topic first.
+Write in the language the audience of this video speaks.
+
+{clips}
+"""
+
+POST_TEXT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "clips": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "integer"},
+                    "title": {"type": "string"},
+                    "caption": {"type": "string"},
+                    "hashtags": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["id", "title", "caption", "hashtags"],
+            },
+        }
+    },
+    "required": ["clips"],
+}

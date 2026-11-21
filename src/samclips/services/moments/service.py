@@ -207,8 +207,56 @@ def find_moments(
             cleaned, transcript, title=title, model=judge_model, playbook_block=playbook_block, hype=hype, chat=chat
         )
 
+    # Picks without posting text (Gemini's) get a title, caption and hashtags from Claude
+    fill_post_text(cleaned, transcript, title=title, model=judge_model)
     log.info("Moments: %d candidates after cleaning%s", len(cleaned), " + judge" if judge_model else "")
     return sorted(cleaned, key=lambda p: p.score, reverse=True)
+
+
+def missing_text(p: "MomentPick") -> bool:
+    """A pick that can't be posted as it is: no title, caption or hashtags."""
+    return not (p.title and p.caption and p.hashtags)
+
+
+def fill_post_text(picks: list["MomentPick"], transcript: Transcript, *, title: str, model: str | None = None) -> int:
+    """
+    Write title / caption / hashtags for the picks that have none (Gemini only gives times + a hook),
+    one Claude call for all of them. Returns how many were filled. Never raises (a clip without
+    text still renders; posting falls back to the hook).
+    """
+    from samclips.services.moments.prompts import POST_TEXT_PROMPT, POST_TEXT_SCHEMA
+
+    todo = [(i, p) for i, p in enumerate(picks) if missing_text(p)]
+    if not todo:
+        return 0
+    clips = "\n\n".join(
+        f"#{i} hook: {p.hook}\nsaid: {' '.join(w.text for w in transcript.words_between(p.start, p.end))[:700]}"
+        for i, p in todo
+    )
+    try:
+        answer = claude.ask_json(
+            POST_TEXT_PROMPT.format(title=title or "Untitled", clips=clips),
+            POST_TEXT_SCHEMA,
+            purpose=f"post_text {len(todo)}",
+            model=model,
+        )
+    except claude.ClaudeLimitError:
+        raise
+    except claude.ClaudeError as exc:
+        log.warning("Posting text for %d pick(s) failed (%s) — they keep the hook only", len(todo), exc)
+        return 0
+    filled = 0
+    by_id = {int(c.get("id", -1)): c for c in answer.get("clips", [])}
+    for i, p in todo:
+        c = by_id.get(i)
+        if not c:
+            continue
+        p.title = p.title or str(c.get("title", "")).strip()[:100]
+        p.caption = p.caption or str(c.get("caption", "")).strip()
+        p.hashtags = p.hashtags or [str(h).lstrip("#").strip() for h in c.get("hashtags", []) if str(h).strip()]
+        filled += 1
+    log.info("Posting text written for %d pick(s) that came without it", filled)
+    return filled
 
 
 def _line_time(line: str) -> float:

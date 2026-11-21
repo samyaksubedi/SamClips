@@ -149,11 +149,17 @@ def _publish(post_id: int, dry: bool, *, quiet: bool = False) -> str | None:
             healing.confirm(SCRIPT_OF.get(job["platform"], job["platform"]))
         if quiet:
             return None
+        # What WOULD be posted (YouTube's API dry run has no page to screenshot → the text is the proof)
+        tags = " ".join(f"#{t.lstrip('#')}" for t in job["tags"])
         caption = messages.build(
             "🧪", f"Dry run · {job['platform']} {job['handle']}",
-            facts=[("🎬", f"Clip #{job['clip_id']}"), ("✋", "Stopped before the final Share/Publish click"),
+            headline=job["title"] if job["platform"] == "youtube" else None,
+            facts=[("🎬", f"Clip #{job['clip_id']}"),
+                   ("📝", (job["caption"] or "⚠️ EMPTY caption")[:300]),
+                   ("🏷", tags if job["platform"] == "youtube" and tags else None),
+                   ("✋", "Stopped before the final Post/Share/Publish click — nothing went public"),
                    ("🩹", f"Fixed by itself: {', '.join(k for _s, k, _x in repaired)}" if repaired else None)],
-            note="Turn posting on with SAMCLIPS_POSTING_DRY_RUN=false when this looks right.",
+            note="When this looks right: Settings → Posting → Dry run off (dashboard or Telegram /settings).",
         )  # fmt: skip
         if d.screenshot.suffix == ".png" and d.screenshot.exists():
             notify_photo(d.screenshot, caption)

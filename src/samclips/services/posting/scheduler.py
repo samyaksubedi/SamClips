@@ -192,6 +192,6 @@ def _allowed_platforms(s, campaign_id: int | None) -> set[str]:  # noqa: ANN001
 
 
 def _post_text(m: Moment) -> str:
-    """Caption + hashtags as posted."""
+    """Caption + hashtags as posted (no caption → the hook, so a post is never empty)."""
     tags = " ".join(f"#{h.lstrip('#')}" for h in (m.hashtags or []))
-    return f"{m.caption}\n\n{tags}".strip()
+    return f"{m.caption or m.hook}\n\n{tags}".strip()
