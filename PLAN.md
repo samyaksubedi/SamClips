@@ -503,7 +503,7 @@ C:\SamClipsData\                  # heavy data, NOT synced (see Infrastructure)
 
 ## 10. Build phases
 
-### ▶ Status + what's left (updated 2026-11-21, overnight build)
+### ▶ Status + what's left (updated 2026-11-21 evening)
 Running: API (dashboard + Telegram bot) + worker (jobs, hourly Campaign Scout, posting queue, tracker,
 daily summary). Posting is in **dry run**.
 
@@ -519,18 +519,32 @@ daily summary). Posting is in **dry run**.
 - Long YouTube VODs (≥ 60 min) download ≤ 1080p
 - README rewritten + docs/ (setup, architecture, usage, posting-and-tracking, live, troubleshooting)
 
+**Built 2026-11-21 (day)**: 12-hour clock everywhere · Settings page + Telegram /settings · creator
+found from a pasted link's channel · live alerts for creators of JOINED campaigns + creators clipped
+before (per-creator on/off: Telegram /alerts, creator page) with 🔴 Record (one stream, starts the
+live recorder) · clip any link from Telegram (send a link / `/clip <link> [n]`) · Gemini Ask on for
+every YouTube video · pyannote 4 (community-1) speaker split — tried on clip #136, not good enough →
+captions for ALL speakers again (voice prints parked) · versioned clip URLs (re-render shows) ·
+Campaign Scout: Content Rewards' own JSON (exact pay/budget/spent/pool/clippers/platforms/launch/
+description/picture, 121 campaigns, was 74), clipper counts, crowding in the fit score, sorting
+(dashboard menu + Telegram buttons), rules reader lists "blockers" (rules SamClips can't do → ⛔, ×0.7).
+
+**Accounts (2026-11-21)**: Content Rewards has @clippedinvix YouTube + Instagram (Business) + TikTok
+connected, Whop connected. SamClips channel `clipped-in-vice`: YouTube + Instagram (warming), TikTok
+(paused until 6e is built; TikTok must be logged into the clipped-in-vice bot browser).
+
+**Agreed plan (2026-11-21 evening)**
+1. Build 6e TikTok web upload (dry run) once TikTok is logged into the channel browser.
+2. Posting STAYS in dry run until the user says so. Then: first upload all approved clips that were never
+   posted — EXCEPT IShowSpeed clips (wait until the accounts are warmed up).
+3. User joins a campaign from Telegram, tells us BEFORE tapping "Make clips" → we inspect its submit
+   form and finish 6g Content Rewards auto-submit. Then other things.
+
 **Waiting on the user**
-1. Join a campaign on Content Rewards (a per-views GTA one, e.g. Dasgasd3m / Lucky Latvian $2/1K) → then
-   inspect its submit form and finish 6g auto-submit.
-2. Connect @clippedinvix (YouTube + Instagram) on Content Rewards; connect Whop for payouts; set up
-   Vyro + Promote.fun accounts.
-3. Turn dry run off (`SAMCLIPS_POSTING_DRY_RUN=false` in `.env`) when ready to really post.
-4. Create TikTok later (→ 6e). Delete the private draft of clip #103 in YouTube Studio.
-5. Check the YouTube pictures of NAO and Tokyo Girl (generic names → maybe another person).
-6. Restart `samclips api` + `samclips worker` (+ `live run`) so the overnight code runs.
-7. Optional: Twitch + Kick developer apps → `SAMCLIPS_TWITCH_CLIENT_*` / `SAMCLIPS_KICK_CLIENT_*`;
-   Hugging Face token → `SAMCLIPS_HF_TOKEN` + `SAMCLIPS_CAPTION_SPEAKERS=streamer_only` +
-   `uv sync --extra speakers` (worker stopped). Steps in docs/setup.md.
+1. Log TikTok into the clipped-in-vice bot browser (`samclips browser login clipped-in-vice`).
+2. Join a campaign (Telegram /campaigns → Rules → Join), say so before "Make clips".
+3. Vyro / Promote.fun / Clipster accounts + payouts (Nepal). Delete clip #103's private YouTube draft.
+4. Check NAO / Tokyo Girl pictures. Optional: Twitch + Kick developer apps.
 
 **To build next**
 - Read campaign verdicts (approved / rejected per submission) from the clipping sites into the tracker
@@ -778,7 +792,7 @@ us, uk, au, local. Daily limits count per day in the preset's main zone. `samcli
 | 6b | ✅ (part) Brief reader (page + linked Google Docs rules → Claude checklist; tested on the Kai Cenat pool: #KAICENAT, no logos, 1K views/clip, 750K to qualify, footage links) + Join (clicks Join only on the user's tap); Telegram [📋 Read rules] [✅ Join] on campaign alerts; dashboard campaign page buttons (Read rules / Join / Make clips → footage from the brief, clips made to its rules) | — |
 | 6c | ✅ Post table; scheduler (posting hours, per-day limit, warming accounts 2/day, ≥ min gap, random 0–15 min offset, campaign's platforms only); duplicate guard (same clip / same moment per platform, one clip = one campaign, approved only); approve on Telegram or dashboard → scheduled (several channels → Telegram channel picker) | posting windows + daily limits |
 | 6d | ✅ YouTube Shorts upload: official API (connected to Clipped Invix) + YouTube Studio browser fallback; dry runs pass | YouTube channel + Google Cloud project OAuth client (guided) |
-| 6e | ⬜ TikTok web upload (dry-run first, then real) — waits for the TikTok account | TikTok account logged into the channel browser |
+| 6e | 🟡 TikTok web upload (dry-run first, then real) — account @clippedinvix exists + connected on Content Rewards (2026-11-21); building | TikTok logged into the clipped-in-vice bot browser |
 | 6f | ✅ Instagram Reels via instagram.com in the channel browser (Create → Original crop → caption → Share); dry run passes | IG professional account (+ Facebook page for the API) |
 | 6g | 🟡 Auto-submit: Submission table, posted campaign clips queued, Telegram 'submit by hand' fallback with 30-min deadline; Content Rewards form = best guess until a JOINED campaign's submit form is inspected | — (hub already logged in) |
 | 6h | ✅ Tracker: views (YouTube API / yt-dlp), approvals, estimated earnings + payouts, daily Telegram summary, Stats page; feeds the Learning Loop (2026-11-21) | — |
