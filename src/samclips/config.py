@@ -118,6 +118,9 @@ class Settings(BaseSettings):
     gemini_ask_per_day: int = 25
 
     # --- Posting (PLAN 6): true = fill everything in, stop before Share/Publish, screenshot to Telegram ---
+    # Clips Claude scores at least this high are approved + scheduled by themselves (0 = off);
+    # every clip still gets its Telegram preview. Campaign and non-campaign clips alike.
+    auto_approve_score: int = 90
     posting_dry_run: bool = True  # low volume on purpose (logged-in account)
     # Self-healing browser scripts (browser/healing.py): Claude repairs per day when a site changed
     heal_per_day: int = 6

@@ -201,8 +201,15 @@ def _publish(post_id: int, dry: bool, *, quiet: bool = False) -> str | None:
     from samclips.services.posting import submitter
 
     submitter.queue(post_id)
+    # Clips not made for a campaign can be taken down everywhere with one tap (+ a confirm step)
+    from samclips.services.posting import deleter
+
+    buttons = None
+    if not deleter.campaign_linked(job["clip_id"]):
+        buttons = [[{"text": "🗑 Delete everywhere", "callback_data": f"dx:{job['clip_id']}"}]]
     notify(messages.build("✅", f"Posted · {job['platform']} {job['handle']}",
-                          facts=[("🎬", f"Clip #{job['clip_id']}")], link=("Open post", url)))  # fmt: skip
+                          facts=[("🎬", f"Clip #{job['clip_id']}")], link=("Open post", url)),
+           buttons=buttons)  # fmt: skip
     return url
 
 

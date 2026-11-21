@@ -118,6 +118,32 @@ def link_creator_from_channel(source_id: int) -> str | None:
         return None
 
 
+def auto_approve(clip_id: int) -> bool:
+    """
+    A fresh clip whose moment score ≥ `auto_approve_score` (0 = off) → approved and scheduled like a
+    tap on Approve, + a Telegram note with ↩️ Undo. Lower scores stay waiting for review. True if done.
+    """
+    from samclips.services.notify import messages
+    from samclips.services.notify.telegram import notify
+    from samclips.services.posting import scheduler
+
+    threshold = get_settings().auto_approve_score
+    if threshold <= 0:
+        return False
+    with session_scope() as s:
+        c = s.get(Clip, clip_id)
+        score = s.get(Moment, c.moment_id).score if c else 0
+        if c is None or c.status != "pending_review" or score < threshold:
+            return False
+        c.status = "approved"
+    posts = scheduler.on_approved(clip_id) or []
+    text = messages.scheduled(clip_id, posts) if posts else messages.build("🤖", f"Clip #{clip_id} approved")
+    head = f"🤖 <b>Auto-approved</b> · score {score:.0f} ≥ {threshold}\n\n"
+    notify(head + text, buttons=[[{"text": "↩️ Undo (don't post)", "callback_data": f"ua:{clip_id}"}]])
+    log.info("Clip #%d auto-approved (score %.0f ≥ %d), %d post(s) scheduled", clip_id, score, threshold, len(posts))
+    return True
+
+
 def _hype_for(source_id: int, video: Path):  # noqa: ANN202 - returns Hype | None
     """Audio-energy curve of a source (measured once, cached as energy.json). None if it fails."""
     from samclips.services.audio.energy import Hype, load_or_measure
@@ -729,6 +755,8 @@ def _render_moment(  # noqa: ANN001 - template/facecam types are imported lazily
         with session_scope() as s:
             c = s.get(Clip, clip_id)
             c.file_path, c.duration_sec, c.status = str(result.path), result.duration, "pending_review"
+        # Score high enough → approved + scheduled by itself (the preview below still comes)
+        auto_approve(clip_id)
         # Phone preview with Approve / Reject buttons (background upload)
         review_bot.send_preview_async(clip_id)
     except render.ClipTooShort as exc:

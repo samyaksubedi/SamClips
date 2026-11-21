@@ -372,6 +372,29 @@ def handle_press(cq: dict) -> None:
         }[action]
         _call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": toast})
         return
+    # 🗑 Delete everywhere (non-campaign clips): dx = ask first, dy = yes → job, dn = never mind
+    if action in ("dx", "dy", "dn"):
+        from samclips.services.posting import deleter
+
+        if action == "dx":
+            if deleter.campaign_linked(clip_id):
+                toast = "Campaign clips can't be deleted here (they were submitted)"
+            else:
+                rows = [[{"text": f"⚠️ Yes, delete clip #{clip_id} everywhere", "callback_data": f"dy:{clip_id}"}],
+                        [{"text": "Cancel", "callback_data": f"dn:{clip_id}"}]]  # fmt: skip
+                _edit(msg, None, {"inline_keyboard": rows})
+                toast = "Deleting is permanent — confirm below"
+        elif action == "dy":
+            from samclips.core.jobs import enqueue
+
+            enqueue("delete_clip_everywhere", {"clip_id": clip_id}, priority=17, max_attempts=1)
+            _edit(msg, None, None)
+            toast = "Deleting from YouTube, Instagram, TikTok…"
+        else:
+            _edit(msg, None, {"inline_keyboard": [[{"text": "🗑 Delete everywhere", "callback_data": f"dx:{clip_id}"}]]})
+            toast = "Kept"
+        _call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": toast})
+        return
     info = _clip_info(clip_id)
     if info is None:
         _call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": "Clip not found"})
@@ -403,9 +426,22 @@ def handle_press(cq: dict) -> None:
     elif action == "r":
         _edit(msg, None, _reason_buttons(clip_id))  # ask why
         toast = "Why reject?"
+    elif action == "ua":  # undo an auto-approve: nothing goes out, back to review
+        from samclips.services.posting import scheduler
+
+        n = scheduler.cancel_clip_posts(clip_id)
+        set_clip_status(clip_id, "pending_review")
+        # The "Auto-approved" note is a text message (not a video caption) → editMessageText
+        _call("editMessageText", {"chat_id": msg["chat"]["id"], "message_id": msg["message_id"], "parse_mode": "HTML",
+                                  "text": f"↩️ Clip #{clip_id}: auto-approve undone — {n} post(s) cancelled, "
+                                          "back in review (use its preview to approve or reject)."})  # fmt: skip
+        toast = "Undone"
     elif action == "rj":
+        from samclips.services.posting import scheduler
+
         reason = REASONS.get(parts[2], "Rejected")
         set_clip_status(clip_id, "rejected", reason)
+        scheduler.cancel_clip_posts(clip_id)  # an auto-approved clip rejected later never goes out
         _edit(msg, _caption(info, f"❌ Rejected — {reason}"), None)
         toast = "Rejected"
     elif action == "b":

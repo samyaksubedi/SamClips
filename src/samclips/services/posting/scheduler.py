@@ -35,6 +35,15 @@ class Blocked(Exception):
     """The duplicate guard refused this post (the reason is the message)."""
 
 
+def cancel_clip_posts(clip_id: int) -> int:
+    """Cancel the clip's posts that haven't gone out yet. Returns how many were cancelled."""
+    with session_scope() as s:
+        posts = s.scalars(select(Post).where(Post.clip_id == clip_id, Post.status == "scheduled")).all()
+        for p in posts:
+            p.status = "cancelled"
+        return len(posts)
+
+
 def on_approved(clip_id: int) -> list[Post] | None:
     """Clip approved → schedule it if there's exactly one channel; None = caller must ask which one."""
     with session_scope() as s:

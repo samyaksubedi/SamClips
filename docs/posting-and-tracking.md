@@ -61,3 +61,13 @@ campaign rejected the submission. Pool campaigns aren't estimated (paid when the
 **Daily summary** at `SAMCLIPS_DAILY_SUMMARY_HOUR` (local): clips made / approved / rejected,
 posts, views today, best post, earnings, new campaigns, Claude calls, failed jobs.
 `samclips track summary --send` sends it now.
+
+## Auto-approve and "Delete everywhere" (2026-11-22)
+
+- **Auto-approve:** a clip whose moment score is at least `SAMCLIPS_AUTO_APPROVE_SCORE` (default 90,
+  Settings → Posting) is approved and scheduled by itself — campaign and non-campaign clips alike. Its
+  preview still arrives, plus "🤖 Auto-approved" with **↩️ Undo**. Rejecting it later cancels its posts.
+  Lower scores wait for your review, as before.
+- **🗑 Delete everywhere:** under each "✅ Posted" message of a clip that was NOT made for a campaign.
+  It asks once more, then deletes the clip from Instagram, TikTok and YouTube (bot browser) and cancels
+  its posts that haven't gone out yet. Campaign clips can't be deleted here (they were submitted).
