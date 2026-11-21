@@ -701,7 +701,8 @@ def list_creators() -> list[dict]:
         for c in s.scalars(select(Creator).order_by(Creator.name)).all():
             stats = _creator_stats(s, c.slug)
             out.append({"slug": c.slug, "name": c.name, "niche": c.niche, "aliases": c.aliases or [],
-                        "mine": stats["videos"] > 0, "avatar": _avatar_url(c.slug), **stats})  # fmt: skip
+                        "mine": stats["videos"] > 0, "avatar": _avatar_url(c.slug),
+                        "live_alerts": c.live_alerts is not False, **stats})  # fmt: skip
     # Mine first (most clips), then campaign-only creators by their best campaign
     out.sort(key=lambda c: (not c["mine"], -c["clips"], -((c["best_campaign"] or {}).get("score") or 0)))
     return out
@@ -718,7 +719,25 @@ def get_creator(slug: str) -> dict:
             raise HTTPException(404, f"Creator {slug} not found")
         stats = _creator_stats(s, slug)
         return {"slug": c.slug, "name": c.name, "niche": c.niche, "aliases": c.aliases or [],
-                "mine": stats["videos"] > 0, "avatar": _avatar_url(c.slug), **stats}  # fmt: skip
+                "mine": stats["videos"] > 0, "avatar": _avatar_url(c.slug),
+                "live_alerts": c.live_alerts is not False, "stream_channels": c.stream_channels or [],
+                **stats}  # fmt: skip
+
+
+class AlertsBody(BaseModel):
+    """Body of PUT /api/creators/{slug}/alerts."""
+
+    on: bool
+
+
+@router.put("/creators/{slug}/alerts")
+def set_creator_alerts(slug: str, body: AlertsBody) -> dict:
+    """Live alerts for this creator on/off (same switch as Telegram /alerts)."""
+    from samclips.services.live import campaign_watch
+
+    if not campaign_watch.set_alerts(slug, body.on):
+        raise HTTPException(404, f"Creator {slug} not found")
+    return {"slug": slug, "live_alerts": body.on}
 
 
 @router.get("/campaigns/{campaign_id}/brief")

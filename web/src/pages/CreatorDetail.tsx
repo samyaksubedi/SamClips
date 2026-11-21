@@ -1,6 +1,7 @@
 // pages/CreatorDetail.tsx — one creator: KPI tiles + tabs (Campaigns · Clips · Posts · Videos).
 // The tab lives in the URL (?tab=clips) so links and the back button work.
-import { ArrowLeft, CheckCircle2, Clapperboard, Eye, Send, Target } from 'lucide-react'
+import { ArrowLeft, Bell, BellOff, CheckCircle2, Clapperboard, Eye, Send, Target } from 'lucide-react'
+import { toast } from 'sonner'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/campaign/bits'
@@ -12,7 +13,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { useCreator, useCreatorSources } from '@/hooks/queries'
+import { useCreator, useCreatorAlerts, useCreatorSources } from '@/hooks/queries'
 import { ago, compact, duration } from '@/lib/format'
 import { CampaignsPage } from '@/pages/Campaigns'
 import { PostsTable } from '@/pages/Posting'
@@ -64,6 +65,7 @@ function PostsTab({ slug }: { slug: string }) {
 export function CreatorPage() {
   const { slug = '' } = useParams()
   const { data: c, isLoading, isError } = useCreator(slug)
+  const alerts = useCreatorAlerts(slug)
   const [params, setParams] = useSearchParams()
   const tab = (TABS as readonly string[]).includes(params.get('tab') ?? '') ? params.get('tab')! : 'campaigns'
 
@@ -98,6 +100,28 @@ export function CreatorPage() {
                   {c.best_campaign?.pay && <Chip tone={c.best_campaign.pay.includes('pool') ? 'purple' : 'green'}>Best: {c.best_campaign.pay}</Chip>}
                   {c.aliases.length > 0 && <span className="text-muted-foreground text-xs">also: {c.aliases.slice(0, 4).join(', ')}</span>}
                 </div>
+              </div>
+              {/* Live alerts: Telegram "🔴 <name> is live → Record?" (same switch as Telegram /alerts) */}
+              <div className="grid justify-items-end gap-1 pb-1">
+                <Button
+                  size="sm"
+                  variant={c.live_alerts ? 'default' : 'secondary'}
+                  disabled={alerts.isPending}
+                  aria-pressed={c.live_alerts}
+                  onClick={() =>
+                    alerts.mutate(!c.live_alerts, {
+                      onSuccess: (r) => toast.success(r.live_alerts ? `Live alerts on for ${c.name}` : `Live alerts off for ${c.name}`),
+                      onError: (e) => toast.error(String(e)),
+                    })
+                  }
+                >
+                  {c.live_alerts ? <Bell /> : <BellOff />} {c.live_alerts ? 'Live alerts on' : 'Live alerts off'}
+                </Button>
+                {(c.stream_channels?.length ?? 0) > 0 && (
+                  <span className="text-muted-foreground max-w-[320px] truncate text-xs" title={c.stream_channels!.join('\n')}>
+                    Watching {c.stream_channels!.map((u) => u.replace(/^https:\/\/(www\.)?/, '')).join(' · ')}
+                  </span>
+                )}
               </div>
             </div>
           </section>

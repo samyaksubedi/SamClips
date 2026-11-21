@@ -174,6 +174,10 @@ export type Creator = {
   mine: boolean
   /** /avatars/<slug>.jpg (YouTube avatar or campaign picture), null = show initials */
   avatar: string | null
+  /** "is live → Record?" Telegram alerts for this creator (on by default) */
+  live_alerts: boolean
+  /** their stream channels (Twitch / Kick / YouTube), found by the live watch — detail page only */
+  stream_channels?: string[]
   clips: number
   pending: number
   approved: number
@@ -404,6 +408,11 @@ export const api = {
     request<Post[]>(`/api/posts?status=${status}${creator ? `&creator=${encodeURIComponent(creator)}` : ''}`),
   cancelPost: (id: number) => post<{ ok: boolean }>(`/api/posts/${id}/cancel`),
   creator: (slug: string) => request<Creator>(`/api/creators/${encodeURIComponent(slug)}`),
+  setCreatorAlerts: (slug: string, on: boolean) =>
+    request<{ slug: string; live_alerts: boolean }>(`/api/creators/${encodeURIComponent(slug)}/alerts`, {
+      method: 'PUT',
+      body: JSON.stringify({ on }),
+    }),
   creatorSources: (slug: string) => request<Source[]>(`/api/sources?creator=${encodeURIComponent(slug)}&limit=100`),
   scanCampaigns: () => post<{ job_id: number }>('/api/campaigns/scan'),
   templates: () => request<Templates>('/api/templates'),

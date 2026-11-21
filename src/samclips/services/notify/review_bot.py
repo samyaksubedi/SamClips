@@ -221,8 +221,8 @@ def handle_message(msg: dict) -> None:
     if str((msg.get("chat") or {}).get("id")) != str(get_settings().telegram_chat_id):
         return
     text = msg.get("text") or ""
-    if not text.startswith("/"):
-        return  # plain chat → nothing to do
+    if not text.startswith("/") and "http" not in text.lower():
+        return  # plain chat → nothing to do (a message with a link is clipped, see commands.answer)
     send_reply(msg["chat"]["id"], commands.answer(text))
 
 
@@ -295,6 +295,30 @@ def handle_press(cq: dict) -> None:
             _call("editMessageText", body)
         except httpx.HTTPStatusError:
             pass  # "message is not modified" (same screen tapped twice) — nothing to do
+        _call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": toast})
+        return
+    # /alerts buttons + a live alert's "🔕 No more alerts" ("wt:<slug>:<1|0>") → switch it
+    if parts[0] == "wt" and len(parts) >= 3:
+        from samclips.services.live import campaign_watch
+        from samclips.services.notify import commands
+
+        on = parts[2] == "1"
+        campaign_watch.set_alerts(parts[1], on)
+        chat, mid = msg["chat"]["id"], msg["message_id"]
+        if "Live alerts" in (msg.get("text") or ""):  # the /alerts screen → redraw it in place
+            text, rows = commands.alerts_screen()
+            body = {"chat_id": chat, "message_id": mid, "text": text, "parse_mode": "HTML",
+                    "reply_markup": {"inline_keyboard": rows}}  # fmt: skip
+            try:
+                _call("editMessageText", body)
+            except httpx.HTTPStatusError:
+                pass  # "message is not modified"
+        else:  # a live alert → drop just that button row
+            keyboard = (msg.get("reply_markup") or {}).get("inline_keyboard") or []
+            kept = [row for row in keyboard if not any(b.get("callback_data", "").startswith("wt:") for b in row)]
+            _call("editMessageReplyMarkup", {"chat_id": chat, "message_id": mid,
+                                             "reply_markup": {"inline_keyboard": kept}})  # fmt: skip
+        toast = "🔔 Alerts on" if on else "🔕 Alerts off (/alerts to turn back on)"
         _call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": toast})
         return
     # Joined-campaign live alert: [🔴 Record] / [Skip] ("lw:twitch:kaicenat" / "lx:…")

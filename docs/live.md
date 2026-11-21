@@ -44,10 +44,16 @@ Code: `services/live/kick_chat.py`. Tested 2026-11-21: 126 messages in 40 s from
   `SAMCLIPS_LIVE_DISCOVER_QUERY` by creators with an open campaign are sent to Telegram as an
   alert with a Record button (runs inside `samclips live run`).
 
-## Creators of campaigns you joined (runs in the worker)
+## Live alerts: creators you care about (runs in the worker)
 
-Every `SAMCLIPS_CAMPAIGN_WATCH_SEC` seconds (default 120, 0 = off), the worker checks whether a
-creator of a campaign you **joined** (and that is still running) is live on Twitch, Kick or YouTube.
+Every `SAMCLIPS_CAMPAIGN_WATCH_SEC` seconds (default 120, 0 = off), the worker checks whether one of
+these creators is live on Twitch, Kick or YouTube:
+
+- creators of a campaign you **joined** (still running)
+- creators you **clipped before** (a pasted video or a recording), even without a campaign
+
+Each has an on/off switch, on by default: Telegram `/alerts`, the creator's page on the dashboard
+(**Live alerts on/off**), or **🔕 No more alerts** under an alert.
 
 ```
 Kai Cenat goes live → Telegram "🔴 Kai Cenat is live on Twitch"  [🔴 Record] [Skip]

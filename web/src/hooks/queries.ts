@@ -84,6 +84,17 @@ export function useSettingChange() {
 export const useCreators = () => useQuery({ queryKey: ['creators'], queryFn: api.creators, refetchInterval: SLOW })
 export const useCreator = (slug: string) =>
   useQuery({ queryKey: ['creator', slug], queryFn: () => api.creator(slug), refetchInterval: LIVE })
+/** Live alerts on/off for one creator (refreshes the creator + list) */
+export function useCreatorAlerts(slug: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (on: boolean) => api.setCreatorAlerts(slug, on),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['creator', slug] })
+      qc.invalidateQueries({ queryKey: ['creators'] })
+    },
+  })
+}
 export const useCreatorSources = (slug: string) =>
   useQuery({ queryKey: ['creator-sources', slug], queryFn: () => api.creatorSources(slug), refetchInterval: SLOW })
 export function useScanCampaigns() {

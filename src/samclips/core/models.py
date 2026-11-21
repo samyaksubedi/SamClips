@@ -268,6 +268,8 @@ class Creator(Base):
     avatar_source: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Their stream channel URLs (Twitch / Kick / YouTube), found by live/campaign_watch.py; editable
     stream_channels: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # Live alerts for this creator ("is live → Record?"): empty = on (default), False = switched off
+    live_alerts: Mapped[bool | None] = mapped_column(nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 

@@ -12,6 +12,8 @@ notify/commands.py — the Telegram mini dashboard: type a command to the bot, g
     /pause      stop taking jobs, posting, scanning and new recordings
     /resume     start again
     /settings   change settings with buttons (notify/settings_bot.py)
+    /alerts     live alerts per creator (on / off buttons): joined campaigns + creators you clipped
+    /clip <link> [n]  clip a video (any link the dashboard takes); sending just a link works too
     /help       this list
 
 Replies use the same layout as every other alert (notify/messages.py). Only the configured chat
@@ -23,6 +25,7 @@ without Telegram. /campaigns, /creators and /live answer with a picture board (n
 
 import html
 import logging
+import re
 import shutil
 from collections.abc import Callable
 from datetime import datetime
@@ -72,6 +75,8 @@ MENU = [
     ("summary", "Today's summary"),
     ("pause", "Pause everything"),
     ("resume", "Resume"),
+    ("alerts", "Live alerts per creator"),
+    ("clip", "Clip a video link"),
     ("settings", "Change settings"),
     ("help", "All commands"),
 ]
@@ -100,9 +105,10 @@ def _views(n: int | None) -> str:
 HELP_GROUPS = [
     ("📊 Check in", [("status", "🩺", "is everything running?"), ("summary", "📊", "today in numbers"),
                     ("earnings", "💰", "money so far")]),
-    ("🎬 Clips & posts", [("review", "📥", "clips waiting for you"), ("posts", "📤", "scheduled + latest posts")]),
+    ("🎬 Clips & posts", [("clip", "✂️", "send a video link → clips"), ("review", "📥", "clips waiting for you"),
+                         ("posts", "📤", "scheduled + latest posts")]),
     ("🎯 Find work", [("campaigns", "🎯", "best campaigns right now"), ("creators", "👤", "who we clip"),
-                     ("live", "🔴", "streamers live / recording")]),
+                     ("live", "🔴", "streamers live / recording"), ("alerts", "🔔", "live alerts on/off")]),
     ("⚙️ Control", [("pause", "⏸", "stop everything new"), ("resume", "▶️", "start again"),
                     ("settings", "⚙️", "change settings")]),
 ]  # fmt: skip
@@ -477,6 +483,110 @@ def cmd_resume() -> Reply:
     return build("▶️", "Resumed" if was else "Wasn't paused", facts=[("⚙️", "Everything runs again")]), None
 
 
+# ---------------------------------------------------------------- /alerts
+
+
+def alerts_screen() -> tuple[str, list]:
+    """
+    /alerts: who you get "is live → Record?" alerts for, one tap button per creator (🔔 on / 🔕 off).
+    Also used to redraw the same message after a tap ("wt:<slug>:<1|0>").
+    """
+    from samclips.services.live import campaign_watch
+
+    every = get_settings().campaign_watch_sec
+    rows = campaign_watch.candidates()[:20]
+    head = "🔔 <b>Live alerts</b>"
+    if every <= 0:
+        head += " · <b>all off</b> (tap ⏱ below to turn on)"
+    else:
+        head += f" · checked every {every // 60} min" if every >= 60 else f" · checked every {every}s"
+    if not rows:
+        body = (
+            "Nobody yet. Creators appear here when you <b>join a campaign</b> or <b>clip one of their "
+            "videos</b>: then you get a Telegram with 🔴 Record when they go live."
+        )
+    else:
+        body = "\n".join(
+            f"{'🔔' if r['on'] else '🔕'} <b>{esc(r['name'])}</b> · <i>{esc(_short_reason(r['reason']))}</i>"
+            for r in rows
+        )
+        body += "\n\n<i>Tap a name to switch it. 🔴 Record clips that stream only; the next one asks again.</i>"
+    # Two creators per row; the button shows the CURRENT state, a tap flips it
+    buttons = [
+        [
+            {
+                "text": f"{'🔔' if r['on'] else '🔕'} {r['name']}"[:40],
+                "callback_data": f"wt:{r['slug']}:{0 if r['on'] else 1}"[:64],
+            }
+            for r in rows[i : i + 2]
+        ]
+        for i in range(0, len(rows), 2)
+    ]
+    buttons.append([{"text": "⏱ How often / all off", "callback_data": "st:i:campaign_watch_sec"}])
+    return f"{head}\n\n{body}", buttons
+
+
+def _short_reason(reason: str) -> str:
+    """'You clipped them before' → 'clipped before'; a campaign title → 'campaign: <title>'."""
+    from samclips.services.live.campaign_watch import CLIPPED_BEFORE
+
+    return "clipped before" if reason == CLIPPED_BEFORE else f"campaign: {reason[:40]}"
+
+
+def cmd_alerts() -> Reply:
+    """Live alerts per creator, with on/off buttons."""
+    text, buttons = alerts_screen()
+    return Reply(text, buttons)
+
+
+# ---------------------------------------------------------------- /clip <link>
+
+_URL = re.compile(r"(https?://\S+)", re.I)
+
+
+def clip_link(text: str) -> Reply:
+    """
+    "/clip https://youtu.be/abc 5" or just a pasted link → queued like the dashboard's Make clips.
+    The creator is found after the download (the uploader's channel); clips arrive here for review.
+    """
+    from samclips.services.pipeline import queue_source
+
+    m = _URL.search(text or "")
+    if not m:
+        return Reply(
+            build(
+                "✂️",
+                "Send me a video link",
+                facts=[("🔗", "e.g. /clip https://youtu.be/abc 5")],
+                note="Any link the dashboard takes: YouTube, Twitch / Kick VODs, Drive, a video file. "
+                "The number (how many clips) is optional.",
+            )
+        )
+    url = m.group(1).rstrip(").,>")
+    after = text[m.end() :].split()
+    # Optional clip count right after the link (1–50)
+    count = int(after[0]) if after and after[0].isdigit() and 0 < int(after[0]) <= 50 else None
+    source_id, _job_id = queue_source(url, count, {})
+    worker = "" if control.alive("worker") else " ⚠️ The worker isn't running: start <code>samclips worker</code>."
+    return Reply(
+        build(
+            "✂️",
+            f"Clipping video #{source_id}",
+            headline=url[:120],
+            facts=[
+                ("🎯", f"{count} clips" if count else "How many: automatic (by length)"),
+                ("👤", "Creator: found from the channel after download"),
+            ],
+            note=f"Previews arrive here for review when they're ready.{worker}",
+        )
+    )
+
+
+def cmd_clip() -> Reply:
+    """Bare /clip (no link) → how to use it."""
+    return clip_link("")
+
+
 COMMANDS: dict[str, Callable[[], Reply]] = {
     "start": cmd_help,
     "help": cmd_help,
@@ -491,6 +601,8 @@ COMMANDS: dict[str, Callable[[], Reply]] = {
     "pause": cmd_pause,
     "resume": cmd_resume,
     "settings": cmd_settings,
+    "alerts": cmd_alerts,
+    "clip": cmd_clip,
 }
 
 
@@ -504,8 +616,15 @@ def parse(text: str) -> str | None:
 
 
 def answer(text: str) -> Reply:
-    """The reply to one message (unknown commands get the help list)."""
+    """The reply to one message (unknown commands get the help list; a link → clip it)."""
     name = parse(text)
+    # "/clip <link>" or a message containing a video link → clip it
+    if name == "clip" or (name is None and _URL.search(text or "")):
+        try:
+            return clip_link(text)
+        except Exception as exc:
+            log.exception("Clip from Telegram failed")
+            return Reply(build("⚠️", "Couldn't queue that link", facts=[("💬", str(exc)[:200])]))
     func_ = COMMANDS.get(name or "")
     if func_ is None:
         help_ = cmd_help()

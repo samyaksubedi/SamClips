@@ -25,6 +25,8 @@ Type a command to the bot (or tap it in the `/` menu):
 
 | Command | Answer |
 |---|---|
+| **send a link** or `/clip <link> [n]` | clips that video, exactly like the dashboard's Make clips (creator found from the channel) |
+| `/alerts` | live alerts per creator: tap 🔔 / 🔕 to switch one; ⏱ sets how often (or all off) |
 | `/status` | worker + live watcher running?, queue, clips to review, scheduled posts, disk, RAM, paused? |
 | `/review` | sends the next 5 clips waiting for review as previews |
 | `/posts` | next scheduled posts + latest posted ones with views and links |

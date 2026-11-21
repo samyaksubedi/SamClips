@@ -127,7 +127,7 @@ def test_one_alert_per_stream_then_again_next_stream(temp_db, monkeypatch) -> No
     with db.session_scope() as s:
         s.query(Creator).one().stream_channels = ["https://www.twitch.tv/kaicenat"]
     alerts = []
-    monkeypatch.setattr(campaign_watch, "_alert", lambda ch, name, title, camp: alerts.append(ch.url) or True)
+    monkeypatch.setattr(campaign_watch, "_alert", lambda ch, *rest: alerts.append(ch.url) or True)
     live = {"on": True}
     info = LiveInfo(title="GTA 6 day 1", stream_urls=["u"], webpage_url="w", video_id="1")
     monkeypatch.setattr("samclips.services.live.platforms.check_live", lambda ch, h=1080: info if live["on"] else None)
@@ -185,3 +185,55 @@ def test_skip_marks_the_stream(temp_db) -> None:  # noqa: ANN001
 def test_gemini_ask_is_on_by_default(monkeypatch) -> None:  # noqa: ANN001
     monkeypatch.delenv("SAMCLIPS_GEMINI_ASK", raising=False)
     assert config.Settings(_env_file=None).gemini_ask is True
+
+
+# ---------------------------------------------------------------- creators you clipped + switches
+
+
+def test_clipped_creator_is_watched_and_can_be_switched_off(temp_db) -> None:  # noqa: ANN001
+    """Speed has no campaign, but we clipped his video → alerts on by default; off → not watched."""
+    pipeline.create_source("https://www.youtube.com/watch?v=s", 1, {"creator": "IShowSpeed"})
+    rows = campaign_watch.candidates()
+    assert [(r["slug"], r["reason"], r["on"]) for r in rows] == [("ishowspeed", campaign_watch.CLIPPED_BEFORE, True)]
+    assert campaign_watch.set_alerts("ishowspeed", False)
+    assert campaign_watch.watched() == []
+    assert campaign_watch.candidates()[0]["on"] is False  # still listed in /alerts, just off
+    assert not campaign_watch.set_alerts("nobody", True)
+
+
+def test_joined_campaign_creators_come_first(temp_db) -> None:  # noqa: ANN001
+    pipeline.create_source("https://www.youtube.com/watch?v=s", 1, {"creator": "IShowSpeed"})
+    creators.ensure("Kai Cenat")
+    _joined_campaign("kai-cenat")
+    assert [r["slug"] for r in campaign_watch.candidates()] == ["kai-cenat", "ishowspeed"]
+
+
+def test_alerts_screen_buttons_flip_the_state(temp_db) -> None:  # noqa: ANN001
+    from samclips.services.notify import commands
+
+    pipeline.create_source("https://www.youtube.com/watch?v=s", 1, {"creator": "IShowSpeed"})
+    text, buttons = commands.alerts_screen()
+    assert "Live alerts" in text and "IShowSpeed" in text
+    assert buttons[0][0]["callback_data"] == "wt:ishowspeed:0"  # on now → a tap turns it off
+    campaign_watch.set_alerts("ishowspeed", False)
+    assert commands.alerts_screen()[1][0][0]["callback_data"] == "wt:ishowspeed:1"
+    assert buttons[-1][0]["callback_data"] == "st:i:campaign_watch_sec"
+
+
+# ---------------------------------------------------------------- clip a link from Telegram
+
+
+def test_link_message_is_clipped(monkeypatch) -> None:  # noqa: ANN001
+    """A pasted link (or /clip <link> 5) queues the video; plain chat doesn't."""
+    from samclips.services.notify import commands
+
+    queued = []
+    monkeypatch.setattr(
+        "samclips.services.pipeline.queue_source", lambda url, n, opts: queued.append((url, n)) or (7, 1)
+    )
+    monkeypatch.setattr("samclips.core.control.alive", lambda name: True)
+    reply = commands.answer("check this https://youtu.be/abc123")
+    assert "Clipping video #7" in reply.text
+    commands.answer("/clip https://www.youtube.com/watch?v=xyz 5")
+    assert queued == [("https://youtu.be/abc123", None), ("https://www.youtube.com/watch?v=xyz", 5)]
+    assert "Send me a video link" in commands.answer("/clip").text

@@ -1,7 +1,9 @@
 """
-live/campaign_watch.py — "a creator from a campaign I JOINED just went live" → Telegram [🔴 Record] [Skip].
+live/campaign_watch.py — "a creator I care about just went live" → Telegram [🔴 Record] [Skip].
 
-    watched()          creators of joined campaigns that are still running (never random ones)
+    candidates()       creators of JOINED, still-running campaigns + creators you clipped before,
+                       each with an on/off switch (Creator.live_alerts; on by default) — never random ones
+    watched()          the ones switched on
     channels_for(slug) their stream channels on Twitch / Kick / YouTube (found once, saved on the creator)
     check_once()       is any of them live? → one alert per stream (not one every check)
     record(...)        the Record button: the channel goes on the watchlist for THIS stream only
@@ -33,7 +35,7 @@ from sqlalchemy import select
 from samclips import paths
 from samclips.config import ENV_FILE, get_settings
 from samclips.core.db import session_scope
-from samclips.core.models import Campaign, Creator, LiveChannel
+from samclips.core.models import Campaign, Creator, LiveChannel, Source
 from samclips.services.live.platforms import Channel, parse_channel
 
 log = logging.getLogger(__name__)
@@ -52,10 +54,20 @@ _NOT_CHANNELS = {"videos", "directory", "settings", "search", "categories", "p",
 # ---------------------------------------------------------------- who is watched
 
 
-def watched() -> list[tuple[str, str, str]]:
-    """(slug, name, best campaign title) of creators whose campaign we joined and that is still running."""
+CLIPPED_BEFORE = "You clipped them before"
+
+
+def candidates() -> list[dict]:
+    """
+    Every creator live alerts can be about, with their on/off switch (Telegram /alerts, dashboard):
+        * creators of campaigns you JOINED that are still running   → reason = the campaign title
+        * creators you clipped before (a pasted video, a recording)  → reason = CLIPPED_BEFORE
+    Each: {slug, name, reason, on}. `on` is Creator.live_alerts (empty = on by default).
+    Joined campaigns come first (best score first), then clipped creators by name.
+    """
     with session_scope() as s:
-        rows = s.scalars(
+        reason: dict[str, str] = {}
+        for c in s.scalars(
             select(Campaign)
             .where(
                 Campaign.joined_at.is_not(None),
@@ -63,12 +75,36 @@ def watched() -> list[tuple[str, str, str]]:
                 Campaign.status.not_in(("gone", "ended")),  # still running
             )
             .order_by(Campaign.score.desc())
-        ).all()
-        best: dict[str, str] = {}
-        for c in rows:
-            best.setdefault(c.creator_slug, c.title)  # the highest-scoring joined campaign per creator
-        names = {c.slug: c.name for c in s.scalars(select(Creator).where(Creator.slug.in_(best))).all()}
-    return [(slug, names.get(slug, slug), title) for slug, title in best.items()]
+        ).all():
+            reason.setdefault(c.creator_slug, c.title)  # the highest-scoring joined campaign per creator
+        clipped = sorted(set(s.scalars(select(Source.creator_slug).where(Source.creator_slug.is_not(None))).all()))
+        for slug in clipped:
+            reason.setdefault(slug, CLIPPED_BEFORE)
+        rows = {c.slug: c for c in s.scalars(select(Creator).where(Creator.slug.in_(reason))).all()}
+        out = [
+            {"slug": slug, "name": rows[slug].name, "reason": why, "on": rows[slug].live_alerts is not False}
+            for slug, why in reason.items()
+            if slug in rows
+        ]
+    # Campaign ones first (dict order already has them first), clipped ones sorted by name after
+    camp = [r for r in out if r["reason"] != CLIPPED_BEFORE]
+    rest = sorted((r for r in out if r["reason"] == CLIPPED_BEFORE), key=lambda r: r["name"].lower())
+    return camp + rest
+
+
+def watched() -> list[tuple[str, str, str]]:
+    """(slug, name, reason) of the creators whose alerts are ON."""
+    return [(r["slug"], r["name"], r["reason"]) for r in candidates() if r["on"]]
+
+
+def set_alerts(slug: str, on: bool) -> bool:
+    """Switch one creator's live alerts on/off. False if there's no such creator."""
+    with session_scope() as s:
+        row = s.scalar(select(Creator).where(Creator.slug == slug))
+        if row is None:
+            return False
+        row.live_alerts = on
+    return True
 
 
 # ---------------------------------------------------------------- their channels
@@ -191,7 +227,7 @@ def check_once() -> int:
                 continue  # already alerted (or skipped) for this stream
             state[ch.url] = {"slug": slug, "title": live.title, "skipped": False}
             _save(state)
-            if _alert(ch, name, live.title, campaign):
+            if _alert(ch, name, live.title, campaign, slug):
                 sent += 1
     # Offline again → forget it, so the next stream is a new alert
     for url in [u for u in state if u not in live_now]:
@@ -200,7 +236,7 @@ def check_once() -> int:
     return sent
 
 
-def _alert(ch: Channel, name: str, title: str, campaign: str) -> bool:
+def _alert(ch: Channel, name: str, title: str, campaign: str, slug: str = "") -> bool:
     """The Telegram message with [🔴 Record] [Skip]."""
     from samclips.services.notify import messages
     from samclips.services.notify.telegram import notify
@@ -209,7 +245,13 @@ def _alert(ch: Channel, name: str, title: str, campaign: str) -> bool:
         "🔴",
         f"{name} is live on {PLATFORM_NAMES.get(ch.platform, ch.platform)}",
         headline=(title or "")[:120],
-        facts=[("🎯", f"Your campaign: {campaign}"), ("🔗", ch.url)],
+        facts=[
+            (
+                "🎯" if campaign != CLIPPED_BEFORE else "🎬",
+                f"Your campaign: {campaign}" if campaign != CLIPPED_BEFORE else campaign,
+            ),
+            ("🔗", ch.url),
+        ],
         note="Record = record this stream, clip the best moments, send them for review.",
     )
     data = f"{ch.platform}:{ch.handle}"
@@ -217,6 +259,8 @@ def _alert(ch: Channel, name: str, title: str, campaign: str) -> bool:
         {"text": "🔴 Record", "callback_data": f"lw:{data}"[:64]},
         {"text": "Skip", "callback_data": f"lx:{data}"[:64]},
     ]]  # fmt: skip
+    if slug:  # stop hearing about this creator at all (turn back on in /alerts)
+        buttons.append([{"text": f"🔕 No more alerts for {name}"[:40], "callback_data": f"wt:{slug}:0"[:64]}])
     return notify(text, buttons=buttons)
 
 
