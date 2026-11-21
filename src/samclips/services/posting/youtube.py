@@ -3,13 +3,14 @@ posting/youtube.py — upload a clip as a YouTube Short (PLAN 6d).
 
     url = upload(channel_slug, video, title, description, tags, dry_run=True)
 
-1. Official YouTube Data API (videos.insert) — preferred: no browser, same reach as the app.
-   Needs a one-time connect: `samclips youtube connect <channel>` (Google sign-in + consent).
-2. FALLBACK: YouTube Studio in the channel's bot browser — when the API isn't connected, the daily
-   upload quota is used up, or the API errors.
+How (setting `youtube_upload_via`, Settings → Posting):
+    browser (default)  YouTube Studio in the channel's bot browser — fills everything in like a person;
+                       a dry run stops before Publish with a SCREENSHOT (like Instagram / TikTok)
+    api                official YouTube Data API (videos.insert); needs `samclips youtube connect
+                       <channel>` once. If the API fails or its daily quota is used up → Studio browser.
 
 A vertical video ≤ 3 min becomes a Short automatically; "#Shorts" in the title/description helps.
-dry_run: the API path doesn't upload; the Studio path fills everything and stops before Publish.
+(Reading view counts for the tracker still uses the API when it's connected — that's separate.)
 """
 
 import json
@@ -42,8 +43,12 @@ STUDIO = {
 
 
 def upload(channel: str, video: Path, title: str, description: str, tags: list[str], *, dry_run: bool = True) -> str:
-    """Upload a Short (API first, Studio browser as fallback). Returns the video URL."""
+    """Upload a Short: YouTube Studio in the browser (default), or the API when switched on. Returns the URL."""
+    from samclips.config import get_settings
+
     title = _short_title(title)
+    if get_settings().youtube_upload_via != "api":
+        return _studio_upload(channel, video, title, description, dry_run=dry_run)
     try:
         return _api_upload(channel, video, title, description, tags, dry_run=dry_run)
     except DryRun:

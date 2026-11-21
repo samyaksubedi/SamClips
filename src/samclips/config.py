@@ -87,6 +87,9 @@ class Settings(BaseSettings):
     # with an open campaign that we don't record yet (0 = off)
     # Creators of campaigns you JOINED: "is it live?" every N seconds → Telegram [Record] (0 = off)
     campaign_watch_sec: int = 120
+    # YouTube uploads: "browser" = YouTube Studio in the channel bot browser (default, dry run = screenshot)
+    # · "api" = official YouTube Data API (needs `samclips youtube connect`; Studio if the API fails)
+    youtube_upload_via: str = "browser"
     live_discover_min: int = 30
     live_discover_query: str = "gta 6"
     # Official developer apps (live/official_api.py) — "is live?" via the platform's own API.

@@ -61,6 +61,9 @@ GROUPS: tuple[Group, ...] = (
         Item("posting_dry_run", "Dry run", "Fill everything in, stop before Share/Publish and send a screenshot. "
              "Turn OFF to really post.", "bool", danger_on=False,
              danger_text="Turn real posting ON? Approved clips will be published on your accounts."),
+        Item("youtube_upload_via", "YouTube uploads via", "Browser = YouTube Studio like a person (dry run shows a "
+             "screenshot). API = official upload (needs `samclips youtube connect`).", "choice",
+             options=("browser", "api"), labels=("Browser (YouTube Studio)", "Official API")),
         Item("heal_per_day", "Self-repairs per day", "How many times a day Claude may repair a script after a "
              "site changed its buttons.", "int", presets=(0, 3, 6, 10), min=0, max=30),
     )),
