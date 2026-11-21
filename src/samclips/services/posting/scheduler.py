@@ -202,13 +202,28 @@ def _campaign_daily_limit(s, campaign_id: int | None) -> int | None:  # noqa: AN
 
 
 def _allowed_platforms(s, campaign_id: int | None) -> set[str]:  # noqa: ANN001
-    """Platforms the campaign allows, in our names (empty set = no restriction / no campaign)."""
+    """
+    Platforms the campaign allows, in our names (empty set = no restriction / no campaign).
+    The site's own platform list (Campaign.platforms, e.g. Content Rewards' data) wins over the
+    rules text: a campaign can link a generic rules doc ("TikTok, Reels, Shorts or X") while the
+    campaign itself only takes X posts. Both known → only the platforms in both.
+    A campaign none of our platforms fits → {"none"}, so no account matches.
+    """
     if not campaign_id:
         return set()
     c = s.get(Campaign, int(campaign_id))
-    names = " ".join((c.brief or {}).get("platforms") or []).lower() if c else ""
-    if not names:
+    if c is None:
         return set()
+    from_rules = platform_names(" ".join((c.brief or {}).get("platforms") or []))
+    from_site = platform_names(" ".join(c.platforms or []))
+    if from_site and from_rules:
+        return (from_site & from_rules) or from_site  # rules text disagreeing → trust the site
+    return from_site or from_rules
+
+
+def platform_names(text: str) -> set[str]:
+    """Platform words ("YouTube Shorts, Instagram Reels, TikTok, X") → our names."""
+    names = text.lower()
     out = set()
     if "tiktok" in names:
         out.add("tiktok")
@@ -218,7 +233,19 @@ def _allowed_platforms(s, campaign_id: int | None) -> set[str]:  # noqa: ANN001
         out.add("instagram")
     if re.search(r"\bx\b|twitter", names):
         out.add("x")
+    if "facebook" in names:
+        out.add("facebook")
     return out
+
+
+OUR_PLATFORMS = {"youtube", "instagram", "tiktok"}  # what SamClips can post to
+
+
+def usable_campaign(campaign_id: int) -> bool:
+    """Can we post this campaign's clips anywhere? (False for e.g. an X-only campaign)"""
+    with session_scope() as s:
+        allowed = _allowed_platforms(s, campaign_id)
+    return not allowed or bool(allowed & OUR_PLATFORMS)
 
 
 def _post_text(m: Moment) -> str:

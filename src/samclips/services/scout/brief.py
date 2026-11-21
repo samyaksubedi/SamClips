@@ -177,6 +177,7 @@ def read_brief(campaign_id: int, notify_user: bool = True) -> dict:
         if c is None or not c.url:
             raise ValueError(f"Campaign {campaign_id} not found / has no page")
         url, site, title, organizer = c.url, c.site, c.title, c.organizer
+        site_platforms = list(c.platforms or [])  # the site's own list — wins over the rules text
         amount = c.pool_usd or c.budget_usd  # helps pick the right Reach page (scout/reach.py)
     page_text = _page_text(url)
     # Reach Clipping campaigns: their own page has the full rules (MVR, audience, hashtags) → add it,
@@ -194,6 +195,16 @@ def read_brief(campaign_id: int, notify_user: bool = True) -> dict:
     # What the site hides until you join ("Join to unlock 2 rules and 4 files") → shown in the message,
     # and the brief is read again after joining (join() below)
     brief.update(hidden_until_join(page_text))
+    # The campaign takes none of our platforms (e.g. X only, while its rules doc lists more) → blocker
+    from samclips.services.posting.scheduler import OUR_PLATFORMS, platform_names
+
+    takes = platform_names(" ".join(site_platforms))
+    if takes and not takes & OUR_PLATFORMS:
+        brief.setdefault("blockers", []).insert(0, {
+            "rule": f"Only accepts posts on {', '.join(site_platforms)}",
+            "why": "SamClips posts to YouTube, Instagram and TikTok only",
+            "you_can": "skip this campaign, or post on that platform by hand",
+        })  # fmt: skip
     with session_scope() as s:
         c = s.get(Campaign, campaign_id)
         c.brief, c.brief_at = brief, datetime.now(UTC)

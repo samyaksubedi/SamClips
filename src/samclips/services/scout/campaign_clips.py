@@ -37,6 +37,12 @@ def start(campaign_id: int, videos: int = 2, clips_per_video: int | None = None)
             raise ValueError(f"Read the campaign's rules first (`samclips scout rules {campaign_id}`)")
         brief, creator, niche = c.brief, c.creator_slug, "gta" if "gta" in (c.title or "").lower() else None
         name = _creator_name(s, creator) or c.creator
+        platforms = ", ".join(c.platforms or [])
+    # A campaign that takes none of our platforms (e.g. X only) → clips could never be submitted
+    from samclips.services.posting.scheduler import usable_campaign
+
+    if not usable_campaign(campaign_id):
+        raise ValueError(f"This campaign only accepts {platforms} — SamClips posts to YouTube, Instagram, TikTok")
     urls = footage_urls(brief.get("source_videos") or [], videos)
     if not urls:
         raise ValueError("No footage links found in the campaign's rules")
@@ -145,11 +151,16 @@ def creator_name_for(options: dict) -> str | None:
 
 
 def campaign_for_creator(slug: str | None) -> int | None:
-    """The joined, still-running campaign of a creator (best score first) — for live recordings."""
+    """
+    The joined, still-running campaign of a creator (best score first) — for live recordings.
+    Campaigns we can't post anywhere (e.g. X only) are skipped: a recording for them would be wasted.
+    """
+    from samclips.services.posting.scheduler import usable_campaign
+
     if not slug:
         return None
     with session_scope() as s:
-        return s.scalar(
+        ids = s.scalars(
             select(Campaign.id)
             .where(
                 Campaign.creator_slug == slug,
@@ -157,8 +168,8 @@ def campaign_for_creator(slug: str | None) -> int | None:
                 Campaign.status.not_in(("gone", "ended")),
             )
             .order_by(Campaign.score.desc())
-            .limit(1)
-        )
+        ).all()
+    return next((cid for cid in ids if usable_campaign(cid)), None)
 
 
 def rules_block(brief: dict) -> str:

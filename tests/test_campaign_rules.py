@@ -79,3 +79,12 @@ def test_submit_deadline_lateness() -> None:
     assert submitter._minutes_late(now - timedelta(minutes=10), 30) == 0
     assert submitter._minutes_late(now - timedelta(minutes=45), 30) in (14, 15)
     assert submitter._minutes_late(None, 30) == 0
+
+
+def test_site_platform_list_wins_over_the_rules_text() -> None:
+    from samclips.services.posting.scheduler import OUR_PLATFORMS, platform_names
+
+    rules = platform_names("YouTube Shorts Instagram Reels TikTok")
+    site = platform_names("X")
+    assert site == {"x"} and not site & OUR_PLATFORMS  # X-only → unusable for us
+    assert rules == {"youtube", "instagram", "tiktok"}

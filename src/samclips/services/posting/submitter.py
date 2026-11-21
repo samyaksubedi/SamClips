@@ -11,8 +11,9 @@ a clip that was made for a campaign:
 If the site can't be automated (not joined, account not connected, page changed), the user gets a
 Telegram message with the post link + campaign link to submit by hand inside the time limit.
 
-Status of the site-specific form: Content Rewards' Submit form only shows on JOINED campaigns —
-the selectors below are a best guess until the first joined campaign is inspected (then refined).
+Content Rewards' Submit form was inspected on joined campaigns (2026-11-22; two layouts) and the
+whole flow passes `dry_run(campaign_id)` (fills the form, ticks the box, cancels — nothing sent).
+The first REAL submit is the final proof: the dialog closing = accepted.
 """
 
 import logging
@@ -107,19 +108,25 @@ def submit(submission_id: int) -> bool:
     return True
 
 
-# Content Rewards' Submit form (best guess until a joined campaign is inspected — see top).
+# Content Rewards' Submit form — inspected on a joined campaign (2026-11-22):
+#   campaign page: orange "Submit clip" button (a hidden mobile copy exists too → :visible)
+#   dialog "Submit clip link": url input · 3 live checks (linked account / not submitted before /
+#   posted < 30 min) · REQUIRED "I've read the requirements…" checkbox · Cancel · "Submit clip"
+#   (disabled until the link passes the checks and the box is ticked)
 # Missing elements are repaired by browser/healing.py (Claude + screenshot) and confirmed on success.
 SELECTORS = {
-    "submit": ["button:has-text('Submit')", "[role='button']:has-text('Submit')", "a:has-text('Submit')"],
-    "link_box": ["input[type='url']", "input[placeholder*='link' i]", "input[placeholder*='url' i]"],
-    "confirm": [
-        "[role='dialog'] button:has-text('Submit')",
-        "[role='dialog'] button:has-text('Confirm')",
-        "button:has-text('Confirm')",
-        "button:has-text('Send')",
+    "submit": ["button:has-text('Submit clip'):visible", "[role='button']:has-text('Submit clip'):visible"],
+    "link_box": ["[role='dialog'] input[type='url']", "[role='dialog'] input[placeholder*='http' i]"],
+    # The real checkbox is covered by a styled box → click its label (like a person does)
+    "agree": [
+        "[role='dialog'] label:has(input[type='checkbox'])",
+        "[role='dialog'] label:has-text('read the requirements')",
     ],
+    "confirm": ["[role='dialog'] button:has-text('Submit clip')", "[role='dialog'] button:has-text('Submit')"],
+    "cancel": ["[role='dialog'] button:has-text('Cancel')"],
 }
 SCRIPT = "contentrewards_submit"
+ENABLE_WAIT_SEC = 25  # the 3 link checks run on the site after pasting — give them time
 
 
 def _need(page, key: str, wait_ms: int, what: str):  # noqa: ANN001, ANN202
@@ -135,26 +142,78 @@ def _need(page, key: str, wait_ms: int, what: str):  # noqa: ANN001, ANN202
     return loc
 
 
-def _contentrewards(campaign_url: str, link: str) -> None:
-    """Content Rewards: campaign page → Submit → paste the post link → confirm (best guess, see top)."""
+def _contentrewards(campaign_url: str, link: str | None, *, dry_run: bool = False) -> None:
+    """
+    Content Rewards: campaign page → "Submit clip" → paste the post link → tick "I've read the
+    requirements" → wait until the site's link checks pass (button enabled) → "Submit clip" →
+    the dialog closes = accepted. Still open → the site refused it (its text goes in the error).
+
+    dry_run: open the form, tick the box, then Cancel — checks every step except sending.
+    """
     from samclips.services.browser import healing
 
     with open_browser("hub") as ctx:
         page = ctx.pages[0]
         page.goto(campaign_url, wait_until="domcontentloaded", timeout=60_000)
         pause(4, 6)
-        human_click(_need(page, "submit", 10_000, "Submit button"))
+        human_click(_need(page, "submit", 10_000, "Submit clip button"))
         pause(1.5, 3)
-        human_type(_need(page, "link_box", 10_000, "link box in the Submit form"), link)
-        pause(1, 2)
-        human_click(_need(page, "confirm", 10_000, "confirm button of the Submit form"))
-        pause(4, 6)
-        body = page.inner_text("body").lower()
-        if any(w in body for w in ("error", "not connected", "invalid", "already submitted")):
+        box = _need(page, "link_box", 10_000, "link box in the Submit form")
+        if link:
+            human_type(box, link)
+            pause(1, 2)
+        agree = _need(page, "agree", 10_000, "'I've read the requirements' checkbox")
+        tick = page.locator("[role='dialog'] input[type='checkbox']").first
+        if not (tick.count() and tick.is_checked()):
+            human_click(agree)
+        pause(0.5, 1)
+        if tick.count() and not tick.is_checked():
+            shot = _screenshot(page, "submit_not_ticked")
+            raise PostError(f"couldn't tick 'I've read the requirements' — screenshot: {shot}")
+        confirm = _need(page, "confirm", 10_000, "Submit clip button of the form")
+        dialog = page.locator("[role='dialog']").last
+        if dry_run:
+            # Everything found → close the form without sending anything
+            shot = _screenshot(page, "submit_dry_run")
+            # Two form layouts exist: one with Cancel, one without (closed by Escape)
+            cancel = page.locator(SELECTORS["cancel"][0]).first
+            if cancel.count() and cancel.is_visible():
+                human_click(cancel)
+            else:
+                page.keyboard.press("Escape")
+            healing.confirm(SCRIPT)
+            log.info("Submit dry run passed — form filled up to the last click (screenshot: %s)", shot)
+            return
+        # --- Wait for the site's 3 checks on the link (linked account / new / < 30 min) ---
+        for _ in range(ENABLE_WAIT_SEC * 2):
+            if confirm.is_enabled():
+                break
+            page.wait_for_timeout(500)
+        else:
+            shot = _screenshot(page, "submit_checks_failed")
+            healing.discard_trials(SCRIPT)
+            detail = " ".join(dialog.inner_text().split())[:300] if dialog.count() else ""
+            raise PostError(f"the site's link checks didn't pass ({detail}) — screenshot: {shot}")
+        human_click(confirm)
+        # --- Accepted = the dialog closes; still there after 15 s = the site said no ---
+        try:
+            dialog.wait_for(state="hidden", timeout=15_000)
+        except Exception:  # noqa: BLE001 - Playwright TimeoutError
             shot = _screenshot(page, "submit_error")
             healing.discard_trials(SCRIPT)
-            raise PostError(f"the site showed an error after submitting — screenshot: {shot}")
+            detail = " ".join(dialog.inner_text().split())[:300] if dialog.count() else ""
+            raise PostError(f"the site didn't accept the submission ({detail}) — screenshot: {shot}") from None
         healing.confirm(SCRIPT)  # the whole form worked → repairs made on the way are proven
+
+
+def dry_run(campaign_id: int) -> None:
+    """Open a joined campaign's Submit form, tick the box, Cancel — proves the automation works."""
+    with session_scope() as s:
+        camp = s.get(Campaign, campaign_id)
+        if camp is None or camp.site != "contentrewards":
+            raise ValueError(f"Campaign {campaign_id} isn't a Content Rewards campaign")
+        url = camp.url
+    _contentrewards(url, None, dry_run=True)
 
 
 def _done(submission_id: int, status: str, error: str | None) -> None:
