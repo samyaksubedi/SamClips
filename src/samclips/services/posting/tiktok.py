@@ -156,17 +156,15 @@ def _discard(page) -> None:  # noqa: ANN001
 
 def _latest_video_url(page, handle: str, started: float) -> str:  # noqa: ANN001
     """
-    The video just posted: the newest one on the profile created after `started` (TikTok ids carry
-    their creation time, so an older / pinned video is never taken). The profile can take a minute
-    to list it → 3 looks; still missing → LinkPending (the publisher keeps looking, posting/links.py).
+    The video just posted: the newest one created after `started` (TikTok ids carry their creation
+    time, so an older / pinned video is never taken), found on TikTok Studio's post list (then the
+    profile) → 3 looks; still missing → LinkPending (the publisher keeps looking, posting/links.py).
     """
-    from samclips.services.posting.links import LinkPending, tiktok_newest
+    from samclips.services.posting.links import LinkPending, find_tiktok_on_page
 
     user = handle.lstrip("@")
-    for _ in range(3):
-        page.goto(f"https://www.tiktok.com/@{user}", wait_until="domcontentloaded", timeout=60_000)
-        pause(5, 8)
-        url = tiktok_newest(page, user, started)
+    for _ in range(3):  # TikTok Studio's post list (shows it at once), then the profile
+        url = find_tiktok_on_page(page, user, started)
         if url:
             return url
         pause(15, 20)

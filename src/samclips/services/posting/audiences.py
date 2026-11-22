@@ -32,6 +32,8 @@ PRESETS: dict[str, dict] = {
     "uk": {"label": "United Kingdom", "windows": [(UK, 7, 9), (UK, 12, 14), (UK, 18, 23)]},
     "au": {"label": "Australia", "windows": [(AU, 7, 9), (AU, 12, 14), (AU, 18, 22)]},
     "local": {"label": "My own hours (laptop time)", "windows": []},  # uses the channel's window_start/end
+    # Any time of day (fast pace: a post every 10–15 min, day and night — user's choice 2026-11-22)
+    "always": {"label": "Around the clock (no time window)", "windows": [("local", 0, 24)]},
 }
 DEFAULT = "tier1"
 

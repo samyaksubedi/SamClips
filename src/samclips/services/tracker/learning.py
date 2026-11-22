@@ -125,8 +125,12 @@ def insights() -> dict:
     """Numbers for the Stats page (see module docstring)."""
     with session_scope() as s:
         statuses = Counter(s.scalars(select(Clip.status)).all())
+        from samclips.services.pipeline import BULK_REJECT_REASON
+
         reasons = Counter(
-            r or "no reason given" for r in s.scalars(select(Clip.reject_reason).where(Clip.status == "rejected"))
+            r or "no reason given"
+            for r in s.scalars(select(Clip.reject_reason).where(Clip.status == "rejected"))
+            if r != BULK_REJECT_REASON  # a bulk clean-up isn't a real rejection
         )
     reviewed = statuses.get("approved", 0) + statuses.get("rejected", 0)
     posts = _posted()

@@ -23,10 +23,11 @@ from datetime import UTC, datetime
 from samclips.core.db import session_scope
 from samclips.core.jobs import job_handler
 from samclips.core.models import Campaign, Job, Post, Submission
-from samclips.services.browser.session import human_click, human_type, open_browser, pause
+from samclips.services.browser.session import open_browser, pause
 from samclips.services.notify import messages
 from samclips.services.notify.telegram import notify
 from samclips.services.posting.instagram import PostError, _screenshot
+from samclips.services.scout.brief import _click_at  # mouse click by position (inert page)
 from samclips.services.scout.sites import BY_KEY
 
 log = logging.getLogger(__name__)
@@ -160,16 +161,24 @@ def _contentrewards(campaign_url: str, link: str | None, *, dry_run: bool = Fals
         page = ctx.pages[0]
         page.goto(campaign_url, wait_until="domcontentloaded", timeout=60_000)
         pause(4, 6)
-        human_click(_need(page, "submit", 10_000, "Submit clip button"))
-        pause(1.5, 3)
+        # Open the form; a click while the page is still loading does nothing → up to 3 tries
+        submit = _need(page, "submit", 10_000, "Submit clip button")
+        for _ in range(3):
+            _click_at(page, submit)
+            try:
+                page.locator(SELECTORS["link_box"][0]).first.wait_for(state="visible", timeout=4_000)
+                break
+            except Exception:  # noqa: BLE001 - Playwright TimeoutError: the form didn't open yet
+                pause(1.5, 2.5)
         box = _need(page, "link_box", 10_000, "link box in the Submit form")
         if link:
-            human_type(box, link)
+            _click_at(page, box)  # (the site's hidden chat panel makes normal clicks wait forever)
+            page.keyboard.type(link, delay=35)
             pause(1, 2)
         agree = _need(page, "agree", 10_000, "'I've read the requirements' checkbox")
         tick = page.locator("[role='dialog'] input[type='checkbox']").first
         if not (tick.count() and tick.is_checked()):
-            human_click(agree)
+            _click_at(page, agree)
         pause(0.5, 1)
         if tick.count() and not tick.is_checked():
             shot = _screenshot(page, "submit_not_ticked")
@@ -182,7 +191,7 @@ def _contentrewards(campaign_url: str, link: str | None, *, dry_run: bool = Fals
             # Two form layouts exist: one with Cancel, one without (closed by Escape)
             cancel = page.locator(SELECTORS["cancel"][0]).first
             if cancel.count() and cancel.is_visible():
-                human_click(cancel)
+                _click_at(page, cancel)
             else:
                 page.keyboard.press("Escape")
             healing.confirm(SCRIPT)
@@ -198,7 +207,7 @@ def _contentrewards(campaign_url: str, link: str | None, *, dry_run: bool = Fals
             healing.discard_trials(SCRIPT)
             detail = " ".join(dialog.inner_text().split())[:300] if dialog.count() else ""
             raise PostError(f"the site's link checks didn't pass ({detail}) — screenshot: {shot}")
-        human_click(confirm)
+        _click_at(page, confirm)
         # --- Accepted = a "Clip submitted · … now part of the campaign · Done" screen, or the dialog
         # closing; anything else after 15 s = the site said no (its text goes in the error) ---
         for _ in range(30):
@@ -206,7 +215,7 @@ def _contentrewards(campaign_url: str, link: str | None, *, dry_run: bool = Fals
             if _ACCEPTED.search(text):
                 done = page.locator("[role=dialog]:visible").get_by_role("button", name=_DONE)
                 if done.count():
-                    human_click(done.last)  # close the success screen like a person would
+                    _click_at(page, done.last)  # close the success screen like a person would
                 break
             if not page.locator("[role=dialog]:visible").count():
                 break  # the dialog simply closed = accepted

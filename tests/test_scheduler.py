@@ -147,3 +147,36 @@ def test_tier1_windows_cover_uk_and_australia_evenings() -> None:
     assert audiences.in_window(uk_evening, w) and audiences.in_window(syd_evening, w)
     assert audiences.in_window(us_night, w)  # Sydney evening → still a Tier-1 slot
     assert not audiences.in_window(us_night, audiences.windows_for("us"))
+
+
+def test_fast_pace_posts_every_10_to_15_minutes(setup) -> None:  # noqa: ANN001
+    """Gap 10 min + random 0–5 → every gap between 10 and 15 min, around the clock, never all equal."""
+    from datetime import UTC, datetime
+
+    from samclips.core import db
+    from samclips.core.models import Account, Channel, Clip, Moment, Post, Source
+    from samclips.services.posting import scheduler
+
+    now = datetime(2026, 11, 22, 3, 0, tzinfo=UTC)
+    with db.session_scope() as s:
+        src = Source(url="u", kind="local")
+        s.add(src)
+        s.flush()
+        m = Moment(source_id=src.id, start_sec=0, end_sec=30, hook="h", score=50)
+        s.add(m)
+        s.flush()
+        clip = Clip(moment_id=m.id, status="approved", file_path="x.mp4")
+        s.add(clip)
+        s.flush()
+        ch = s.query(Channel).first()
+        ch.min_gap_min, ch.posts_per_day, ch.audience = 10, 500, "always"
+        acc = s.query(Account).filter(Account.platform == "tiktok").one()
+        times = []
+        for _ in range(30):
+            t = scheduler._next_slot(s, acc, ch, now)
+            s.add(Post(clip_id=clip.id, account_id=acc.id, platform="tiktok", status="scheduled", scheduled_at=t))
+            s.flush()
+            times.append(t)
+    gaps = [(b - a).total_seconds() / 60 for a, b in zip(sorted(times), sorted(times)[1:], strict=False)]
+    assert all(10 <= g <= 15.01 for g in gaps), gaps
+    assert len({round(g) for g in gaps}) > 1  # random, not a fixed beat

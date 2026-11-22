@@ -52,16 +52,31 @@ def tiktok_newest(page, user: str, since: float) -> str | None:  # noqa: ANN001 
     return f"https://www.tiktok.com/@{user}/video/{max(fresh)}" if fresh else None
 
 
-def find_tiktok(channel: str, handle: str, since: float) -> str | None:
-    """Open the channel's bot browser on the profile and look for the new video."""
-    from samclips.services.browser.session import open_browser, pause
+# Where to look: TikTok Studio's post list shows a new video at once (with its link); the public
+# profile grid can stay EMPTY for the account itself for a long time (seen 2026-11-22: "0 videos")
+TIKTOK_PLACES = ("https://www.tiktok.com/tiktokstudio/content", "https://www.tiktok.com/@{user}")
 
-    user = handle.lstrip("@")
+
+def find_tiktok_on_page(page, user: str, since: float) -> str | None:  # noqa: ANN001 - Playwright Page
+    """Studio's post list first, then the profile — the new video's link, or None."""
+    from samclips.services.browser.session import pause
+
+    for place in TIKTOK_PLACES:
+        page.goto(place.format(user=user), wait_until="domcontentloaded", timeout=60_000)
+        pause(8, 10)
+        url = tiktok_newest(page, user, since)
+        if url:
+            return url
+    return None
+
+
+def find_tiktok(channel: str, handle: str, since: float) -> str | None:
+    """Open the channel's bot browser and look for the new video (Studio's post list, then the profile)."""
+    from samclips.services.browser.session import open_browser
+
     with open_browser(channel) as ctx:
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
-        page.goto(f"https://www.tiktok.com/@{user}", wait_until="domcontentloaded", timeout=60_000)
-        pause(5, 8)
-        return tiktok_newest(page, user, since)
+        return find_tiktok_on_page(page, handle.lstrip("@"), since)
 
 
 # ---------------------------------------------------------------- YouTube

@@ -7,9 +7,12 @@ posting/scheduler.py — approved clip → scheduled posts on a channel's accoun
     on_approved(clip_id)                 called when a clip is approved: 1 channel → schedule now;
                                          several → the caller asks which (Telegram buttons)
 
-Slots per account: inside the channel's posting hours (local time), at most `posts_per_day`
-(warming accounts: 2), at least `min_gap_min` apart, plus a random 0–15 min offset so the
-times don't look machine-made.
+Slots per account: inside the channel's posting hours, at most `posts_per_day` (warming accounts: 2),
+at least `min_gap_min` apart, plus a random 0–JITTER_MIN min on top so the times don't look
+machine-made (min_gap_min 10 → a post every 10–15 min).
+
+    reschedule_all()                     re-space every scheduled post with the current pace
+                                         (after the channel's gap / daily limit / hours change)
 """
 
 import logging
@@ -28,7 +31,7 @@ log = logging.getLogger(__name__)
 
 WARMING_PER_DAY = 2  # new accounts post slowly at first
 ACTIVE_STATUSES = ("scheduled", "posting", "posted")  # posts that count for limits + duplicates
-JITTER_MIN = 15
+JITTER_MIN = 5  # random extra minutes on top of the gap: gap 10 → posts 10–15 min apart
 
 
 class Blocked(Exception):
@@ -148,8 +151,9 @@ def _next_slot(s, acc: Account, channel: Channel, now: datetime, campaign_id: in
     """
     The account's next free posting time (UTC): inside the channel's audience windows (each in its
     own time zone, see posting/audiences.py), under the daily limit, at least `min_gap_min` from any
-    other post on this account, plus a random 0–15 min offset. A campaign clip also stays under the
-    campaign's own "max N posts a day" rule (per account), when its rules state one.
+    other post on this account, plus a random 0–JITTER_MIN min on top (never closer than the gap to
+    the NEXT post either). A campaign clip also stays under the campaign's own "max N posts a day"
+    rule (per account), when its rules state one.
     """
     windows = audiences.windows_for(channel.audience, channel.window_start, channel.window_end)
     per_day = WARMING_PER_DAY if acc.status == "warming" else channel.posts_per_day
@@ -172,7 +176,7 @@ def _next_slot(s, acc: Account, channel: Channel, now: datetime, campaign_id: in
         ).all()
     ) if camp_limit else Counter()
     candidate = now + timedelta(minutes=5)
-    for _ in range(3000):  # 10-minute steps → well over 14 days
+    for _ in range(20_000):  # each pass jumps past a post / to the next window → ends fast
         slot = audiences.next_in_window(candidate, windows)
         if slot is None:
             break
@@ -180,13 +184,42 @@ def _next_slot(s, acc: Account, channel: Channel, now: datetime, campaign_id: in
         if per_day_count[day] >= per_day or (camp_limit and camp_count[day] >= camp_limit):
             candidate = slot + timedelta(minutes=30)  # day full → move on towards the next day
             continue
-        if any(abs(t - slot) < gap for t in taken):
-            candidate = slot + timedelta(minutes=10)
+        clash = [t for t in taken if abs(t - slot) < gap]
+        if clash:
+            candidate = max(clash) + gap  # jump straight past the post that's in the way
             continue
-        jittered = slot + timedelta(minutes=random.randint(0, JITTER_MIN))
-        final = jittered if audiences.in_window(jittered, windows) else slot
-        return final.astimezone(UTC)
+        # Human-looking time: a random 0–JITTER_MIN min later — if that's still in the window and
+        # still a full gap away from every other post (also the next one)
+        jittered = slot + timedelta(seconds=random.randint(0, JITTER_MIN * 60))
+        ok = audiences.in_window(jittered, windows) and not any(abs(t - jittered) < gap for t in taken)
+        return (jittered if ok else slot).astimezone(UTC)
     raise Blocked("no free slot in the next 14 days")
+
+
+def reschedule_all(now: datetime | None = None) -> int:
+    """
+    Re-space every scheduled post with the channel's current pace (gap, daily limit, hours), keeping
+    their order. Used after the pace changes. Returns how many posts got a new time.
+    """
+    now = now or datetime.now(UTC)
+    moved = 0
+    with session_scope() as s:
+        posts = s.scalars(select(Post).where(Post.status == "scheduled").order_by(Post.scheduled_at)).all()
+        for p in posts:  # out of the way first, so each one is re-placed among the ones already done
+            p.status = "rescheduling"
+        s.flush()
+        for p in posts:
+            acc = s.get(Account, p.account_id)
+            channel = s.get(Channel, acc.channel_id)
+            p.status = "scheduled"
+            try:
+                p.scheduled_at = _next_slot(s, acc, channel, now, p.campaign_id)
+            except Blocked as exc:
+                p.status, p.error = "blocked", str(exc)
+            s.flush()
+            moved += 1
+    log.info("Rescheduled %d post(s) with the current pace", moved)
+    return moved
 
 
 # ---------------------------------------------------------------- helpers

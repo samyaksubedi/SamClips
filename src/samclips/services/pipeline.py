@@ -272,6 +272,9 @@ def _playbook_for(source_id: int) -> str | None:
 
 
 REJECTS_IN_PROMPT = 10  # how many recent rejects Claude is shown
+# Clips cleared in bulk (review backlog clean-up) — not a judgement on the clip, so the AI never
+# learns "avoid clips like this" from them, and Stats don't count them as real rejections
+BULK_REJECT_REASON = "Cleared in bulk (not reviewed)"
 
 
 def _recent_rejects(source_id: int) -> list[tuple[str, str]]:
@@ -283,6 +286,7 @@ def _recent_rejects(source_id: int) -> list[tuple[str, str]]:
             .join(Clip, Clip.moment_id == Moment.id)
             .join(Source, Moment.source_id == Source.id)
             .where(Clip.status == "rejected", Moment.hook != "")
+            .where((Clip.reject_reason.is_(None)) | (Clip.reject_reason != BULK_REJECT_REASON))
             .order_by(Clip.id.desc())
             .limit(REJECTS_IN_PROMPT)
         )
