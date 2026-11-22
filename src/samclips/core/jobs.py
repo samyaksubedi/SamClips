@@ -223,6 +223,13 @@ def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
                     scout.schedule_if_due()
                 except Exception:
                     log.exception("Could not schedule the campaign scan")
+                # Campaigns on hold at Content Rewards' clip limit → re-check hourly (posting/submitter.py)
+                try:
+                    from samclips.services.posting import submitter
+
+                    submitter.schedule_limit_checks()
+                except Exception:
+                    log.exception("Could not schedule clip-limit checks")
                 # Scheduled posts whose time has come → publish jobs (one at a time, browser/API)
                 try:
                     publisher.queue_due()

@@ -259,6 +259,11 @@ class Campaign(Base):
     joined_at: Mapped[datetime | None] = mapped_column(nullable=True)  # when we joined it on the site
     # When you LEFT it (🚪 Leave): hidden from Campaigns, Discover and alerts for good, even if listed again
     left_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    # Content Rewards "Clip limit reached" (too many clips waiting for the brand's approval): set when a
+    # submit hits it → its posts are HELD (a post submitted later than 30 min can never count); checked
+    # again every hour (submitter.check_limit_job), cleared when "Submit clip" is back
+    submit_limit_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    submit_limit_checked_at: Mapped[datetime | None] = mapped_column(nullable=True)
     image_url: Mapped[str | None] = mapped_column(Text, nullable=True)  # the card's picture on the site
     first_seen: Mapped[datetime] = mapped_column(default=utcnow)
     last_seen: Mapped[datetime] = mapped_column(default=utcnow)

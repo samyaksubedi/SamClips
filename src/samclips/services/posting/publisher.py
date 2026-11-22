@@ -24,7 +24,7 @@ from sqlalchemy import select
 from samclips.config import get_settings
 from samclips.core.db import session_scope
 from samclips.core.jobs import job_handler
-from samclips.core.models import Account, Channel, Clip, Job, Moment, Post
+from samclips.core.models import Account, Campaign, Channel, Clip, Job, Moment, Post
 from samclips.services.browser.session import BrowserBusy, NoRAM
 from samclips.services.notify import messages
 from samclips.services.notify.telegram import notify, notify_photo
@@ -40,6 +40,10 @@ def queue_due() -> int:
     now = datetime.now(UTC).replace(tzinfo=None)
     with session_scope() as s:
         due = s.scalars(select(Post).where(Post.status == "scheduled", Post.scheduled_at <= now)).all()
+        # Campaigns at Content Rewards' clip limit: their posts wait (they couldn't be submitted, and a
+        # post submitted more than 30 min after going live never counts) — see submitter.py
+        held = {c for c in s.scalars(select(Campaign.id).where(Campaign.submit_limit_at.is_not(None)))}
+        due = [p for p in due if p.campaign_id not in held]
         for p in due:
             p.status = "posting"
             s.add(Job(type="publish_post", payload={"post_id": p.id}, priority=18, max_attempts=1))

@@ -71,3 +71,37 @@ def test_forget_cleans_up_and_hides(temp_db) -> None:  # noqa: ANN001
         assert statuses == ["cancelled", "posted"]
         assert s.query(Job).one().status == "failed"
     assert service.top(50) == []  # gone from Discover for good
+
+
+def test_campaign_at_clip_limit_holds_its_posts(temp_db) -> None:  # noqa: ANN001
+    """Content Rewards 'Clip limit reached' → that campaign's due posts aren't queued; others are."""
+    from samclips.services.posting import publisher
+
+    now = datetime.now(UTC)
+    with db.session_scope() as s:
+        held = Campaign(site="contentrewards", key="k-held", title="Dylan", url="u1", status="open", score=80,
+                        joined_at=now, first_seen=now, last_seen=now, submit_limit_at=now)  # fmt: skip
+        free = Campaign(site="contentrewards", key="k-free", title="Ben", url="u2", status="open", score=80,
+                        joined_at=now, first_seen=now, last_seen=now)  # fmt: skip
+        ch = Channel(slug="c", name="C")
+        s.add_all([held, free, ch])
+        s.flush()
+        acc = Account(channel_id=ch.id, platform="youtube", handle="@c", status="active")
+        src = Source(url="x", kind="local")
+        s.add_all([acc, src])
+        s.flush()
+        m = Moment(source_id=src.id, start_sec=0, end_sec=30, hook="h", score=90)
+        s.add(m)
+        s.flush()
+        clip = Clip(moment_id=m.id, status="approved", file_path="a.mp4")
+        s.add(clip)
+        s.flush()
+        past = datetime(2020, 1, 1)
+        s.add_all([Post(clip_id=clip.id, account_id=acc.id, platform="youtube", campaign_id=held.id,
+                        status="scheduled", scheduled_at=past),
+                   Post(clip_id=clip.id, account_id=acc.id, platform="youtube", campaign_id=free.id,
+                        status="scheduled", scheduled_at=past)])  # fmt: skip
+        held_id = held.id
+    assert publisher.queue_due() == 1
+    with db.session_scope() as s:
+        assert s.query(Post).filter(Post.campaign_id == held_id).one().status == "scheduled"  # waits
