@@ -112,7 +112,12 @@ def _newest_long_videos(channel_url: str, n: int) -> list[str]:
         except Exception as exc:  # channel without a streams tab, private, rate-limited …
             log.warning("Could not list %s: %s", listing, exc)
             continue
-        entries = [e for e in info.get("entries") or [] if e and e.get("url") and e.get("live_status") != "is_live"]
+        # Past streams / videos only: a stream that's live (the live recorder's job) or only SCHEDULED
+        # ("This live event will begin in 4 hours" — Dylan Page's Live tab, 2026-11-22) can't be downloaded
+        entries = [
+            e for e in info.get("entries") or []
+            if e and e.get("url") and e.get("live_status") not in ("is_live", "is_upcoming")
+        ]  # fmt: skip
         if entries:
             break
     urls = []

@@ -120,3 +120,27 @@ def test_youtube_channel_links_map_to_the_channel(monkeypatch) -> None:  # noqa:
         "https://www.youtube.com/watch?v=a"
     ]
     assert seen[0] == "https://www.youtube.com/@dylan.page./streams"
+
+
+def test_upcoming_and_live_streams_are_skipped(monkeypatch) -> None:  # noqa: ANN001
+    """Dylan Page's Live tab lists a SCHEDULED stream first ('begins in 4 hours') — never queue it."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def fake_ydl(_opts):  # noqa: ANN001, ANN202
+        class Y:
+            def extract_info(self, url, download=False):  # noqa: ANN001, ANN202, ARG002
+                return {"entries": [
+                    {"url": "https://www.youtube.com/watch?v=upcoming", "live_status": "is_upcoming"},
+                    {"url": "https://www.youtube.com/watch?v=live", "live_status": "is_live"},
+                    {"url": "https://www.youtube.com/watch?v=past", "live_status": "was_live", "duration": 42898},
+                ]}  # fmt: skip
+
+        yield Y()
+
+    import samclips.services.indexer.collect as collect
+
+    monkeypatch.setattr(collect, "_ydl", fake_ydl)
+    assert campaign_clips.footage_urls(["https://www.youtube.com/@dylan.page./live"], 2) == [
+        "https://www.youtube.com/watch?v=past"
+    ]
