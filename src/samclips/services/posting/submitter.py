@@ -67,7 +67,42 @@ def submit_job(payload: dict) -> None:
 
 
 class SubmitLimit(PostError):
-    """Content Rewards: "Clip limit reached" — too many of our clips are waiting for the brand's approval."""
+    """The campaign takes no submission from us right now (clip limit, creator max, paused, closed)."""
+
+
+def intake_status(html: str) -> dict:
+    """
+    Content Rewards' own 'campaign-intake status' from a campaign page (2026-11-22):
+      clipLimitReached   too many of our clips wait for the brand's approval (scope: campaign) —
+                         frees up as they approve, or at clipLimitOpensAt (30 days after the oldest)
+      creatorMaxReached  we hit the campaign's maximum for one creator
+      held / intake      the campaign is paused / not taking clips ("open" = it is)
+    The limit's NUMBER isn't published (Dylan Page: reached after 3 submissions) — only these flags.
+    """
+    m = re.search(r'\{"almostFull":[^{}]*?"campaignId":"[^"]+"[^{}]*\}', html.replace('\\"', '"'))
+    if not m:
+        return {}
+    import json
+
+    try:
+        return json.loads(m.group(0))
+    except ValueError:
+        return {}
+
+
+def blocked_reason(status: dict) -> str | None:
+    """Why we can't submit right now (None = we can)."""
+    if status.get("clipLimitReached"):
+        opens = (status.get("clipLimitOpensAt") or "")[:10]
+        return ("clip limit reached — too many clips waiting for the brand's approval"
+                + (f"; opens again {opens} or sooner as they approve" if opens else ""))  # fmt: skip
+    if status.get("creatorMaxReached"):
+        return "the campaign's maximum for one creator is reached"
+    if status.get("held"):
+        return "the campaign is on hold"
+    if status.get("intake") not in (None, "open"):
+        return f"the campaign isn't taking clips ({status.get('intake')})"
+    return None
 
 
 def submit(submission_id: int) -> bool:
@@ -82,16 +117,23 @@ def submit(submission_id: int) -> bool:
                 "deadline": int((camp.brief or {}).get("submit_within_min") or DEADLINE_MIN),
                 "posted_at": post.posted_at}  # fmt: skip
     late = _minutes_late(info["posted_at"], info["deadline"])
+    if late:
+        # Past the window already (e.g. its link was found too late): the site would refuse it, and a
+        # "submit by hand" message can't help either — record it, quietly
+        _done(submission_id, "missed", f"{info['deadline']}-min submit window passed {late} min ago")
+        return False
     try:
         if not info["joined"]:
             raise PostError("the campaign isn't joined yet (tap Join on its alert first)")
         if info["site"] != "contentrewards":
             site_name = BY_KEY[info["site"]].name if info["site"] in BY_KEY else info["site"]
             raise PostError(f"auto-submit for {site_name} isn't built yet")
-        _contentrewards_waiting(info["campaign_url"], info["link"])
+        _contentrewards_waiting(info["campaign_url"], info["link"], _deadline(info["posted_at"], info["deadline"]))
     except SubmitLimit as exc:
+        # Not a failure: the post stays up on the socials (views still grow the channel), it just
+        # isn't in the campaign. One Telegram note when the limit starts — none per post.
         _limit_reached(sub_campaign_id(submission_id), info["title"], str(exc))
-        _done(submission_id, "limit", f"clip limit reached: {exc}"[:500])
+        _done(submission_id, "not_submitted", str(exc)[:500])
         return False
     except Exception as exc:
         reason = str(exc).splitlines()[0][:300]
@@ -114,6 +156,7 @@ def submit(submission_id: int) -> bool:
         log.warning("Submission #%d needs a manual submit: %s", submission_id, reason)
         return False
     _done(submission_id, "submitted", None)
+    _limit_cleared(sub_campaign_id(submission_id), info["title"])
     notify(messages.build("📨", "Submitted to the campaign", headline=info["title"][:100],
                           facts=[("🔗", info["link"]), ("⏳", "waiting for the campaign's review")]))  # fmt: skip
     return True
@@ -170,11 +213,11 @@ def _contentrewards(campaign_url: str, link: str | None, *, dry_run: bool = Fals
         page = ctx.pages[0]
         page.goto(campaign_url, wait_until="domcontentloaded", timeout=60_000)
         pause(4, 6)
-        body = page.inner_text("body")
-        if "clip limit reached" in body.lower():
-            lines = body.splitlines()
-            why = next((ln for ln in lines if "limit for clips" in ln.lower()), "Clip limit reached")
-            raise SubmitLimit(why.strip())
+        why = blocked_reason(intake_status(page.content()))
+        if why is None and "clip limit reached" in page.inner_text("body").lower():
+            why = "clip limit reached — too many clips waiting for the brand's approval"  # wording fallback
+        if why:
+            raise SubmitLimit(why)
         # Open the form; a click while the page is still loading does nothing → up to 3 tries
         submit = _need(page, "submit", 10_000, "Submit clip button")
         for _ in range(3):
@@ -252,16 +295,24 @@ def dry_run(campaign_id: int) -> None:
     _contentrewards(url, None, dry_run=True)
 
 
-def _contentrewards_waiting(campaign_url: str, link: str) -> None:
-    """_contentrewards(), but a busy hub browser / low RAM waits (up to ~3 min) instead of 'by hand'."""
+def _deadline(posted_at, minutes: int) -> float:  # noqa: ANN001 - datetime | None
+    """Unix time by which the submit must be done (1 min of slack before the site's limit)."""
+    if posted_at is None:
+        return time.time() + 10 * 60
+    posted = posted_at.replace(tzinfo=UTC) if posted_at.tzinfo is None else posted_at
+    return posted.timestamp() + (minutes - 1) * 60
+
+
+def _contentrewards_waiting(campaign_url: str, link: str, until: float) -> None:
+    """_contentrewards(), but a busy hub browser / low RAM waits — right up to the deadline."""
     from samclips.services.browser.session import BrowserBusy, NoRAM
 
-    for attempt in range(12):
+    while True:
         try:
             _contentrewards(campaign_url, link)
             return
         except (BrowserBusy, NoRAM):
-            if attempt == 11:
+            if time.time() + 60 > until:
                 raise
             time.sleep(15)
 
@@ -272,7 +323,7 @@ def sub_campaign_id(submission_id: int) -> int:
 
 
 def _limit_reached(campaign_id: int, title: str, why: str) -> None:
-    """Hold the campaign's posts and tell Telegram (once — until it's cleared again)."""
+    """Remember the campaign is full and tell Telegram once (until a submit works again)."""
     with session_scope() as s:
         c = s.get(Campaign, campaign_id)
         first = c.submit_limit_at is None
@@ -281,62 +332,22 @@ def _limit_reached(campaign_id: int, title: str, why: str) -> None:
         held = s.query(Post).filter(Post.campaign_id == campaign_id, Post.status == "scheduled").count()
     if first:
         notify(messages.build(
-            "⏸", "Clip limit reached — posts on hold", headline=title[:100],
-            facts=[("💬", why[:250]), ("🗓", f"{held} scheduled post(s) of this campaign wait"),
-                   ("🔁", "Checked every hour — posting resumes by itself when you can submit again")],
-            note="Held, not lost: a post only counts if it's submitted within 30 min of going live.",
+            "⏸", "Campaign full for now — posting on socials only", headline=title[:100],
+            facts=[("💬", why[:250]),
+                   ("🗓", f"{held} scheduled post(s) still go out — they just aren't submitted"),
+                   ("🔁", "Each new post checks again; submitting resumes by itself")],
         ))  # fmt: skip
 
 
-def schedule_limit_checks() -> int:
-    """(worker, every minute) campaigns on hold whose last check is ≥ 1 h old → a check job (hub browser)."""
-    from datetime import timedelta
-
-    from sqlalchemy import select
-
-    due = datetime.now(UTC) - timedelta(hours=1)
-    queued = 0
+def _limit_cleared(campaign_id: int, title: str) -> None:
+    """A submit worked again after the limit → note it once and forget the limit."""
     with session_scope() as s:
-        for c in s.scalars(select(Campaign).where(Campaign.submit_limit_at.is_not(None))).all():
-            checked = c.submit_limit_checked_at
-            if checked and checked.replace(tzinfo=UTC) > due:
-                continue
-            waiting = s.scalar(select(Job.id).where(
-                Job.type == "check_submit_limit", Job.status.in_(("queued", "running")),
-            ).limit(1))  # fmt: skip
-            if waiting:
-                continue
-            c.submit_limit_checked_at = datetime.now(UTC)  # don't queue it again every minute
-            s.add(Job(type="check_submit_limit", payload={"campaign_id": c.id}, priority=12, max_attempts=1))
-            queued += 1
-    return queued
-
-
-@job_handler("check_submit_limit")
-def check_limit_job(payload: dict) -> None:
-    """Is the campaign's "Clip limit reached" gone? → clear the hold, re-space its posts, tell Telegram."""
-    from samclips.services.posting import scheduler
-
-    cid = int(payload["campaign_id"])
-    with session_scope() as s:
-        c = s.get(Campaign, cid)
+        c = s.get(Campaign, campaign_id)
         if c is None or c.submit_limit_at is None:
             return
-        url, title = c.url, c.title
-    with open_browser("hub") as ctx:
-        page = ctx.pages[0]
-        page.goto(url, wait_until="domcontentloaded", timeout=60_000)
-        pause(5, 7)
-        still = "clip limit reached" in page.inner_text("body").lower()
-    if still:
-        log.info("Campaign #%d: clip limit still reached — posts stay on hold", cid)
-        return
-    with session_scope() as s:
-        c = s.get(Campaign, cid)
         c.submit_limit_at, c.submit_limit_checked_at = None, None
-    scheduler.reschedule_all()  # the held (overdue) posts get proper 10–15 min slots again
-    note = "The brand approved enough clips: its posts go out again at the usual pace."
-    notify(messages.build("▶️", "Clip limit cleared — posting resumes", headline=title[:100], note=note))
+    notify(messages.build("▶️", "Submitting again", headline=title[:100],
+                          note="The campaign takes our clips again — new posts are submitted as usual."))  # fmt: skip
 
 
 def _done(submission_id: int, status: str, error: str | None) -> None:

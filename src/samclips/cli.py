@@ -56,6 +56,28 @@ def init() -> None:
 
 
 @app.command()
+def check(fix: bool = typer.Option(False, "--fix", help="Also repair what's safe to repair")) -> None:
+    """Find records that contradict each other (stuck posts, orphan schedules, old states) — and fix them."""
+    from samclips.core.db import init_db
+    from samclips.services import integrity
+
+    init_db()
+    found = integrity.check(fix=fix)
+    if not found:
+        console.print("[green]All consistent — nothing to fix.[/]")
+        return
+    table = Table(title="Data check" + (" (fixed)" if fix else " (run with --fix to repair)"))
+    table.add_column("Found")
+    table.add_column("How many", justify="right")
+    table.add_column("Ids")
+    table.add_column("Fixed")
+    for f in found:
+        ids = ", ".join(str(i) for i in f["ids"])
+        table.add_row(f["what"], str(f["count"]), ids, "[green]yes[/]" if f["fixed"] else "—")
+    console.print(table)
+
+
+@app.command()
 def doctor() -> None:
     """Check that every tool SamClips needs is installed and working."""
     from samclips.core import ffmpeg

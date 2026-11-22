@@ -33,6 +33,13 @@ const FILTERS = [
   { value: 'all', label: 'All', count: null },
 ] as const
 
+/** A tab's number: its status count, or the total for "All" (null = counts not known yet) */
+function tabCount(key: string | null, counts?: Record<string, number>): number | null {
+  if (!counts) return null
+  if (key === null) return Object.entries(counts).filter(([k]) => k !== 'rendering').reduce((a, [, n]) => a + n, 0)
+  return counts[key] ?? 0
+}
+
 /** Copy the caption + hashtags, ready to paste into TikTok/IG/YouTube. */
 function copyCaption(clip: Clip) {
   const text = `${clip.caption}\n\n${clip.hashtags.map((h) => `#${h}`).join(' ')}`
@@ -113,8 +120,9 @@ function ClipCard({ clip, onOpen, onApprove, onReject, onRerender }: CardProps) 
   )
 }
 
-/** The Review page; with `creator` it shows only that creator's clips (Creator page → Clips tab) */
-export function ReviewPage({ creator }: { creator?: string } = {}) {
+/** The Review page; with `creator` it shows only that creator's clips (Creator page → Clips tab, with
+ * that creator's own per-status `counts`) */
+export function ReviewPage({ creator, counts }: { creator?: string; counts?: Record<string, number> } = {}) {
   const [status, setStatus] = useState<string>('pending_review')
   const { data: clips, isLoading } = useClips(status, creator)
   const { data: overview } = useOverview()
@@ -175,8 +183,11 @@ export function ReviewPage({ creator }: { creator?: string } = {}) {
             {FILTERS.map((f) => (
               <TabsTrigger key={f.value} value={f.value}>
                 {f.label}
-                {/* Counts are app-wide, so only shown on the main Review page */}
-                {f.count && overview && !creator ? <span className="text-muted-foreground ml-1 tabular-nums">{overview[f.count]}</span> : null}
+                {/* Main page: app-wide counts · creator page: that creator's own counts */}
+                {(() => {
+                  const n = tabCount(f.count, creator ? counts : overview ? { pending_review: overview.pending_review, approved: overview.approved, rejected: overview.rejected, failed: overview.failed } : undefined)
+                  return n === null ? null : <span className="text-muted-foreground ml-1 tabular-nums">{n}</span>
+                })()}
               </TabsTrigger>
             ))}
           </TabsList>

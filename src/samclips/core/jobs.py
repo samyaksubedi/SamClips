@@ -64,16 +64,19 @@ def enqueue(
         return job.id
 
 
-def _claim_next_job() -> Job | None:
-    """Pick the most important job that is ready to run and mark it as running."""
+# Jobs that FINISH something already started, so they run even while paused: a post that just went
+# live must still be submitted within 30 min (Content Rewards) — pausing must never cut that in half
+FOLLOW_UP_JOBS = ("submit_post",)
+
+
+def _claim_next_job(only: tuple[str, ...] | None = None) -> Job | None:
+    """Pick the most important job that is ready to run and mark it as running (`only` = these types)."""
     with session_scope() as s:
         # Highest priority first, then oldest first; only jobs whose run_after has passed
-        job = s.scalars(
-            select(Job)
-            .where(Job.status == "queued", Job.run_after <= utcnow())
-            .order_by(Job.priority.desc(), Job.id.asc())
-            .limit(1)
-        ).first()
+        query = select(Job).where(Job.status == "queued", Job.run_after <= utcnow())
+        if only:
+            query = query.where(Job.type.in_(only))
+        job = s.scalars(query.order_by(Job.priority.desc(), Job.id.asc()).limit(1)).first()
         if job is None:
             return None
         job.status = "running"
@@ -223,13 +226,6 @@ def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
                     scout.schedule_if_due()
                 except Exception:
                     log.exception("Could not schedule the campaign scan")
-                # Campaigns on hold at Content Rewards' clip limit → re-check hourly (posting/submitter.py)
-                try:
-                    from samclips.services.posting import submitter
-
-                    submitter.schedule_limit_checks()
-                except Exception:
-                    log.exception("Could not schedule clip-limit checks")
                 # Scheduled posts whose time has come → publish jobs (one at a time, browser/API)
                 try:
                     publisher.queue_due()
@@ -248,7 +244,8 @@ def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
                 except Exception:
                     log.exception("Rejected-clip cleanup failed")
         # Paused from Telegram (/pause): take no new jobs until /resume
-        job = None if paused else _claim_next_job()
+        # Paused: no NEW work — only follow-ups of something already live (a post's submission)
+        job = _claim_next_job(FOLLOW_UP_JOBS) if paused else _claim_next_job()
         if job is None:
             if once:
                 return

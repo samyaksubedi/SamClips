@@ -135,7 +135,8 @@ export function CreatorPage() {
           icon={<CheckCircle2 className="size-4" />}
           label="Approval rate"
           value={c?.approval_rate == null ? '—' : `${Math.round(c.approval_rate * 100)}%`}
-          hint={c ? `${c.approved} approved · ${c.rejected} rejected` : undefined}
+          // Rate over clips YOU judged; bulk-cleared ones were never reviewed, so they're listed apart
+          hint={c ? `${c.approved} approved · ${c.rejected} rejected${c.cleared ? ` · ${c.cleared} cleared in bulk (not reviewed)` : ''}` : undefined}
         />
         <StatTile icon={<Target className="size-4" />} label="Open campaigns" value={c ? c.campaigns : '—'} hint={c?.best_campaign ? `best: ${c.best_campaign.pay}` : undefined} />
         <StatTile icon={<Eye className="size-4" />} label="Views" value={c ? compact(c.views) : '—'} hint={c ? `${c.posted} posts live · views read by the tracker` : undefined} />
@@ -162,7 +163,7 @@ export function CreatorPage() {
           <TabsTrigger value="videos">Videos{c ? <span className="text-muted-foreground ml-1 tabular-nums">{c.videos}</span> : null}</TabsTrigger>
         </TabsList>
         <TabsContent value="campaigns" className="mt-4"><DiscoverPage creator={slug} /></TabsContent>
-        <TabsContent value="clips" className="mt-4"><ReviewPage creator={slug} /></TabsContent>
+        <TabsContent value="clips" className="mt-4"><ReviewPage creator={slug} counts={c?.by_status} /></TabsContent>
         <TabsContent value="posts" className="mt-4"><PostsTab slug={slug} /></TabsContent>
         <TabsContent value="videos" className="mt-4"><VideosTab slug={slug} /></TabsContent>
       </Tabs>

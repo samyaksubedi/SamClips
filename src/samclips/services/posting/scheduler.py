@@ -199,12 +199,17 @@ def _next_slot(s, acc: Account, channel: Channel, now: datetime, campaign_id: in
 def reschedule_all(now: datetime | None = None) -> int:
     """
     Re-space every scheduled post with the channel's current pace (gap, daily limit, hours), keeping
-    their order. Used after the pace changes. Returns how many posts got a new time.
+    their order — except that posts of campaigns that are full right now go last (they can't earn).
+    Used after the pace changes / a pause / downtime. Returns how many posts got a new time.
     """
     now = now or datetime.now(UTC)
     moved = 0
     with session_scope() as s:
         posts = s.scalars(select(Post).where(Post.status == "scheduled").order_by(Post.scheduled_at)).all()
+        # Posts that can EARN go first: a campaign that's full right now (Content Rewards' clip limit)
+        # can't take submissions, so its posts move behind the ones whose campaign still can
+        full = set(s.scalars(select(Campaign.id).where(Campaign.submit_limit_at.is_not(None))).all())
+        posts.sort(key=lambda p: (p.campaign_id in full, p.scheduled_at))
         for p in posts:  # out of the way first, so each one is re-placed among the ones already done
             p.status = "rescheduling"
         s.flush()

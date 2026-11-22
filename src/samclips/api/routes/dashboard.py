@@ -714,6 +714,8 @@ def _creator_stats(s, slug: str) -> dict:  # noqa: ANN001 - Session
         "approved": by_status.get("approved", 0),
         "rejected": rejected,
         "cleared": cleared,  # bulk clean-up — not counted as rejected
+        # Per status, for the Clips tab's counts (rejected here = ALL rejected, as the tab lists them)
+        "by_status": {k: v for k, v in by_status.items()},
         "approval_rate": round(by_status.get("approved", 0) / reviewed, 3) if reviewed else None,
         "videos": s.scalar(select(func.count(Source.id)).where(Source.creator_slug == slug)) or 0,
         "campaigns": len(camps),

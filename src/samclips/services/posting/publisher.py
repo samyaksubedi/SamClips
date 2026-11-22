@@ -35,15 +35,28 @@ from samclips.services.posting.links import LinkPending
 log = logging.getLogger(__name__)
 
 
+OVERDUE_MIN = 15  # a post this late (paused / worker down / laptop asleep) → re-space, don't burst
+
+
 def queue_due() -> int:
-    """Due scheduled posts → publish jobs (status 'posting' so they're never queued twice)."""
+    """
+    Due scheduled posts → publish jobs (status 'posting' so they're never queued twice).
+    Posts that are LONG overdue (SamClips was paused, the worker was down, the laptop slept) would all
+    go out back to back — so then every scheduled post is re-spaced from now first (10–15 min apart).
+    """
+    from samclips.services.posting import scheduler
+
     now = datetime.now(UTC).replace(tzinfo=None)
     with session_scope() as s:
+        late = s.scalar(select(Post.id).where(
+            Post.status == "scheduled", Post.scheduled_at <= now - timedelta(minutes=OVERDUE_MIN)
+        ).limit(1))  # fmt: skip
+    if late:
+        moved = scheduler.reschedule_all()
+        log.info("Posts were overdue (paused / worker down) → %d post(s) re-spaced from now", moved)
+        return 0
+    with session_scope() as s:
         due = s.scalars(select(Post).where(Post.status == "scheduled", Post.scheduled_at <= now)).all()
-        # Campaigns at Content Rewards' clip limit: their posts wait (they couldn't be submitted, and a
-        # post submitted more than 30 min after going live never counts) — see submitter.py
-        held = {c for c in s.scalars(select(Campaign.id).where(Campaign.submit_limit_at.is_not(None)))}
-        due = [p for p in due if p.campaign_id not in held]
         for p in due:
             p.status = "posting"
             s.add(Job(type="publish_post", payload={"post_id": p.id}, priority=18, max_attempts=1))
@@ -152,10 +165,20 @@ def _publish(post_id: int, dry: bool, *, quiet: bool = False) -> str | None:
             "caption": post.caption, "title": m.title or m.hook, "tags": list(m.hashtags or []), "clip_id": clip.id,
         }  # fmt: skip
         post.status = "posting"
+        # A real attempt that was cut off last time (crash / restart mid-upload)? remember when it began
+        interrupted = post.attempt_at if not dry else None
+        if not dry:
+            post.attempt_at = datetime.now(UTC)
+    recovered = _already_live(job, interrupted) if interrupted else None
     try:
-        if not job["video"].exists():
+        if interrupted and not recovered and job["platform"] == "instagram":
+            # Instagram can't be checked reliably → never risk a second copy of the same Reel
+            raise PostError("an earlier Instagram upload was cut off — check the profile; not posting it twice")
+        if recovered:
+            url = recovered  # it went live last time — use that post instead of uploading again
+        elif not job["video"].exists():
             raise PostError("the clip's video file is missing")
-        if job["platform"] == "instagram":
+        elif job["platform"] == "instagram":
             url = instagram.post_reel(job["channel"], job["handle"], job["video"], job["caption"], dry_run=dry)
         elif job["platform"] == "tiktok":
             url = tiktok.post_video(job["channel"], job["handle"], job["video"], job["caption"], dry_run=dry)
@@ -214,6 +237,7 @@ def _publish(post_id: int, dry: bool, *, quiet: bool = False) -> str | None:
         with session_scope() as s:
             post = s.get(Post, post_id)
             post.status, post.error = "scheduled", f"retrying in 20 min: {exc}"[:500]
+            post.attempt_at = None  # nothing was uploaded — the next try is a normal one
             post.scheduled_at = datetime.now(UTC) + timedelta(minutes=20)
         log.warning("Post #%d postponed 20 min: %s", post_id, exc)
         return None
@@ -251,7 +275,6 @@ def _publish(post_id: int, dry: bool, *, quiet: bool = False) -> str | None:
 
 def _label_disclosure(post_id: int) -> str | None:
     """The campaign's toggle-type disclosure ("paid partnership label") for this post, else None."""
-    from samclips.core.models import Campaign
     from samclips.services.scout.brief import disclosure_kind
 
     with session_scope() as s:
@@ -265,12 +288,26 @@ def _label_disclosure(post_id: int) -> str | None:
     return disclosure if kind == "label" else None
 
 
+def _already_live(job: dict, since: datetime) -> str | None:
+    """After a cut-off upload: did it go live anyway? TikTok (Studio's post list) / YouTube (by title)."""
+    started = (since.replace(tzinfo=UTC) if since.tzinfo is None else since).timestamp()
+    try:
+        if job["platform"] == "tiktok":
+            return links.find_tiktok(job["channel"], job["handle"], started)
+        if job["platform"] == "youtube":
+            return links.youtube_by_title(job["handle"], youtube._short_title(job["title"]))
+    except Exception:  # noqa: BLE001 - can't tell → upload normally (TikTok / YouTube only)
+        log.warning("Couldn't check whether the cut-off %s upload went live", job["platform"], exc_info=True)
+    return None
+
+
 def _finish(
     post_id: int, status: str, *, url: str | None = None, error: str | None = None, logged_out: bool = False
 ) -> None:
     with session_scope() as s:
         post = s.get(Post, post_id)
         post.status, post.post_url, post.error = status, url, error
+        post.attempt_at = None  # this attempt is over (an interrupted one never gets here)
         if status == "posted":
             post.posted_at = datetime.now(UTC)
         if logged_out:

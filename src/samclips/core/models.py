@@ -339,6 +339,9 @@ class Post(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     clip_id: Mapped[int] = mapped_column(ForeignKey("clips.id", ondelete="CASCADE"))
     account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"))
+    # When a REAL upload attempt started; cleared when it ends. Still set on the next attempt = the
+    # last one was cut off (crash / restart) → check the platform before uploading again (no doubles)
+    attempt_at: Mapped[datetime | None] = mapped_column(nullable=True)
     platform: Mapped[str] = mapped_column(String(20))
     campaign_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # campaign it's made for
     status: Mapped[str] = mapped_column(String(20), default="scheduled")

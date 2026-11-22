@@ -214,6 +214,8 @@ export type Creator = {
   rejected: number
   /** cleared in bulk (review backlog clean-up) — not counted as rejected */
   cleared?: number
+  /** clips per status (pending_review / approved / rejected / failed …) — the Clips tab's counts */
+  by_status?: Record<string, number>
   approval_rate: number | null
   videos: number
   campaigns: number
