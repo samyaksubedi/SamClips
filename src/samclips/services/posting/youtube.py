@@ -320,6 +320,26 @@ def _replace_text(page, box, text: str) -> None:  # noqa: ANN001
         if i:
             page.keyboard.press("Enter")
         page.keyboard.type(line, delay=30)
+    _close_suggestions(page)
+
+
+def _close_suggestions(page) -> None:  # noqa: ANN001
+    """
+    Text ending in a #hashtag opens Studio's hashtag suggestion list (#funny, #funnyvideo …), which
+    covers the options below it ("No, it's not made for kids") — a click there then waits forever
+    (2026-11-22). A space ends the hashtag and closes the list; if one is still open, clicking the
+    dialog's "Details" step header (where we already are) closes it without changing anything.
+    """
+    page.keyboard.type(" ", delay=30)
+    pause(0.4, 0.8)
+    listbox = page.locator("tp-yt-paper-listbox:visible, [role='listbox']:visible")
+    if listbox.count():
+        header = page.get_by_text("Details", exact=True).first
+        if header.count():
+            from samclips.services.scout.brief import _click_at
+
+            _click_at(page, header)
+            pause(0.4, 0.8)
 
 
 def _short_title(title: str) -> str:
