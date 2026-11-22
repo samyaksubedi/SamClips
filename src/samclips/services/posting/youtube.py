@@ -183,8 +183,12 @@ def _studio_steps(page, channel: str, video: Path, title: str, description: str,
             pause(2, 4)
         human_click(_need(page, live, "public", 15_000, "'Public' visibility option"))
         pause(1, 2)
+        # The new video's link: in the dialog's side panel — often scrolled out of view, so read it
+        # from the page itself (posting/links.py); the panel's <a> is the fallback
+        from samclips.services.posting.links import LinkPending, youtube_link_in_page
+
         link = page.locator("a.style-scope.ytcp-video-info, span.video-url-fadeable a").first
-        url = link.get_attribute("href") if link.count() else None
+        url = youtube_link_in_page(page) or (link.get_attribute("href") if link.count() else None)
         shot = _screenshot(page, "youtube_ready")
         if dry_run:
             _need(page, live, "done", 10_000, "Publish button")  # checked, not clicked
@@ -197,8 +201,10 @@ def _studio_steps(page, channel: str, video: Path, title: str, description: str,
             raise DryRun(shot)
         human_click(_need(page, live, "done", 10_000, "Publish button"))
         pause(5, 8)
+        url = url or youtube_link_in_page(page)  # Studio's "Video published" box shows it too
         if not url:
-            raise PostError("published, but the video link wasn't shown")
+            # It IS live — the publisher looks it up on the channel by its title (posting/links.py)
+            raise LinkPending("published, but the video link wasn't shown")
         vid = re.search(r"(?:youtu\.be/|v=|shorts/)([\w-]{11})", url)
         return f"https://youtube.com/shorts/{vid.group(1)}" if vid else url
 

@@ -139,9 +139,10 @@ def auto_approve(clip_id: int) -> bool:
             return False
         c.status = "approved"
     posts = scheduler.on_approved(clip_id) or []
-    text = messages.scheduled(clip_id, posts) if posts else messages.build("🤖", f"Clip #{clip_id} approved")
-    head = f"🤖 <b>Auto-approved</b> · score {score:.0f} ≥ {threshold}\n\n"
-    notify(head + text, buttons=[[{"text": "↩️ Undo (don't post)", "callback_data": f"ua:{clip_id}"}]])
+    # No separate Telegram note: the clip's preview (sent right after) says "🤖 Auto-approved — posts …"
+    # with ↩️ Undo instead of Approve / Reject (notify/review_bot.py) — one message per clip
+    if not review_bot._enabled():  # previews off → a short note instead
+        notify(messages.build("🤖", f"Clip #{clip_id} auto-approved", facts=[("🗓", f"{len(posts)} post(s) scheduled")]))
     log.info("Clip #%d auto-approved (score %.0f ≥ %d), %d post(s) scheduled", clip_id, score, threshold, len(posts))
     return True
 

@@ -17,6 +17,7 @@ The first REAL submit is the final proof: the dialog closing = accepted.
 """
 
 import logging
+import re
 from datetime import UTC, datetime
 
 from samclips.core.db import session_scope
@@ -127,6 +128,9 @@ SELECTORS = {
 }
 SCRIPT = "contentrewards_submit"
 ENABLE_WAIT_SEC = 25  # the 3 link checks run on the site after pasting — give them time
+# Content Rewards' success screen: "Clip submitted · Your clip is submitted and now part of the campaign"
+_ACCEPTED = re.compile(r"clip submitted|now part of the campaign|submitted successfully")
+_DONE = re.compile(r"^\s*done\s*$", re.I)
 
 
 def _need(page, key: str, wait_ms: int, what: str):  # noqa: ANN001, ANN202
@@ -195,14 +199,23 @@ def _contentrewards(campaign_url: str, link: str | None, *, dry_run: bool = Fals
             detail = " ".join(dialog.inner_text().split())[:300] if dialog.count() else ""
             raise PostError(f"the site's link checks didn't pass ({detail}) — screenshot: {shot}")
         human_click(confirm)
-        # --- Accepted = the dialog closes; still there after 15 s = the site said no ---
-        try:
-            dialog.wait_for(state="hidden", timeout=15_000)
-        except Exception:  # noqa: BLE001 - Playwright TimeoutError
+        # --- Accepted = a "Clip submitted · … now part of the campaign · Done" screen, or the dialog
+        # closing; anything else after 15 s = the site said no (its text goes in the error) ---
+        for _ in range(30):
+            text = " ".join(page.locator("[role=dialog]:visible").all_inner_texts()).lower()
+            if _ACCEPTED.search(text):
+                done = page.locator("[role=dialog]:visible").get_by_role("button", name=_DONE)
+                if done.count():
+                    human_click(done.last)  # close the success screen like a person would
+                break
+            if not page.locator("[role=dialog]:visible").count():
+                break  # the dialog simply closed = accepted
+            page.wait_for_timeout(500)
+        else:
             shot = _screenshot(page, "submit_error")
             healing.discard_trials(SCRIPT)
             detail = " ".join(dialog.inner_text().split())[:300] if dialog.count() else ""
-            raise PostError(f"the site didn't accept the submission ({detail}) — screenshot: {shot}") from None
+            raise PostError(f"the site didn't accept the submission ({detail}) — screenshot: {shot}")
         healing.confirm(SCRIPT)  # the whole form worked → repairs made on the way are proven
 
 

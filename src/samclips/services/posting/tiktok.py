@@ -58,6 +58,7 @@ _POPUP_BUTTONS = ("Got it", "Cancel", "Not now", "Close")
 def post_video(channel: str, handle: str, video: Path, caption: str, *, dry_run: bool = True) -> str:
     """Post `video` on TikTok as @handle; returns the video's URL. Raises DryRun / PostError."""
     live = not dry_run  # a real post: repairs must be proven by a dry run first (healing.Healed)
+    started = time.time()  # the new video's id is newer than this (posting/links.py)
     with open_browser(channel) as ctx:
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         page.goto(UPLOAD_URL, wait_until="domcontentloaded", timeout=60_000)
@@ -96,7 +97,7 @@ def post_video(channel: str, handle: str, video: Path, caption: str, *, dry_run:
         if _first(page, "posted", 180_000) is None and "upload" in page.url:
             _fail(page, "TikTok didn't confirm the post within 3 min")
         pause(4, 6)
-        return _latest_video_url(page, handle)
+        return _latest_video_url(page, handle, started)
 
 
 # ---------------------------------------------------------------- helpers
@@ -153,16 +154,23 @@ def _discard(page) -> None:  # noqa: ANN001
         log.debug("TikTok dry run: discard clean-up failed", exc_info=True)
 
 
-def _latest_video_url(page, handle: str) -> str:  # noqa: ANN001
-    """The newest video on the profile (= the one just posted)."""
+def _latest_video_url(page, handle: str, started: float) -> str:  # noqa: ANN001
+    """
+    The video just posted: the newest one on the profile created after `started` (TikTok ids carry
+    their creation time, so an older / pinned video is never taken). The profile can take a minute
+    to list it → 3 looks; still missing → LinkPending (the publisher keeps looking, posting/links.py).
+    """
+    from samclips.services.posting.links import LinkPending, tiktok_newest
+
     user = handle.lstrip("@")
-    page.goto(f"https://www.tiktok.com/@{user}", wait_until="domcontentloaded", timeout=60_000)
-    pause(5, 8)
-    href = page.evaluate("() => (document.querySelector(\"a[href*='/video/']\") || {}).getAttribute?.('href')")
-    if not href:
-        raise PostError("posted, but couldn't find the new video's link on the profile (it may still be processing)")
-    vid = re.search(r"/video/(\d+)", href)
-    return f"https://www.tiktok.com/@{user}/video/{vid.group(1)}" if vid else href
+    for _ in range(3):
+        page.goto(f"https://www.tiktok.com/@{user}", wait_until="domcontentloaded", timeout=60_000)
+        pause(5, 8)
+        url = tiktok_newest(page, user, started)
+        if url:
+            return url
+        pause(15, 20)
+    raise LinkPending("posted, but the new video isn't on the profile yet (still processing)")
 
 
 def _stop_if_blocked(page, channel: str) -> None:  # noqa: ANN001

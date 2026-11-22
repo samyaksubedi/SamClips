@@ -63,6 +63,39 @@ def _safe_send(clip_id: int) -> None:
         send_preview(clip_id)
     except Exception:  # never let an alert crash anything
         log.warning("Telegram preview for clip #%d failed", clip_id, exc_info=True)
+        # No preview → an auto-approved clip still gets its note (schedule + Undo) as plain text
+        if _auto_approved_status(clip_id):
+            from samclips.services.notify.telegram import notify
+
+            notify(_auto_note(clip_id), buttons=_undo_buttons(clip_id)["inline_keyboard"])
+
+
+def _auto_approved_status(clip_id: int) -> str | None:
+    """'🤖 Auto-approved · YouTube Mon 4:14 PM · …' for an approved clip with scheduled posts, else None."""
+    from sqlalchemy import select
+
+    from samclips.core.models import Clip, Post
+    from samclips.core.timefmt import day_clock
+
+    with session_scope() as s:
+        clip = s.get(Clip, clip_id)
+        if clip is None or clip.status != "approved":
+            return None
+        posts = s.scalars(select(Post).where(Post.clip_id == clip_id, Post.status == "scheduled")).all()
+        ordered = sorted(posts, key=lambda p: p.scheduled_at)
+        when = " · ".join(f"{p.platform} {day_clock(p.scheduled_at)}" for p in ordered)
+    return f"🤖 Auto-approved — posts {when}" if when else "🤖 Auto-approved"
+
+
+def _auto_note(clip_id: int) -> str:
+    """Plain-text fallback when the preview video can't be sent."""
+    return f"🎬 <b>Clip #{clip_id}</b>\n{_auto_approved_status(clip_id) or ''}"
+
+
+def _undo_buttons(clip_id: int) -> dict:
+    """An auto-approved clip: Undo (back to review, nothing posts) · Re-render."""
+    return {"inline_keyboard": [[{"text": "↩️ Undo (don't post)", "callback_data": f"ua:{clip_id}"}],
+                                [{"text": "🔁 Re-render", "callback_data": f"rr:{clip_id}"}]]}  # fmt: skip
 
 
 def send_preview(clip_id: int) -> None:
@@ -72,15 +105,18 @@ def send_preview(clip_id: int) -> None:
         return
     preview = _make_preview(Path(info["file"]), clip_id)
     settings = get_settings()
+    auto = _auto_approved_status(clip_id)  # approved by itself (score ≥ the auto-approve setting)?
+    caption = _caption(info, auto) if auto else _caption(info)
+    keyboard = _undo_buttons(clip_id) if auto else _buttons(clip_id)
     with preview.open("rb") as fh:
         resp = httpx.post(
             _API.format(token=settings.telegram_bot_token, method="sendVideo"),
             data={
                 "chat_id": settings.telegram_chat_id,
-                "caption": _caption(info),
+                "caption": caption,
                 "parse_mode": "HTML",
                 "supports_streaming": "true",
-                "reply_markup": json.dumps(_buttons(clip_id)),
+                "reply_markup": json.dumps(keyboard),
             },
             files={"video": (f"clip_{clip_id}.mp4", fh, "video/mp4")},
             timeout=180,
@@ -458,10 +494,13 @@ def handle_press(cq: dict) -> None:
 
         n = scheduler.cancel_clip_posts(clip_id)
         set_clip_status(clip_id, "pending_review")
-        # The "Auto-approved" note is a text message (not a video caption) → editMessageText
-        _call("editMessageText", {"chat_id": msg["chat"]["id"], "message_id": msg["message_id"], "parse_mode": "HTML",
-                                  "text": f"↩️ Clip #{clip_id}: auto-approve undone — {n} post(s) cancelled, "
-                                          "back in review (use its preview to approve or reject)."})  # fmt: skip
+        if msg.get("video"):  # the preview itself → back to a normal review card
+            _edit(msg, _caption(info, f"↩️ Auto-approve undone — {n} post(s) cancelled"), _buttons(clip_id))
+        else:  # an older plain-text "Auto-approved" note
+            note = (f"↩️ Clip #{clip_id}: auto-approve undone — {n} post(s) cancelled, "
+                    "back in review (use its preview to approve or reject).")  # fmt: skip
+            _call("editMessageText",
+                  {"chat_id": msg["chat"]["id"], "message_id": msg["message_id"], "parse_mode": "HTML", "text": note})
         toast = "Undone"
     elif action == "rj":
         from samclips.services.posting import scheduler

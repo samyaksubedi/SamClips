@@ -15,7 +15,8 @@ Self-healing: see publish() — a changed page is repaired, proven by a dry run,
 """
 
 import logging
-from datetime import UTC, datetime
+import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import select
@@ -24,10 +25,12 @@ from samclips.config import get_settings
 from samclips.core.db import session_scope
 from samclips.core.jobs import job_handler
 from samclips.core.models import Account, Channel, Clip, Job, Moment, Post
+from samclips.services.browser.session import BrowserBusy, NoRAM
 from samclips.services.notify import messages
 from samclips.services.notify.telegram import notify, notify_photo
-from samclips.services.posting import instagram, tiktok, youtube
+from samclips.services.posting import instagram, links, tiktok, youtube
 from samclips.services.posting.instagram import DryRun, PostError
+from samclips.services.posting.links import LinkPending
 
 log = logging.getLogger(__name__)
 
@@ -133,6 +136,7 @@ def _publish(post_id: int, dry: bool, *, quiet: bool = False) -> str | None:
     from samclips.services.browser import healing
 
     healing.take_repaired()  # start this attempt with an empty "repaired" list
+    started = time.time()  # a post's link must be newer than this (posting/links.py)
     with session_scope() as s:
         post = s.get(Post, post_id)
         acc = s.get(Account, post.account_id)
@@ -185,6 +189,30 @@ def _publish(post_id: int, dry: bool, *, quiet: bool = False) -> str | None:
         return None
     except healing.Healed:
         raise  # a real post needed a repair → publish() runs the dry-run check
+    except LinkPending as exc:
+        # It's LIVE, only its link wasn't seen yet → keep looking (~12 min), then carry on as posted
+        _finish(post_id, "posted", error=f"link pending — {exc}")
+        url = links.resolve(job["platform"], job["channel"], job["handle"], youtube._short_title(job["title"]),
+                            since=started)  # fmt: skip
+        if not url:
+            _finish(post_id, "posted", error="posted, but its link was never found")
+            profile = (f"https://www.tiktok.com/@{job['handle'].lstrip('@')}" if job["platform"] == "tiktok"
+                       else f"https://www.youtube.com/@{job['handle'].lstrip('@')}/shorts")  # fmt: skip
+            notify(messages.build(
+                "⚠️", f"Posted, but no link · {job['platform']} {job['handle']}",
+                facts=[("🎬", f"Clip #{job['clip_id']}"), ("💬", "It's live, but its link never showed up"),
+                       ("📨", "A campaign clip? Submit it by hand from your profile (within 30 min of posting)")],
+                link=("Open profile", profile),
+            ))  # fmt: skip
+            return None
+    except (NoRAM, BrowserBusy) as exc:
+        # Not the post's fault: the laptop is short on RAM / the browser is busy → try again in 20 min
+        with session_scope() as s:
+            post = s.get(Post, post_id)
+            post.status, post.error = "scheduled", f"retrying in 20 min: {exc}"[:500]
+            post.scheduled_at = datetime.now(UTC) + timedelta(minutes=20)
+        log.warning("Post #%d postponed 20 min: %s", post_id, exc)
+        return None
     except Exception as exc:
         reason = str(exc)[:500]
         _finish(post_id, "failed", error=reason, logged_out="logged out" in reason)

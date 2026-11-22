@@ -49,7 +49,12 @@ def test_auto_approve_only_at_or_above_the_score(temp_db, monkeypatch) -> None: 
     assert pipeline.auto_approve(low) is False
     with db.session_scope() as s:
         assert (s.get(Clip, high).status, s.get(Clip, low).status) == ("approved", "pending_review")
-    assert sent[0]["buttons"][0][0]["callback_data"] == f"ua:{high}"  # Undo button
+    # One message per clip: the PREVIEW says "Auto-approved" and has Undo instead of Approve / Reject
+    from samclips.services.notify import review_bot
+
+    assert review_bot._auto_approved_status(high).startswith("🤖 Auto-approved")
+    assert review_bot._auto_approved_status(low) is None
+    assert review_bot._undo_buttons(high)["inline_keyboard"][0][0]["callback_data"] == f"ua:{high}"
 
 
 def test_auto_approve_off(temp_db, monkeypatch) -> None:  # noqa: ANN001
