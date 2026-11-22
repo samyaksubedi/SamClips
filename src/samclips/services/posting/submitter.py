@@ -170,7 +170,12 @@ def submit(submission_id: int) -> bool:
 # Missing elements are repaired by browser/healing.py (Claude + screenshot) and confirmed on success.
 SELECTORS = {
     "submit": ["button:has-text('Submit clip'):visible", "[role='button']:has-text('Submit clip'):visible"],
-    "link_box": ["[role='dialog'] input[type='url']", "[role='dialog'] input[placeholder*='http' i]"],
+    # VISIBLE boxes only: the site's chat panel is a [role=dialog] too (typing went into nothing)
+    "link_box": [
+        "[role='dialog'] input[placeholder*='link' i]:visible",
+        "[role='dialog'] input[type='url']:visible",
+        "[role='dialog'] input[placeholder*='http' i]:visible",
+    ],
     # The real checkbox is covered by a styled box → click its label (like a person does)
     "agree": [
         "[role='dialog'] label:has(input[type='checkbox'])",
@@ -229,9 +234,7 @@ def _contentrewards(campaign_url: str, link: str | None, *, dry_run: bool = Fals
                 pause(1.5, 2.5)
         box = _need(page, "link_box", 10_000, "link box in the Submit form")
         if link:
-            _click_at(page, box)  # (the site's hidden chat panel makes normal clicks wait forever)
-            page.keyboard.type(link, delay=35)
-            pause(1, 2)
+            _type_link(page, box, link)
         agree = _need(page, "agree", 10_000, "'I've read the requirements' checkbox")
         tick = page.locator("[role='dialog'] input[type='checkbox']").first
         if not (tick.count() and tick.is_checked()):
@@ -283,6 +286,46 @@ def _contentrewards(campaign_url: str, link: str | None, *, dry_run: bool = Fals
             detail = " ".join(dialog.inner_text().split())[:300] if dialog.count() else ""
             raise PostError(f"the site didn't accept the submission ({detail}) — screenshot: {shot}")
         healing.confirm(SCRIPT)  # the whole form worked → repairs made on the way are proven
+
+
+def _type_link(page, box, link: str) -> None:  # noqa: ANN001 - Playwright Page / Locator
+    """
+    Type the post link and make sure it LANDED in the box. When a platform "isn't loading right now"
+    (seen for YouTube, 2026-11-22: "@clippedinvix · YouTube isn't loading right now. Paste its link"),
+    the site wants it pasted via "N posts can't be submitted" → the account's "Paste link" button.
+    """
+    _click_at(page, box)  # (the site's hidden chat panel makes normal clicks wait forever)
+    page.keyboard.type(link, delay=35)
+    pause(1, 2)
+    if _landed(box, link):
+        return
+    log.info("Link didn't land in the box — using the account's 'Paste link' route")
+    cant = page.get_by_text("can't be submitted").last
+    if cant.count():
+        _click_at(page, cant)
+        pause(1.5, 2.5)
+        paste = page.get_by_role("button", name="Paste link").first
+        if paste.count():
+            _click_at(page, paste)
+            pause(1.5, 2.5)
+    box = page.locator(SELECTORS["link_box"][0]).first
+    if not box.count():
+        box = page.locator("[role='dialog'] input:visible").first
+    _click_at(page, box)
+    page.keyboard.press("Control+A")
+    page.keyboard.type(link, delay=35)
+    pause(1, 2)
+    if not _landed(box, link):
+        raise PostError(f"the link didn't go into the Submit form — screenshot: {_screenshot(page, 'submit_no_link')}")
+
+
+def _landed(box, link: str) -> bool:  # noqa: ANN001 - Playwright Locator
+    """Is `link` in the box (its id part at least — the site may tidy the URL)?"""
+    try:
+        value = box.input_value()
+    except Exception:  # noqa: BLE001 - box went away
+        return False
+    return bool(value) and link.rstrip("/").split("/")[-1] in value
 
 
 def dry_run(campaign_id: int) -> None:
