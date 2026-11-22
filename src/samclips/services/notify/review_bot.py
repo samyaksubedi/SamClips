@@ -352,8 +352,14 @@ def handle_press(cq: dict) -> None:
     if action in ("cb", "cj", "cc"):
         from samclips.core.jobs import enqueue
 
-        job = {"cb": "campaign_brief", "cj": "campaign_join", "cc": "campaign_clips"}[action]
-        enqueue(job, {"campaign_id": clip_id}, priority=15)
+        if action == "cc":
+            # Make clips: find + queue the footage right away (seconds), the "queued" message follows now
+            from samclips.services.scout import brief
+
+            brief.make_clips_soon(clip_id)
+        else:
+            job = {"cb": "campaign_brief", "cj": "campaign_join"}[action]
+            enqueue(job, {"campaign_id": clip_id}, priority=15)
         if action == "cj":  # one tap is enough: remove THAT Join button so it isn't joined twice
             # (a /campaigns board has buttons for 5 campaigns — the others stay)
             keyboard = (msg.get("reply_markup") or {}).get("inline_keyboard") or []
@@ -368,7 +374,7 @@ def handle_press(cq: dict) -> None:
         toast = {
             "cb": "Reading the rules… (1–2 min)",
             "cj": "Joining… the rules come next",
-            "cc": "Getting the footage… clips follow",
+            "cc": "Finding the footage… a message follows",
         }[action]
         _call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": toast})
         return

@@ -22,6 +22,10 @@ from samclips.core.models import Campaign, Creator
 
 log = logging.getLogger(__name__)
 
+class AlreadyQueued(ValueError):
+    """Make clips tapped again: the campaign's newest footage is already queued or clipped."""
+
+
 MIN_FOOTAGE_SEC = 20 * 60  # a channel's videos shorter than this aren't stream footage (Shorts, trailers)
 
 
@@ -43,9 +47,15 @@ def start(campaign_id: int, videos: int = 2, clips_per_video: int | None = None)
 
     if not usable_campaign(campaign_id):
         raise ValueError(f"This campaign only accepts {platforms} — SamClips posts to YouTube, Instagram, TikTok")
-    urls = footage_urls(brief.get("source_videos") or [], videos)
-    if not urls:
+    # Videos already queued / clipped for this campaign aren't queued twice (a double tap, or tapped
+    # again while the first ones are still in the queue) — look a bit further back for new ones instead
+    have = _campaign_urls(campaign_id)
+    found = footage_urls(brief.get("source_videos") or [], videos + len(have))
+    if not found:
         raise ValueError("No footage links found in the campaign's rules")
+    urls = [u for u in found if u not in have][:videos]
+    if not urls:
+        raise AlreadyQueued(f"Its newest footage ({len(have)} video(s)) is already queued or clipped")
     source_ids = []
     for url in urls:
         options = {
@@ -59,6 +69,19 @@ def start(campaign_id: int, videos: int = 2, clips_per_video: int | None = None)
         source_ids.append(sid)
         log.info("Campaign #%d: queued %s as video #%d", campaign_id, url, sid)
     return source_ids
+
+
+def _campaign_urls(campaign_id: int) -> set[str]:
+    """Links of the videos already made (or being made) for this campaign — not failed / skipped ones."""
+    from samclips.core.models import Source
+    from samclips.services.pipeline import load_options
+
+    with session_scope() as s:
+        rows = s.execute(select(Source.id, Source.url, Source.status)).all()
+    return {
+        url for sid, url, status in rows
+        if status not in ("failed", "skipped") and int(load_options(sid).get("campaign_id") or 0) == campaign_id
+    }  # fmt: skip
 
 
 def footage_urls(links: list[str], videos: int) -> list[str]:

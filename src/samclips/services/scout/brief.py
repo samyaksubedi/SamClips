@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 from urllib.parse import urlparse
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from samclips.core import claude
 from samclips.core.db import session_scope
@@ -264,23 +264,69 @@ def read_brief(campaign_id: int, notify_user: bool = True) -> dict:
 
 @job_handler("campaign_clips")
 def clips_job(payload: dict) -> None:
-    """Make clips for a campaign from its footage links (Telegram 'Make clips' button / dashboard)."""
+    """Make clips for a campaign (queued way: `samclips` CLI / older buttons) — see make_clips()."""
     from samclips.core.jobs import PermanentError
-    from samclips.services.scout import campaign_clips
 
     try:
-        sids = campaign_clips.start(int(payload["campaign_id"]), videos=int(payload.get("videos", 2)))
+        make_clips(int(payload["campaign_id"]), videos=int(payload.get("videos", 2)))
     except ValueError as exc:  # can't make clips for it (X only, no footage, rules not read) — retrying won't help
-        notify(messages.build("⚠️", "Can't make clips for this campaign", facts=[("💬", str(exc)[:300])]))
         raise PermanentError(str(exc)) from exc
-    notify(
-        messages.build(
-            "🎬",
-            "Making clips for the campaign",
-            facts=[("📥", f"{len(sids)} video(s) queued")],
-            note="Previews arrive here as the clips are ready.",
-        )
-    )
+
+
+def make_clips(campaign_id: int, videos: int = 2) -> list[int]:
+    """
+    🎬 Make clips: find the campaign's newest footage, queue it as videos, and tell Telegram right away —
+    which campaign, how many videos, how many are ahead of them in the queue. Raises ValueError (after
+    telling Telegram why) when it can't: X only, no footage, rules not read, or already queued.
+    """
+    from samclips.core.models import Job
+    from samclips.services.scout import campaign_clips
+
+    with session_scope() as s:
+        c = s.get(Campaign, campaign_id)
+        title = c.title if c else f"#{campaign_id}"
+        # Videos already waiting / being made into clips — the new ones start after them
+        ahead = s.scalar(
+            select(func.count(Job.id)).where(Job.type == "process_source", Job.status.in_(("queued", "running")))
+        ) or 0
+    try:
+        sids = campaign_clips.start(campaign_id, videos=videos)
+    except campaign_clips.AlreadyQueued as exc:
+        notify(messages.build("🎬", "Already making clips for it", headline=title[:100], facts=[("💬", str(exc))]))
+        raise
+    except ValueError as exc:
+        notify(messages.build("⚠️", "Can't make clips for this campaign", headline=title[:100],
+                              facts=[("💬", str(exc)[:300])]))  # fmt: skip
+        raise
+    notify(messages.build(
+        "🎬", "Making clips for the campaign", headline=title[:100],
+        facts=[("📥", f"{len(sids)} video(s) queued"),
+               ("⏳", f"{ahead} video(s) ahead in the queue — these start after them" if ahead
+                else "Starting now"),
+               ("🕐", "Long streams take a while: download → transcript → best moments → render")],
+        note="Previews arrive here as the clips are ready.",
+    ))  # fmt: skip
+    return sids
+
+
+def make_clips_soon(campaign_id: int) -> None:
+    """
+    Telegram 🎬 / dashboard Make clips: run make_clips() in a background thread of the API (a few seconds
+    of listing the channel), so the "queued" message comes right away — not after the worker finishes
+    the video it's busy with (a 12-hour stream can take hours).
+    """
+    import threading
+
+    def run() -> None:
+        try:
+            make_clips(campaign_id)
+        except ValueError:
+            pass  # already told on Telegram
+        except Exception as exc:  # noqa: BLE001 - never kill the API; say what went wrong
+            log.exception("Make clips for campaign #%d failed", campaign_id)
+            notify(messages.build("⚠️", "Make clips failed", facts=[("💬", str(exc).splitlines()[0][:300])]))
+
+    threading.Thread(target=run, name=f"make-clips-{campaign_id}", daemon=True).start()
 
 
 def join(campaign_id: int) -> bool:

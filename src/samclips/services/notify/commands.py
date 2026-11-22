@@ -352,6 +352,8 @@ def cmd_campaigns() -> Reply:
             state = "rules not read yet"
         elif not any(p.values()):
             state = "no clips yet — tap 🎬"
+        elif p["videos_working"] and not (p["clips_waiting"] or p["clips_approved"] or p["posts_live"]):
+            state = f"⏳ {p['videos_working']} video(s) in the queue — clips come after"
         else:
             state = (f"🎬 {p['videos']} · ✂️ {p['clips_waiting']} to review · 📤 {p['posts_live']} posted"
                      + (f" · 👁 {_views(p['views'])}" if p["views"] else ""))  # fmt: skip

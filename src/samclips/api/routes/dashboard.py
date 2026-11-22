@@ -803,7 +803,13 @@ def campaign_action(campaign_id: int, action: str) -> dict:
     """rules → read the rules · join → join · clips → make clips · leave → leave + forget (all in the worker)."""
     from samclips.core.jobs import enqueue
 
-    jobs = {"rules": "campaign_brief", "join": "campaign_join", "clips": "campaign_clips", "leave": "campaign_leave"}
+    if action == "clips":
+        # Make clips: find + queue the footage right away (not behind the video the worker is busy with)
+        from samclips.services.scout import brief
+
+        brief.make_clips_soon(campaign_id)
+        return {"job_id": None}
+    jobs = {"rules": "campaign_brief", "join": "campaign_join", "leave": "campaign_leave"}
     if action not in jobs:
         raise HTTPException(404, f"Unknown action {action}")
     return {"job_id": enqueue(jobs[action], {"campaign_id": campaign_id}, priority=15)}

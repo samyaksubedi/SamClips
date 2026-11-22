@@ -144,3 +144,40 @@ def test_upcoming_and_live_streams_are_skipped(monkeypatch) -> None:  # noqa: AN
     assert campaign_clips.footage_urls(["https://www.youtube.com/@dylan.page./live"], 2) == [
         "https://www.youtube.com/watch?v=past"
     ]
+
+
+def test_make_clips_twice_never_queues_the_same_video(monkeypatch) -> None:  # noqa: ANN001
+    """Second tap: the videos already queued are skipped; the next older ones are taken, else 'already'."""
+    import pytest
+
+    from samclips.services import pipeline
+    from samclips.services.posting import scheduler
+
+    brief = {"source_videos": ["https://twitch.tv/asianjeff"], "language": "English"}
+    fake = SimpleNamespace(brief=brief, creator_slug="asianjeff", title="AsianJeff", creator="AsianJeff",
+                           platforms=["TikTok"])  # fmt: skip
+
+    class S:
+        def get(self, *_a):  # noqa: ANN002, ANN202
+            return fake
+
+    import contextlib
+
+    @contextlib.contextmanager
+    def fake_scope():  # noqa: ANN202
+        yield S()
+
+    queued = []
+    monkeypatch.setattr(campaign_clips, "session_scope", fake_scope)
+    monkeypatch.setattr(campaign_clips, "_creator_name", lambda *_a: "AsianJeff")
+    monkeypatch.setattr(scheduler, "usable_campaign", lambda _cid: True)
+    monkeypatch.setattr(campaign_clips, "footage_urls", lambda _links, n: ["v1", "v2", "v3", "v4"][:n])
+    monkeypatch.setattr(pipeline, "queue_source", lambda url, *_a: queued.append(url) or (len(queued), 0))
+
+    monkeypatch.setattr(campaign_clips, "_campaign_urls", lambda _cid: {"v1", "v2"})
+    campaign_clips.start(74, videos=2)
+    assert queued == ["v3", "v4"]  # not v1 / v2 again
+
+    monkeypatch.setattr(campaign_clips, "footage_urls", lambda _links, n: ["v1", "v2"])
+    with pytest.raises(campaign_clips.AlreadyQueued):
+        campaign_clips.start(74, videos=2)
