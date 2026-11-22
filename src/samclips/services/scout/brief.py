@@ -362,20 +362,29 @@ def _leave_on_site(url: str) -> None:
         if not submit.count():
             log.info("No 'Submit clip' button — not joined on the site (already left?)")
             return
-        # The ⋮ button sits right of "Submit clip" on the same row
-        box = submit.bounding_box()
-        kebab = None
-        for b in page.locator("button:visible").all():
-            bb = b.bounding_box()
-            right_edge = box["x"] + box["width"]
-            if bb and abs(bb["y"] - box["y"]) < 20 and right_edge - 5 < bb["x"] < right_edge + 80:
-                kebab = b
+        # The ⋮ button: labelled "More actions for <campaign>"; else the button right of "Submit clip"
+        kebab = page.locator("button[aria-label^='More actions']:visible").first
+        if not kebab.count():
+            box = submit.bounding_box()
+            kebab = None
+            for b in page.locator("button:visible").all():
+                bb = b.bounding_box()
+                right_edge = box["x"] + box["width"]
+                if bb and abs(bb["y"] - box["y"]) < 20 and right_edge - 5 < bb["x"] < right_edge + 80:
+                    kebab = b
         if kebab is None:
             raise PostError(f"no ⋮ menu next to Submit clip — screenshot: {_screenshot(page, 'leave_no_menu')}")
-        _click_at(page, kebab)
-        pause(1, 1.8)
+        # Open the menu; a click before the page has finished loading does nothing → up to 3 tries
         item = page.get_by_role("menuitem", name=_LEAVE_ITEM).first
-        if not item.count():
+        for _ in range(3):
+            _click_at(page, kebab)
+            try:
+                item.wait_for(state="visible", timeout=3_000)
+                break
+            except Exception:  # noqa: BLE001 - Playwright TimeoutError: menu didn't open yet
+                page.keyboard.press("Escape")
+                pause(1.5, 2.5)
+        if not item.is_visible():
             raise PostError(f"no 'Leave campaign' in the menu — screenshot: {_screenshot(page, 'leave_no_item')}")
         _click_at(page, item)
         pause(1.5, 2.5)
