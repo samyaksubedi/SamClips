@@ -249,7 +249,11 @@ def read_brief(campaign_id: int, notify_user: bool = True) -> dict:
     if notify_user:
         site_name = BY_KEY[site].name if site in BY_KEY else site
         # Next steps right under the rules: make clips from the footage (+ join if not yet)
-        buttons = [[{"text": "🎬 Make clips", "callback_data": f"cc:{campaign_id}"}]]
+        from samclips.services.posting.scheduler import usable_campaign
+
+        # Make clips only when we can post it somewhere (an X-only campaign gets Join / Leave only)
+        make = {"text": "🎬 Make clips", "callback_data": f"cc:{campaign_id}"}
+        buttons = [[make] if usable_campaign(campaign_id) else []]
         if not joined:
             buttons[0].append({"text": "✅ Join", "callback_data": f"cj:{campaign_id}"})
         else:  # joined — hidden rules you don't like? leave right from the rules message
@@ -261,9 +265,14 @@ def read_brief(campaign_id: int, notify_user: bool = True) -> dict:
 @job_handler("campaign_clips")
 def clips_job(payload: dict) -> None:
     """Make clips for a campaign from its footage links (Telegram 'Make clips' button / dashboard)."""
+    from samclips.core.jobs import PermanentError
     from samclips.services.scout import campaign_clips
 
-    sids = campaign_clips.start(int(payload["campaign_id"]), videos=int(payload.get("videos", 2)))
+    try:
+        sids = campaign_clips.start(int(payload["campaign_id"]), videos=int(payload.get("videos", 2)))
+    except ValueError as exc:  # can't make clips for it (X only, no footage, rules not read) — retrying won't help
+        notify(messages.build("⚠️", "Can't make clips for this campaign", facts=[("💬", str(exc)[:300])]))
+        raise PermanentError(str(exc)) from exc
     notify(
         messages.build(
             "🎬",

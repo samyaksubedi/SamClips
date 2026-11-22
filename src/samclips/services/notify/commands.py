@@ -4,7 +4,8 @@ notify/commands.py — the Telegram mini dashboard: type a command to the bot, g
     /status     is everything running? queue, review, posts, recordings, disk, RAM, paused?
     /review     the next 5 clips waiting for review (previews with Approve / Reject buttons)
     /posts      next scheduled posts + latest posted ones with their views
-    /campaigns  best open campaigns (Rules / Join buttons)
+    /campaigns  your joined campaigns + progress (Make clips / Rules / Leave buttons)
+    /discover   best campaigns you haven't joined (Rules / Join buttons, sorting)
     /creators   creators we clip: clips, approval rate, posts, views
     /live       live watchlist: who is live / recording now
     /earnings   estimated + paid earnings per campaign
@@ -68,7 +69,8 @@ MENU = [
     ("status", "Is everything running?"),
     ("review", "Next clips to review"),
     ("posts", "Scheduled + latest posts"),
-    ("campaigns", "Best open campaigns"),
+    ("campaigns", "Your joined campaigns"),
+    ("discover", "Find new campaigns"),
     ("creators", "Creators we clip"),
     ("live", "Live watchlist"),
     ("earnings", "Earnings so far"),
@@ -107,7 +109,8 @@ HELP_GROUPS = [
                     ("earnings", "💰", "money so far")]),
     ("🎬 Clips & posts", [("clip", "✂️", "send a video link → clips"), ("review", "📥", "clips waiting for you"),
                          ("posts", "📤", "scheduled + latest posts")]),
-    ("🎯 Find work", [("campaigns", "🎯", "best campaigns right now"), ("creators", "👤", "who we clip"),
+    ("🎯 Find work", [("campaigns", "🎯", "your joined campaigns"), ("discover", "🧭", "find new campaigns"),
+                     ("creators", "👤", "who we clip"),
                      ("live", "🔴", "streamers live / recording"), ("alerts", "🔔", "live alerts on/off")]),
     ("⚙️ Control", [("pause", "⏸", "stop everything new"), ("resume", "▶️", "start again"),
                     ("settings", "⚙️", "change settings")]),
@@ -241,9 +244,10 @@ SORT_BUTTONS = [("score", "🏆 Best fit"), ("new", "🆕 Newest"), ("quiet", "�
                 ("budget", "💰 Biggest"), ("pay", "💵 $ per 1K"), ("crowded", "🔥 Most clippers")]  # fmt: skip
 
 
-def cmd_campaigns(sort: str = "score") -> Reply:
+def cmd_discover(sort: str = "score") -> Reply:
     """
-    Top 5 campaigns as a picture board; numbered caption; Rules / Join / Open buttons per campaign,
+    /discover — the top 5 campaigns you have NOT joined (joined ones are on /campaigns, like the
+    dashboard) as a picture board; numbered caption; Rules / Join / Open buttons per campaign,
     then sort buttons (best fit, newest, fewest clippers, biggest, $ per 1K, most clippers).
     """
     from samclips.services import avatars
@@ -252,9 +256,9 @@ def cmd_campaigns(sort: str = "score") -> Reply:
     from samclips.services.scout import service as scout
     from samclips.services.scout.sites import BY_KEY
 
-    camps = [c for c in scout.top(n=12, sort=sort) if c.status != "gone"][:5]
+    camps = [c for c in scout.top(n=20, sort=sort) if c.status != "gone" and not c.joined_at][:5]
     if not camps:
-        return Reply(build("🎯", "No campaigns yet", note="Campaign Scout scans every hour."))
+        return Reply(build("🧭", "Nothing new to discover", note="Campaign Scout scans every hour."))
     items, lines, buttons = [], [], []
     for rank, c in enumerate(camps, start=1):
         site = BY_KEY[c.site].name if c.site in BY_KEY else c.site
@@ -289,7 +293,7 @@ def cmd_campaigns(sort: str = "score") -> Reply:
         buttons.append(row)
     label = dict(SORT_BUTTONS).get(sort, "🏆 Best fit")
     caption = (
-        f"🎯 <b>Top campaigns</b> · {esc(label)}\n\n"
+        f"🧭 <b>Discover</b> · {esc(label)}\n\n"
         + "\n".join(lines)
         + "\n\n<i>📋 Rules  ·  ✅ Join  ·  🌐 Open — tap below · last buttons sort the list</i>"
     )
@@ -298,8 +302,75 @@ def cmd_campaigns(sort: str = "score") -> Reply:
         {"text": ("✓ " if key == sort else "") + text, "callback_data": f"cs:{key}"} for key, text in SORT_BUTTONS
     ]
     buttons += [sort_row[i : i + 3] for i in range(0, len(sort_row), 3)]
+    buttons.append([{"text": "🎯 Your campaigns", "callback_data": "cmd:campaigns"}])
     try:
         photo = boards.campaigns_board(items)
+    except Exception:  # drawing failed → the text still works
+        log.warning("Campaigns board failed", exc_info=True)
+        photo = None
+    return Reply(caption, buttons, photo)
+
+
+def cmd_campaigns() -> Reply:
+    """
+    /campaigns — the campaigns you JOINED (like the dashboard's Campaigns page): a picture board of up to
+    5, one caption line each with its progress, and per campaign 🎬 Make clips · 📋 Rules · 🚪 Leave.
+    New campaigns are on /discover.
+    """
+    from samclips.services import avatars
+    from samclips.services.notify.cards import _money
+    from samclips.services.scout import pictures
+    from samclips.services.scout import service as scout
+    from samclips.services.scout.sites import BY_KEY
+
+    mine = [(c, x) for c, x in scout.joined() if c.status not in ("gone", "ended")]
+    discover = [{"text": "🧭 Discover campaigns", "callback_data": "cmd:discover"}]
+    if not mine:
+        note = "Find one on /discover and tap Join — its rules come right after."
+        return Reply(build("🎯", "No campaigns joined yet", note=note), [discover])
+    items, lines, buttons = [], [], []
+    for rank, (c, x) in enumerate(mine[:5], start=1):
+        site = BY_KEY[c.site].name if c.site in BY_KEY else c.site
+        who = c.creator or c.organizer or site
+        p = x["progress"]
+        chips = [ch for ch in [_pay_chip(c)] if ch]
+        if c.budget_usd:
+            chips.append((f"{_money(max(0.0, c.budget_usd - (c.spent_usd or 0)))} left", "orange"))
+        chips.append(("Joined", "green") if x["usable"] else ("Can't post", "orange"))
+        items.append(
+            boards.CampaignItem(
+                rank=rank, title=c.title, subtitle=f"{who} · {site}",
+                banner=pictures._saved(c.image_url) if c.image_url else None,
+                avatar=avatars.file_for(c.creator_slug) if c.creator_slug else None,
+                avatar_name=who, chips=chips, score=c.score,
+            )
+        )  # fmt: skip
+        # Caption line: who · progress (videos → clips → posts → views), or why it can't be used
+        if not x["usable"]:
+            state = "⚠️ none of our platforms"
+        elif not c.brief:
+            state = "rules not read yet"
+        elif not any(p.values()):
+            state = "no clips yet — tap 🎬"
+        else:
+            state = (f"🎬 {p['videos']} · ✂️ {p['clips_waiting']} to review · 📤 {p['posts_live']} posted"
+                     + (f" · 👁 {_views(p['views'])}" if p["views"] else ""))  # fmt: skip
+        tags = f" · {' '.join(x['required_tags'][:2])}" if x["required_tags"] else ""
+        lines.append(f"{_KEYCAP[rank]} <b>{esc(_short(who, 16))}</b>{esc(tags)}\n      {esc(state)}")
+        row = []
+        if x["usable"] and c.brief:
+            row.append({"text": f"🎬 Clips {rank}", "callback_data": f"cc:{c.id}"})
+        row.append({"text": f"📋 Rules {rank}", "callback_data": f"cb:{c.id}"})
+        row.append({"text": f"🚪 Leave {rank}", "callback_data": f"cx:{c.id}"})
+        buttons.append(row)
+    more = f"\n\n<i>+{len(mine) - 5} more on the dashboard</i>" if len(mine) > 5 else ""
+    caption = (
+        f"🎯 <b>Your campaigns</b> · {len(mine)} joined\n\n" + "\n".join(lines) + more
+        + "\n\n<i>🎬 Make clips · 📋 Rules · 🚪 Leave (asks first) — tap below</i>"
+    )
+    buttons.append(discover)
+    try:
+        photo = boards.campaigns_board(items, "Your campaigns", f"{len(mine)} joined")
     except Exception:  # drawing failed → the text still works
         log.warning("Campaigns board failed", exc_info=True)
         photo = None
@@ -330,7 +401,8 @@ def cmd_creators() -> Reply:
         camps: dict[str, list] = {}
         for c in s.scalars(
             select(Campaign)
-            .where(Campaign.status != "gone", Campaign.gambling.is_(False), Campaign.creator_slug.is_not(None))
+            .where(Campaign.status != "gone", Campaign.gambling.is_(False), Campaign.creator_slug.is_not(None),
+                   Campaign.left_at.is_(None))
             .order_by(Campaign.score.desc())
         ).all():
             camps.setdefault(c.creator_slug, []).append(c)
@@ -618,6 +690,7 @@ COMMANDS: dict[str, Callable[[], Reply]] = {
     "review": cmd_review,
     "posts": cmd_posts,
     "campaigns": cmd_campaigns,
+    "discover": cmd_discover,
     "creators": cmd_creators,
     "live": cmd_live,
     "earnings": cmd_earnings,

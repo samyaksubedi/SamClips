@@ -204,10 +204,12 @@ ROW_H = 210
 THUMB = (300, 169)  # 16:9
 
 
-def campaigns_board(items: list[CampaignItem]) -> Path:
+def campaigns_board(
+    items: list[CampaignItem], title: str = "Top campaigns", subtitle: str = "Best fit for your niche"
+) -> Path:
     """Ranked campaign rows (see module docstring)."""
     height = PAD + 116 + len(items) * (ROW_H + GAP) + PAD - GAP
-    img, d, y = _header("Top campaigns", f"Best fit for your niche · {_now()}", height)
+    img, d, y = _header(title, f"{subtitle} · {_now()}", height)  # /discover: best fit · /campaigns: yours
     for it in items:
         # White card for the row
         d.rounded_rectangle((PAD, y, W - PAD, y + ROW_H), radius=26, fill=WHITE)

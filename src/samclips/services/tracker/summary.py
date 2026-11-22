@@ -86,7 +86,11 @@ def day_numbers(now: datetime | None = None) -> DayNumbers:
             .limit(1)
         ).first()
         # --- Campaigns found today (gambling never counts) ---
-        new_camps = s.scalars(select(Campaign).where(Campaign.first_seen >= since, Campaign.gambling.is_(False))).all()
+        new_camps = s.scalars(
+            select(Campaign).where(
+                Campaign.first_seen >= since, Campaign.gambling.is_(False), Campaign.left_at.is_(None)
+            )
+        ).all()
         best = max(new_camps, key=lambda c: c.score, default=None)
         best_campaign = (best.title, best.score) if best else None
         # --- Machine ---

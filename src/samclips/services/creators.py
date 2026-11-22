@@ -143,6 +143,7 @@ def sync() -> dict:
                     Campaign.kind == "clipping",
                     Campaign.gambling.is_(False),
                     Campaign.status != "gone",
+                    Campaign.left_at.is_(None),  # left = gone for us
                     Campaign.score >= MIN_CAMPAIGN_SCORE,
                 )
             ).all()

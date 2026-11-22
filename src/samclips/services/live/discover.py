@@ -101,7 +101,8 @@ def _enrich(streams: list[LiveStream]) -> None:
             st.creator_name = row.name if row else slug
             camps = s.scalars(
                 select(Campaign)
-                .where(Campaign.creator_slug == slug, Campaign.status == "open", Campaign.gambling.is_(False))
+                .where(Campaign.creator_slug == slug, Campaign.status == "open", Campaign.gambling.is_(False),
+                       Campaign.left_at.is_(None))
                 .order_by(Campaign.score.desc())
             ).all()
             st.campaigns = len(camps)

@@ -611,75 +611,13 @@ def _campaign_dict(c) -> dict:  # noqa: ANN001 - Campaign row
 @router.get("/campaigns/mine")
 def my_campaigns() -> list[dict]:
     """
-    The campaigns you JOINED (the Campaigns page — Discover shows the rest), each with its progress:
-    videos queued for it, clips (waiting / approved), posts (scheduled / live), submissions
-    (submitted / to do by hand / failed), views, and whether we can post it at all.
-    Declared before /campaigns/{id} so "mine" isn't read as an id.
+    The campaigns you JOINED (the Campaigns page — Discover shows the rest), each with its progress
+    (scout.service.joined(), shared with Telegram /campaigns). Declared before /campaigns/{id} so
+    "mine" isn't read as an id.
     """
-    from collections import Counter
+    from samclips.services.scout import service as scout
 
-    from samclips.core.models import Campaign, Post, Submission
-    from samclips.services.pipeline import load_options
-    from samclips.services.posting.scheduler import usable_campaign
-
-    with session_scope() as s:
-        rows = s.scalars(
-            select(Campaign).where(Campaign.joined_at.is_not(None)).order_by(Campaign.joined_at.desc())
-        ).all()
-        ids = {c.id for c in rows}
-        # Videos made for a campaign: options live in sources/<id>/options.json
-        videos: dict[int, Counter] = {cid: Counter() for cid in ids}
-        source_campaign: dict[int, int] = {}
-        for sid, status in s.execute(select(Source.id, Source.status)).all():
-            cid = int(load_options(sid).get("campaign_id") or 0)
-            if cid in ids:
-                videos[cid][status] += 1
-                source_campaign[sid] = cid
-        clips: dict[int, Counter] = {cid: Counter() for cid in ids}
-        if source_campaign:
-            for sid, status in s.execute(
-                select(Moment.source_id, Clip.status)
-                .join(Clip, Clip.moment_id == Moment.id)
-                .where(Moment.source_id.in_(source_campaign))
-            ).all():
-                clips[source_campaign[sid]][status] += 1
-        posts: dict[int, Counter] = {cid: Counter() for cid in ids}
-        views: Counter = Counter()
-        for cid, status, v in s.execute(
-            select(Post.campaign_id, Post.status, Post.views).where(Post.campaign_id.in_(ids))
-        ).all():
-            posts[cid][status] += 1
-            views[cid] += v or 0
-        subs: dict[int, Counter] = {cid: Counter() for cid in ids}
-        for cid, status in s.execute(
-            select(Submission.campaign_id, Submission.status).where(Submission.campaign_id.in_(ids))
-        ).all():
-            subs[cid][status] += 1
-        out = []
-        for c in rows:
-            brief = c.brief or {}
-            v, cl, p, sb = videos[c.id], clips[c.id], posts[c.id], subs[c.id]
-            out.append({
-                **_campaign_dict(c),
-                "joined_at": c.joined_at.isoformat(),
-                "usable": usable_campaign(c.id),  # False = e.g. X only — nothing we can post
-                "blockers": [b.get("rule") for b in brief.get("blockers") or [] if b.get("rule")],
-                "required_tags": brief.get("required_tags") or [],
-                "deadline": brief.get("deadline"),
-                "min_views_per_clip": brief.get("min_views_per_clip"),
-                "progress": {
-                    "videos": sum(v.values()),
-                    "videos_working": sum(n for st, n in v.items() if st not in ("done", "failed", "skipped")),
-                    "clips_waiting": cl["pending_review"],
-                    "clips_approved": cl["approved"],
-                    "posts_scheduled": p["scheduled"] + p["posting"],
-                    "posts_live": p["posted"],
-                    "submitted": sb["submitted"],
-                    "submit_by_hand": sb["manual"] + sb["pending"] + sb["failed"],
-                    "views": int(views[c.id]),
-                },
-            })  # fmt: skip
-        return out
+    return [{**_campaign_dict(c), **extra} for c, extra in scout.joined()]
 
 
 @router.get("/campaigns/{campaign_id}")
@@ -754,7 +692,8 @@ def _creator_stats(s, slug: str) -> dict:  # noqa: ANN001 - Session
     ).all()
     camps = s.scalars(
         select(Campaign)
-        .where(Campaign.creator_slug == slug, Campaign.status != "gone", Campaign.gambling.is_(False))
+        .where(Campaign.creator_slug == slug, Campaign.status != "gone", Campaign.gambling.is_(False),
+               Campaign.left_at.is_(None))  # left campaigns are gone for us
         .order_by(Campaign.score.desc())
     ).all()
     best = camps[0] if camps else None

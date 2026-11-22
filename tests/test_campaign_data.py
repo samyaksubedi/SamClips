@@ -101,7 +101,7 @@ def test_campaigns_command_has_sort_buttons(temp_db, monkeypatch) -> None:  # no
     with db.session_scope() as s:
         s.add(Campaign(site="contentrewards", key="k", title="Kai pool", score=90, clippers=832, pool_usd=10000,
                        pay_model="pool", url="https://contentrewards.com/c/campaigns/k"))  # fmt: skip
-    reply = commands.cmd_campaigns("quiet")
+    reply = commands.cmd_discover("quiet")
     data = [b["callback_data"] for row in reply.buttons for b in row if "callback_data" in b]
     assert "cs:new" in data and "cs:quiet" in data
     assert any(b["text"].startswith("✓ ") for row in reply.buttons for b in row)
