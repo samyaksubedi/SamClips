@@ -325,6 +325,9 @@ class Account(Base):
     handle: Mapped[str] = mapped_column(String(120))  # "@gta6moments"
     # tiktok/instagram/x post through the channel's bot browser; youtube through the official API
     status: Mapped[str] = mapped_column(String(20), default="warming")  # warming | active | paused | logged_out
+    # The platform refuses uploads until then (YouTube "Daily upload limit reached" on an unverified
+    # channel → 24 h): no post of this account is scheduled before it
+    blocked_until: Mapped[datetime | None] = mapped_column(nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 

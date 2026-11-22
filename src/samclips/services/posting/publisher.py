@@ -232,6 +232,9 @@ def _publish(post_id: int, dry: bool, *, quiet: bool = False) -> str | None:
                 link=("Open profile", profile),
             ))  # fmt: skip
             return None
+    except youtube.UploadLimit as exc:
+        _upload_limit(post_id, job, str(exc))
+        return None
     except (NoRAM, BrowserBusy) as exc:
         # Not the post's fault: the laptop is short on RAM / the browser is busy → try again in 20 min
         with session_scope() as s:
@@ -286,6 +289,32 @@ def _label_disclosure(post_id: int) -> str | None:
         return None
     kind = brief.get("disclosure_type") or disclosure_kind(disclosure)
     return disclosure if kind == "label" else None
+
+
+def _upload_limit(post_id: int, job: dict, why: str) -> None:
+    """
+    The platform's daily upload cap (YouTube, unverified channel): this account gets no posts for 24 h —
+    this one and its other scheduled ones move to after that; Instagram / TikTok go on. Told once.
+    """
+    from samclips.services.posting import scheduler
+
+    with session_scope() as s:
+        post = s.get(Post, post_id)
+        acc = s.get(Account, post.account_id)
+        first = acc.blocked_until is None or acc.blocked_until.replace(tzinfo=UTC) < datetime.now(UTC)
+        acc.blocked_until = datetime.now(UTC) + timedelta(hours=24)
+        post.status, post.error, post.attempt_at = "scheduled", why, None
+        until = acc.blocked_until
+    scheduler.reschedule_all()  # this account's posts land after `until` (scheduler honours blocked_until)
+    if first:
+        from samclips.core.timefmt import day_clock
+
+        notify(messages.build(
+            "⏸", f"{job['platform'].title()} daily upload limit · {job['handle']}",
+            facts=[("💬", why), ("🗓", f"{job['platform'].title()} posts wait until {day_clock(until)}"),
+                   ("✅", "Instagram and TikTok keep posting"),
+                   ("🔓", "Lift it for good: verify the channel by phone (youtube.com/verify)")],
+        ))  # fmt: skip
 
 
 def _already_live(job: dict, since: datetime) -> str | None:

@@ -165,6 +165,10 @@ def _studio_steps(page, channel: str, video: Path, title: str, description: str,
         pause(2, 3)
         page.locator("input[type='file']").first.set_input_files(str(video))
         pause(6, 9)
+        # Unverified channels get a small daily cap: "Daily upload limit reached … verify or wait 24 hours"
+        if "daily upload limit reached" in page.inner_text("body").lower():
+            _close_upload_dialog(page)
+            raise UploadLimit("YouTube's daily upload limit is reached (verify the channel to lift it)")
         # Title + description (contenteditable boxes; the title is pre-filled with the file name)
         _need(page, live, "textbox", 60_000, "title text box")
         boxes = page.locator(healing.selectors("youtube_studio", "textbox", STUDIO["textbox"])[0])
@@ -308,6 +312,10 @@ def _need(page, live: bool, key: str, wait_ms: int, what: str):  # noqa: ANN001,
         shot = _screenshot(page, "youtube_failed")
         raise PostError(f"couldn't find the {what} in YouTube Studio (page changed?) — screenshot: {shot}")
     return loc
+
+
+class UploadLimit(PostError):
+    """YouTube: "Daily upload limit reached" — no uploads on this channel for ~24 h."""
 
 
 def _replace_text(page, box, text: str) -> None:  # noqa: ANN001

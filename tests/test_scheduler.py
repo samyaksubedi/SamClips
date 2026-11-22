@@ -180,3 +180,22 @@ def test_fast_pace_posts_every_10_to_15_minutes(setup) -> None:  # noqa: ANN001
     gaps = [(b - a).total_seconds() / 60 for a, b in zip(sorted(times), sorted(times)[1:], strict=False)]
     assert all(10 <= g <= 15.01 for g in gaps), gaps
     assert len({round(g) for g in gaps}) > 1  # random, not a fixed beat
+
+
+def test_blocked_account_gets_no_posts_before_its_block_ends(setup) -> None:  # noqa: ANN001
+    """YouTube's daily upload limit → that account's next slot is after blocked_until (others unaffected)."""
+    from datetime import UTC, datetime, timedelta
+
+    from samclips.core import db
+    from samclips.core.models import Account, Channel
+    from samclips.services.posting import scheduler
+
+    now = datetime(2026, 11, 22, 12, 0, tzinfo=UTC)
+    with db.session_scope() as s:
+        ch = s.query(Channel).first()
+        ch.min_gap_min, ch.posts_per_day, ch.audience = 10, 500, "always"
+        yt = s.query(Account).filter(Account.platform == "youtube").one()
+        tt = s.query(Account).filter(Account.platform == "tiktok").one()
+        yt.blocked_until = now + timedelta(hours=24)
+        assert scheduler._next_slot(s, yt, ch, now) >= now + timedelta(hours=24)
+        assert scheduler._next_slot(s, tt, ch, now) < now + timedelta(hours=1)

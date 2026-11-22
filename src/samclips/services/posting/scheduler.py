@@ -176,6 +176,9 @@ def _next_slot(s, acc: Account, channel: Channel, now: datetime, campaign_id: in
         ).all()
     ) if camp_limit else Counter()
     candidate = now + timedelta(minutes=5)
+    if acc.blocked_until is not None:  # the platform refuses uploads until then (YouTube daily limit)
+        until = acc.blocked_until.replace(tzinfo=UTC) if acc.blocked_until.tzinfo is None else acc.blocked_until
+        candidate = max(candidate, until)
     for _ in range(20_000):  # each pass jumps past a post / to the next window → ends fast
         slot = audiences.next_in_window(candidate, windows)
         if slot is None:
