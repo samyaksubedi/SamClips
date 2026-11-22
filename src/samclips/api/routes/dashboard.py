@@ -680,12 +680,23 @@ def _creator_stats(s, slug: str) -> dict:  # noqa: ANN001 - Session
             .group_by(Clip.status)
         ).all()
     )
-    reviewed = by_status.get("approved", 0) + by_status.get("rejected", 0)
+    # Clips cleared in bulk (review backlog clean-up) were never judged → not "rejected" in the numbers
+    from samclips.services.pipeline import BULK_REJECT_REASON
+
+    cleared = s.scalar(
+        select(func.count(Clip.id))
+        .join(Moment, Clip.moment_id == Moment.id)
+        .join(Source, Moment.source_id == Source.id)
+        .where(Source.creator_slug == slug, Clip.status == "rejected", Clip.reject_reason == BULK_REJECT_REASON)
+    ) or 0
+    rejected = by_status.get("rejected", 0) - cleared
+    reviewed = by_status.get("approved", 0) + rejected
     reasons = s.execute(
         select(Clip.reject_reason, func.count(Clip.id))
         .join(Moment, Clip.moment_id == Moment.id)
         .join(Source, Moment.source_id == Source.id)
-        .where(Source.creator_slug == slug, Clip.status == "rejected", Clip.reject_reason.is_not(None))
+        .where(Source.creator_slug == slug, Clip.status == "rejected", Clip.reject_reason.is_not(None),
+               Clip.reject_reason != BULK_REJECT_REASON)
         .group_by(Clip.reject_reason)
         .order_by(func.count(Clip.id).desc())
         .limit(5)
@@ -701,7 +712,8 @@ def _creator_stats(s, slug: str) -> dict:  # noqa: ANN001 - Session
         "clips": sum(v for k, v in by_status.items() if k not in ("failed", "skipped", "rendering")),
         "pending": by_status.get("pending_review", 0),
         "approved": by_status.get("approved", 0),
-        "rejected": by_status.get("rejected", 0),
+        "rejected": rejected,
+        "cleared": cleared,  # bulk clean-up — not counted as rejected
         "approval_rate": round(by_status.get("approved", 0) / reviewed, 3) if reviewed else None,
         "videos": s.scalar(select(func.count(Source.id)).where(Source.creator_slug == slug)) or 0,
         "campaigns": len(camps),

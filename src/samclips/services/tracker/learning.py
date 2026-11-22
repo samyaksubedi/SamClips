@@ -15,7 +15,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from samclips.core.db import session_scope
 from samclips.core.models import Clip, Moment, Post, Source
@@ -132,7 +132,10 @@ def insights() -> dict:
             for r in s.scalars(select(Clip.reject_reason).where(Clip.status == "rejected"))
             if r != BULK_REJECT_REASON  # a bulk clean-up isn't a real rejection
         )
-    reviewed = statuses.get("approved", 0) + statuses.get("rejected", 0)
+    # Bulk clean-ups were never judged → left out of the approval rate
+    with session_scope() as s:
+        cleared = s.scalar(select(func.count(Clip.id)).where(Clip.reject_reason == BULK_REJECT_REASON)) or 0
+    reviewed = statuses.get("approved", 0) + statuses.get("rejected", 0) - cleared
     posts = _posted()
     return {
         "clips": dict(statuses),

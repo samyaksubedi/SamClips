@@ -212,6 +212,8 @@ export type Creator = {
   pending: number
   approved: number
   rejected: number
+  /** cleared in bulk (review backlog clean-up) — not counted as rejected */
+  cleared?: number
   approval_rate: number | null
   videos: number
   campaigns: number

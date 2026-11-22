@@ -130,7 +130,7 @@ export function CreatorPage() {
 
       {/* KPI tiles */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatTile icon={<Clapperboard className="size-4" />} label="Clips" value={c ? c.clips : '—'} hint={c ? `${c.pending} waiting for review` : undefined} />
+        <StatTile icon={<Clapperboard className="size-4" />} label="Clips" value={c ? c.clips : '—'} hint={c ? `${c.pending} waiting for review${c.cleared ? ` · ${c.cleared} cleared in bulk` : ''}` : undefined} />
         <StatTile
           icon={<CheckCircle2 className="size-4" />}
           label="Approval rate"
