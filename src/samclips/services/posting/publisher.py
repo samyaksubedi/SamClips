@@ -291,18 +291,24 @@ def _label_disclosure(post_id: int) -> str | None:
     return disclosure if kind == "label" else None
 
 
+UPLOAD_LIMIT_RECHECK_H = 3  # YouTube's cap resets within 24 h; verifying the channel can lift it sooner
+
+
 def _upload_limit(post_id: int, job: dict, why: str) -> None:
     """
-    The platform's daily upload cap (YouTube, unverified channel): this account gets no posts for 24 h —
-    this one and its other scheduled ones move to after that; Instagram / TikTok go on. Told once.
+    The platform's daily upload cap (YouTube): this account gets no posts for UPLOAD_LIMIT_RECHECK_H —
+    then the next post tries again (a refused upload leaves nothing behind), so a lifted cap (verified
+    channel, new day) is noticed within hours. Instagram / TikTok go on. Told once.
     """
     from samclips.services.posting import scheduler
 
     with session_scope() as s:
         post = s.get(Post, post_id)
         acc = s.get(Account, post.account_id)
-        first = acc.blocked_until is None or acc.blocked_until.replace(tzinfo=UTC) < datetime.now(UTC)
-        acc.blocked_until = datetime.now(UTC) + timedelta(hours=24)
+        # Told once per episode: a re-check that's refused again (block just ran out) stays quiet
+        last = acc.blocked_until.replace(tzinfo=UTC) if acc.blocked_until else None
+        first = last is None or last < datetime.now(UTC) - timedelta(hours=24)
+        acc.blocked_until = datetime.now(UTC) + timedelta(hours=UPLOAD_LIMIT_RECHECK_H)
         post.status, post.error, post.attempt_at = "scheduled", why, None
         until = acc.blocked_until
     scheduler.reschedule_all()  # this account's posts land after `until` (scheduler honours blocked_until)
@@ -311,7 +317,9 @@ def _upload_limit(post_id: int, job: dict, why: str) -> None:
 
         notify(messages.build(
             "⏸", f"{job['platform'].title()} daily upload limit · {job['handle']}",
-            facts=[("💬", why), ("🗓", f"{job['platform'].title()} posts wait until {day_clock(until)}"),
+            facts=[("💬", why),
+                   ("🗓", f"{job['platform'].title()} posts wait — trying again {day_clock(until)}, "
+                         f"then every {UPLOAD_LIMIT_RECHECK_H} h until it's lifted"),
                    ("✅", "Instagram and TikTok keep posting"),
                    ("🔓", "Lift it for good: verify the channel by phone (youtube.com/verify)")],
         ))  # fmt: skip
