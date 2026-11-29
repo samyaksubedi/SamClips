@@ -188,6 +188,7 @@ def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
         once:         stop when the queue is empty (useful for testing)
     """
     # Import handlers so their @job_handler decorators register them
+    from samclips.services import compilation as _compilation  # noqa: F401 - registers make_compilation
     from samclips.services import pipeline
     from samclips.services.indexer import service as _indexer  # noqa: F401 - registers index_run
     from samclips.services.posting import deleter as _deleter  # noqa: F401 - registers delete_clip_everywhere
@@ -261,6 +262,13 @@ def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
                 from samclips.services import upkeep
 
                 upkeep.run_hourly()
+                # Creator Playbooks older than a week are rebuilt from the latest posts + reviews
+                try:
+                    from samclips.services import playbook
+
+                    playbook.rebuild_due()
+                except Exception:
+                    log.exception("Playbook rebuild failed")
         # Paused from Telegram (/pause): take no new jobs until /resume
         # Paused: no NEW work — only follow-ups of something already live (a post's submission)
         job = _claim_next_job(FOLLOW_UP_JOBS) if paused else _claim_next_job()

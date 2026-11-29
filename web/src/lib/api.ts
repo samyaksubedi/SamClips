@@ -303,6 +303,22 @@ export type AccountInfo = {
   upcoming: { day: string; scheduled: number }[]
 }
 
+/** Creator Playbook (services/playbook.py, PLAN F): what works for one creator + your notes */
+export type PlaybookRow = { label: string; posts: number; median: number }
+export type Playbook = {
+  data: {
+    posts?: number
+    length?: PlaybookRow[]
+    looks?: PlaybookRow[]
+    hours?: PlaybookRow[]
+    platforms?: PlaybookRow[]
+    approval?: { reviewed: number; approved: number; rate: number | null }
+    reject_reasons?: { reason: string; times: number }[]
+    built_at?: string
+  }
+  notes: string
+}
+
 /** One clip going out on one account */
 export type Post = {
   id: number
@@ -467,6 +483,10 @@ export const api = {
   campaignAction: (id: number, action: 'rules' | 'join' | 'clips' | 'leave') => post<{ job_id: number }>(`/api/campaigns/${id}/${action}`),
   channels: () => request<Channel[]>('/api/channels'),
   accounts: () => request<AccountInfo[]>('/api/accounts'),
+  playbook: (slug: string) => request<Playbook>(`/api/creators/${slug}/playbook`),
+  setPlaybookNotes: (slug: string, notes: string) =>
+    request<Playbook>(`/api/creators/${slug}/playbook`, { method: 'PUT', body: JSON.stringify({ notes }) }),
+  rebuildPlaybook: (slug: string) => post<Playbook>(`/api/creators/${slug}/playbook/rebuild`),
   liveNow: () => request<LiveNow[]>('/api/live/discover'),
   recordLive: (channelId: string) => post<{ id: number }>(`/api/live/discover/${channelId}/record`),
   posts: (status: 'upcoming' | 'done' | 'all', creator?: string) =>

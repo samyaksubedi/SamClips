@@ -794,6 +794,41 @@ def set_creator_alerts(slug: str, body: AlertsBody) -> dict:
     return {"slug": slug, "live_alerts": body.on}
 
 
+class NotesBody(BaseModel):
+    """Body of PUT /api/creators/{slug}/playbook."""
+
+    notes: str = ""
+
+
+@router.get("/creators/{slug}/playbook")
+def creator_playbook(slug: str) -> dict:
+    """The Creator Playbook: what works for this creator (PLAN F) + your own notes."""
+    from samclips.services import playbook
+
+    return playbook.view(slug)
+
+
+@router.put("/creators/{slug}/playbook")
+def set_creator_notes(slug: str, body: NotesBody) -> dict:
+    """Save your notes for this creator (sent to Claude with every video of them)."""
+    from samclips.services import playbook
+
+    try:
+        playbook.set_notes(slug, body.notes)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return playbook.view(slug)
+
+
+@router.post("/creators/{slug}/playbook/rebuild")
+def rebuild_creator_playbook(slug: str) -> dict:
+    """Rebuild the playbook now (normally weekly)."""
+    from samclips.services import playbook
+
+    playbook.build(slug)
+    return playbook.view(slug)
+
+
 @router.get("/campaigns/{campaign_id}/brief")
 def campaign_brief(campaign_id: int) -> dict:
     """The campaign's rules (None until read) + whether we joined it."""

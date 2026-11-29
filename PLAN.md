@@ -717,7 +717,10 @@ render 0, hourly expiry of 48 h-old Review clips / ended campaigns). Was: 1 clip
 - Unposted clips expire after ~48 h (stream clips go stale); campaign clips keep their deadline.
 - Each campaign / creator gets a fair share of the budget; the queue posts best score first.
 
-**E. Clearly edited automatic clips (TikTok "unoriginal content").** Today every automatic clip
+**E. Clearly edited automatic clips (TikTok "unoriginal content").** ✅ built 2026-11-29 —
+look rotation (`auto_look_rotation`, studio/bridge.py; Clip.look saved), context-headline hook rule,
+"best moments" compilations every N-th video (`services/compilation.py`, `compilation_every` 5).
+Was: every automatic clip
 is the same light edit (vertical crop + captions + 2.5 s hook box + silence cuts), and the look
 comes only from the layered Style Template (default → niche → creator); Studio looks are off.
 - Each channel gets 3–5 Studio looks (caption style, styled hook, card / PiP / emoji, watermark),
@@ -726,7 +729,10 @@ comes only from the layered Style Template (default → niche → creator); Stud
 - Sometimes a compilation (2–3 moments of one stream, joined with pieces).
 - Captions / titles always varied. Campaign rules (exact caption, no edits) still win.
 
-**F. Creator Playbook — what works for each creator, learned and used.** Today the pieces exist
+**F. Creator Playbook — what works for each creator, learned and used.** ✅ built 2026-11-29 —
+`services/playbook.py` (length / look / hour / platform medians, approval + reject reasons, your
+notes; weekly rebuild), fed to moment picking + look weights; creator page "Playbook" tab.
+Not yet used for: clip budget order, posting hours per creator. Was: the pieces existed
 separately: a creator style layer (`assets/templates/creator/ishowspeed.json`), the Viral
 Indexer's playbook (from OTHER people's viral clips), reject reasons per creator (Creators page,
 fed to Claude as "avoid similar"), and the learning loop (our best / worst hooks by views).

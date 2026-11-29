@@ -1,6 +1,8 @@
 // pages/CreatorDetail.tsx — one creator: KPI tiles + tabs (Campaigns · Clips · Posts · Videos).
 // The tab lives in the URL (?tab=clips) so links and the back button work.
-import { ArrowLeft, Bell, BellOff, CheckCircle2, Clapperboard, Eye, Send, Target } from 'lucide-react'
+import { ArrowLeft, Bell, BellOff, BookOpen, CheckCircle2, Clapperboard, Eye, Send, Target } from 'lucide-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 import { toast } from 'sonner'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { Button } from '@/components/ui/button'
@@ -14,12 +16,13 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useCreator, useCreatorAlerts, useCreatorSources } from '@/hooks/queries'
+import { api, type PlaybookRow } from '@/lib/api'
 import { ago, compact, duration } from '@/lib/format'
 import { DiscoverPage } from '@/pages/Discover'
 import { PostsTable } from '@/pages/Posting'
 import { ReviewPage } from '@/pages/Review'
 
-const TABS = ['campaigns', 'clips', 'posts', 'videos'] as const
+const TABS = ['campaigns', 'clips', 'posts', 'videos', 'playbook'] as const
 
 /** Videos tab: this creator's source videos and live cuts */
 function VideosTab({ slug }: { slug: string }) {
@@ -54,6 +57,70 @@ function VideosTab({ slug }: { slug: string }) {
         </Table>
       </CardContent>
     </Card>
+  )
+}
+
+/** One playbook table: label · posts · median views, best first */
+function PlaybookTable({ title, rows }: { title: string; rows?: PlaybookRow[] }) {
+  return (
+    <Card className="gap-2">
+      <CardHeader><CardTitle className="text-sm">{title}</CardTitle></CardHeader>
+      <CardContent className="grid gap-1 text-sm">
+        {(rows ?? []).map((r, i) => (
+          <div key={r.label} className="flex justify-between gap-2">
+            <span className={i === 0 ? 'font-medium' : ''}>{r.label}</span>
+            <span className="text-muted-foreground tabular-nums">{compact(r.median)} median · {r.posts} posts</span>
+          </div>
+        ))}
+        {!rows?.length && <p className="text-muted-foreground text-xs">Not enough posts yet (needs 3 per group).</p>}
+      </CardContent>
+    </Card>
+  )
+}
+
+/** Playbook tab — what works for this creator (rebuilt weekly) + your notes for Claude */
+function PlaybookTab({ slug }: { slug: string }) {
+  const qc = useQueryClient()
+  const { data } = useQuery({ queryKey: ['playbook', slug], queryFn: () => api.playbook(slug) })
+  const [notes, setNotes] = useState<string | null>(null)
+  const save = useMutation({
+    mutationFn: (text: string) => api.setPlaybookNotes(slug, text),
+    onSuccess: (p) => { qc.setQueryData(['playbook', slug], p); setNotes(null); toast.success('Notes saved — Claude reads them with every video of this creator') },
+    onError: (e) => toast.error(String(e)),
+  })
+  const rebuild = useMutation({
+    mutationFn: () => api.rebuildPlaybook(slug),
+    onSuccess: (p) => { qc.setQueryData(['playbook', slug], p); toast.success('Playbook rebuilt') },
+  })
+  const d = data?.data ?? {}
+  const text = notes ?? data?.notes ?? ''
+  return (
+    <div className="grid gap-4">
+      <Card className="gap-2">
+        <CardHeader><CardTitle className="text-sm">Your notes for Claude</CardTitle></CardHeader>
+        <CardContent className="grid gap-2">
+          <textarea className="bg-muted min-h-20 rounded-md px-3 py-2 text-sm outline-none focus:ring-1" value={text}
+            placeholder="e.g. Only clips where he talks to chat; skip menus and loading screens"
+            onChange={(e) => setNotes(e.target.value)} />
+          <div className="flex items-center justify-between">
+            <span className="text-muted-foreground text-xs">
+              {d.built_at ? `Numbers from ${d.posts ?? 0} posts · rebuilt ${ago(d.built_at)}` : 'Numbers not built yet'}
+              {d.approval?.rate != null && ` · you approve ${Math.round(d.approval.rate * 100)}%`}
+            </span>
+            <div className="flex gap-2">
+              <Button size="sm" variant="ghost" disabled={rebuild.isPending} onClick={() => rebuild.mutate()}>Rebuild now</Button>
+              <Button size="sm" disabled={notes === null || save.isPending} onClick={() => save.mutate(text)}>Save notes</Button>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+      <div className="grid gap-4 md:grid-cols-2">
+        <PlaybookTable title="Clip length" rows={d.length} />
+        <PlaybookTable title="Look" rows={d.looks} />
+        <PlaybookTable title="Posting hour (your time)" rows={d.hours} />
+        <PlaybookTable title="Platform" rows={d.platforms} />
+      </div>
+    </div>
   )
 }
 
@@ -161,11 +228,13 @@ export function CreatorPage() {
           <TabsTrigger value="clips"><Clapperboard /> Clips{c ? <span className="text-muted-foreground ml-1 tabular-nums">{c.clips}</span> : null}</TabsTrigger>
           <TabsTrigger value="posts"><Send /> Posts</TabsTrigger>
           <TabsTrigger value="videos">Videos{c ? <span className="text-muted-foreground ml-1 tabular-nums">{c.videos}</span> : null}</TabsTrigger>
+          <TabsTrigger value="playbook"><BookOpen /> Playbook</TabsTrigger>
         </TabsList>
         <TabsContent value="campaigns" className="mt-4"><DiscoverPage creator={slug} /></TabsContent>
         <TabsContent value="clips" className="mt-4"><ReviewPage creator={slug} counts={c?.by_status} /></TabsContent>
         <TabsContent value="posts" className="mt-4"><PostsTab slug={slug} /></TabsContent>
         <TabsContent value="videos" className="mt-4"><VideosTab slug={slug} /></TabsContent>
+        <TabsContent value="playbook" className="mt-4"><PlaybookTab slug={slug} /></TabsContent>
       </Tabs>
     </div>
   )

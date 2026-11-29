@@ -46,6 +46,7 @@ class RenderResult:
     duration: float
     layouts: dict[str, float]  # layout name → seconds used
     cold_open: bool = False
+    look: str = ""  # the Studio look it got (empty = the clipper's own look), PLAN scaling E/F
 
 
 @dataclass
@@ -69,6 +70,7 @@ def render_clip(
     out_dir: Path,
     facecam: Facecam | None = None,
     teaser: tuple[float, float] | None = None,
+    look_weights: dict[str, float] | None = None,
 ) -> RenderResult:
     """
     Render the moment [start, end] of `video_path` into `out_dir/clip.mp4`.
@@ -154,7 +156,7 @@ def render_clip(
     from samclips.services.studio import bridge
 
     studio_look = (
-        bridge.clip_layers(clip_words, hook_text, template.hook.seconds, clip_duration, out_dir)
+        bridge.clip_layers(clip_words, hook_text, template.hook.seconds, clip_duration, out_dir, look_weights)
         if bridge.active()
         else None
     )
@@ -310,7 +312,10 @@ def render_clip(
         f", cold open {teaser[1] - teaser[0]:.1f}s" if teaser_pieces else "",
         used,
     )
-    return RenderResult(path=out_path, duration=round(clip_duration, 2), layouts=used, cold_open=bool(teaser_pieces))
+    return RenderResult(
+        path=out_path, duration=round(clip_duration, 2), layouts=used, cold_open=bool(teaser_pieces),
+        look=studio_look.look if studio_look else "",
+    )
 
 
 def _punch_times(

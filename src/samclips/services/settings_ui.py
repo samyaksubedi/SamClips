@@ -124,6 +124,9 @@ GROUPS: tuple[Group, ...] = (
              max=100),
         Item("min_clip_score", "Min clip score", "Moments scored lower (0–100) are never rendered.", "int",
              presets=(55, 65, 75), min=0, max=100, step=5),
+        Item("compilation_every", "Best-moments compilation", "Every N-th video also gets one clip that joins "
+             "2–3 strong moments that weren't rendered (goes to Review).", "choice", options=(0, 3, 5, 10),
+             labels=("Off", "Every 3rd video", "Every 5th video", "Every 10th video")),
         Item("clip_min_sec", "Shortest clip", "Seconds.", "float", presets=(10.0, 15.0, 20.0), min=5, max=120,
              unit="s"),
         Item("clip_max_sec", "Longest clip", "Seconds.", "float", presets=(45.0, 60.0, 90.0), min=10, max=180,
@@ -154,6 +157,9 @@ GROUPS: tuple[Group, ...] = (
              options=("classic", *_CAPTION_STYLES), labels=("Classic", *_CAPTION_LABELS)),
         Item("auto_studio_preset", "Auto-clip Studio preset", "Name of a saved Studio preset: its hook look, "
              "watermark and emoji go on every automatic clip (empty = off).", "text"),
+        Item("auto_look_rotation", "Look rotation", "Several looks taken in turn so no two clips in a row look "
+             "the same: saved Studio preset names or caption style keys, comma-separated (empty = off). Looks "
+             "that do well for a creator are picked more often.", "text"),
     )),
     Group("downloads", "Downloads", "⬇️", "Video quality and disk use", (
         Item("download_max_height", "Max quality", "Higher keeps small facecams sharp.", "choice",

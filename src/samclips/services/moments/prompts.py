@@ -52,6 +52,8 @@ HOOK TEXT (on screen during the first 2-3 seconds) — the most important part
 Write 3 different hook options, then pick the best one as "hook".
 Rules:
 - max 7 words, plain words, present tense
+- a CONTEXT HEADLINE: someone scrolling with the sound off understands what is happening in THIS
+  clip from the hook alone (it also marks the clip as edited, not a raw re-upload)
 - SPECIFIC: name the person/thing/situation (who did what, to whom)
 - creates a curiosity gap or tension the clip resolves
 - works together with the payoff teaser playing underneath it

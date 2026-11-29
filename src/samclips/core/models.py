@@ -104,6 +104,9 @@ class Clip(Base):
     file_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     duration_sec: Mapped[float | None] = mapped_column(Float, nullable=True)
     template_name: Mapped[str] = mapped_column(String(100), default="default")
+    # The Studio look it got from the look rotation ("preset:Bold" / "style:mrbeast"; None = the
+    # clipper's own) — the Creator Playbook learns which looks do well per creator (PLAN E/F)
+    look: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     # --- Review status: rendering → pending_review → approved | rejected  (or failed)
     status: Mapped[str] = mapped_column(String(30), default="rendering")
@@ -289,6 +292,11 @@ class Creator(Base):
     stream_channels: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # Live alerts for this creator ("is live → Record?"): empty = on (default), False = switched off
     live_alerts: Mapped[bool | None] = mapped_column(nullable=True)
+    # Creator Playbook (services/playbook.py, PLAN F): what works for them, rebuilt weekly from our
+    # posts + reviews; your own notes go to Claude with every video of this creator
+    playbook: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    playbook_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    playbook_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 

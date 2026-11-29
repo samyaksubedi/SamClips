@@ -266,6 +266,12 @@ def _playbook_for(source_id: int) -> str | None:
         notes = performance_notes(creator)
         if notes:
             parts.append(notes)
+        # Creator Playbook (PLAN F): best clip length, approval rate, reject reasons, your notes
+        from samclips.services import playbook
+
+        block = playbook.prompt_block(creator)
+        if block:
+            parts.append(block)
     except Exception:  # learning is a bonus — never block clip making
         log.warning("Couldn't build performance notes", exc_info=True)
     return "\n\n".join(parts) or None
@@ -583,6 +589,13 @@ def process_source(source_id: int) -> list[int]:
         log.info("Source #%d done: %d clips ready for review", source_id, len(clip_ids))
         if render_picks:  # a live cut the budget had no room for saves its moments quietly
             _alert_clips_ready(source_id, title or video.stem, render_picks, options)
+        # Every N-th video: one "best moments" compilation from strong moments that weren't rendered
+        try:
+            from samclips.services import compilation
+
+            compilation.maybe_queue(source_id, options)
+        except Exception:  # a bonus clip — never fail the video over it
+            log.warning("Couldn't queue a compilation for source #%d", source_id, exc_info=True)
         return clip_ids
 
     except (ClaudeLimitError, RateLimitedError):
@@ -678,6 +691,7 @@ def rerender_clip(clip_id: int) -> None:
             c = s.get(Clip, clip_id)
             c.file_path, c.duration_sec = str(result.path), result.duration
             c.status, c.error, c.template_name = "pending_review", None, template.name
+            c.look = result.look or None  # a re-render takes the next look in the rotation
         review_bot.send_preview_async(clip_id)
     except Exception as exc:
         with session_scope() as s:
@@ -746,6 +760,19 @@ def _shift(words: list, start: float, end: float, teaser, offset: float):  # noq
     return moved, start - offset, end - offset, ((teaser[0] - offset, teaser[1] - offset) if teaser else None)
 
 
+def _look_weights(source_id: int) -> dict[str, float] | None:
+    """The creator's look scores from their Creator Playbook (None = no playbook / no look data yet)."""
+    try:
+        from samclips.services import playbook
+
+        with session_scope() as s:
+            slug = s.get(Source, source_id).creator_slug
+        return playbook.look_weights(slug) if slug else None
+    except Exception:  # a playbook problem must never stop a render
+        log.debug("No look weights for source #%d", source_id, exc_info=True)
+        return None
+
+
 def _render_moment(  # noqa: ANN001 - template/facecam types are imported lazily elsewhere
     moment_id: int, video: Path, info: ffmpeg.VideoInfo, transcript: Transcript, template, facecam=None
 ) -> int:
@@ -777,11 +804,13 @@ def _render_moment(  # noqa: ANN001 - template/facecam types are imported lazily
             out_dir=paths.clip_dir(clip_id),
             facecam=facecam,
             teaser=teaser,
+            look_weights=_look_weights(source_id),
         )
-        # Rendered OK → ready for review
+        # Rendered OK → ready for review (+ which look it got, for the Creator Playbook)
         with session_scope() as s:
             c = s.get(Clip, clip_id)
             c.file_path, c.duration_sec, c.status = str(result.path), result.duration, "pending_review"
+            c.look = result.look or None
         # Score high enough → approved + scheduled by itself (the preview below still comes)
         auto_approve(clip_id)
         # Phone preview with Approve / Reject buttons (background upload)

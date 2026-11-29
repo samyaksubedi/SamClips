@@ -168,6 +168,12 @@ class Settings(BaseSettings):
     auto_caption_style: str = "classic"
     # A saved Studio preset name: its caption look, hook (headline) look, watermark and emoji are used
     auto_studio_preset: str = ""
+    # Several looks taken in turn (comma-separated saved preset names / caption style keys), so no two
+    # automatic clips in a row look the same (TikTok "unoriginal content", PLAN scaling E). Empty = off
+    auto_look_rotation: str = ""
+    # Every N-th finished video gets one extra "best moments" clip (2–3 strong moments that weren't
+    # rendered, joined) — another clearly edited format (PLAN scaling E). 0 = off
+    compilation_every: int = 5
 
     # --- Local web UI / API ---
     api_host: str = "127.0.0.1"
