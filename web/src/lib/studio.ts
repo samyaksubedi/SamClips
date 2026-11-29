@@ -132,7 +132,26 @@ function upload<T>(url: string, file: File, onProgress?: (p: number) => void): P
   })
 }
 
+/** What the Post panel offers (PLAN scaling I) */
+export type PostOptions = {
+  creators: { slug: string; name: string }[]
+  campaigns: { id: number; title: string; creator_slug: string | null; platforms: string[] }[]
+  channels: { id: number; name: string; niche: string | null; platforms: string[] }[]
+}
+export type PostBody = {
+  file?: string; channel_id: number | null; platforms: string[]; creator_slug: string | null; new_creator?: string
+  campaign_id: number | null; title: string; caption: string; hashtags: string[]; review_first: boolean
+}
+export type PostResult = {
+  clip_id: number; status: string
+  posts: { platform: string; status: string; error: string | null; scheduled_at: string | null }[]
+}
+
 export const studio = {
+  postOptions: () => call<PostOptions>(`${base}/post-options`),
+  suggestPost: (p: Project, creatorName?: string) =>
+    call<{ title: string; caption: string; hashtags: string[] }>(`${base}/projects/${p.id}/post/suggest`, json('POST', { project: p, creator_name: creatorName ?? null })),
+  post: (id: string, body: PostBody) => call<PostResult>(`${base}/projects/${id}/post`, json('POST', body)),
   projects: () => call<ProjectSummary[]>(`${base}/projects`),
   create: (body: { path?: string; source_id?: number; clip_id?: number; name?: string; import_from?: string; import_group?: string }) =>
     call<Project>(`${base}/projects`, json('POST', body)),

@@ -8,7 +8,8 @@ import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Choice, Row, Seg } from '@/components/studio/controls'
-import { canvasSize, clipLength, studio, tc, type ExportJob, type Project, type TemplateInfo } from '@/lib/studio'
+import { canvasSize, clipLength, studio, tc, type ExportJob, type PostOptions, type PostResult, type Project, type TemplateInfo } from '@/lib/studio'
+import { dayTime } from '@/lib/format'
 
 // ----------------------------------------------------------------- export
 
@@ -44,7 +45,8 @@ export function ExportDialog({ open, onOpenChange, project, update, quick }: {
   const e = project.export
   return (
     <Dialog open={open} onOpenChange={(v) => !running && onOpenChange(v)}>
-      <DialogContent className="sm:max-w-lg">
+      {/* Scrolls: the Post panel under a finished export makes it taller than small screens */}
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Export video</DialogTitle>
           <DialogDescription>
@@ -107,6 +109,8 @@ export function ExportDialog({ open, onOpenChange, project, update, quick }: {
                   <Button variant="outline" className="flex-1 rounded-full" onClick={() => studio.reveal(project.id)}><FolderOpen /> Show in folder</Button>
                   <Button variant="outline" className="flex-1 rounded-full" onClick={() => setJob(null)}>Export again</Button>
                 </div>
+                {/* Studio → post: the same queue, limits, campaign rules and tracking as automatic clips */}
+                <PostPanel project={project} files={job.outputs?.length ? job.outputs : [job.output]} />
               </>
             )}
             {(job.status === 'failed' || job.status === 'cancelled') && (
@@ -122,6 +126,119 @@ export function ExportDialog({ open, onOpenChange, project, update, quick }: {
         )}
       </DialogContent>
     </Dialog>
+  )
+}
+
+// ----------------------------------------------------------------- post (PLAN scaling I)
+
+/** Post panel under a finished export: creator, campaign, channel + platforms, AI text, Add to queue */
+function PostPanel({ project, files }: { project: Project; files: string[] }) {
+  const [opts, setOpts] = useState<PostOptions | null>(null)
+  const [file, setFile] = useState(files[0])
+  const [creator, setCreator] = useState<string>('')
+  const [newCreator, setNewCreator] = useState('')
+  const [campaign, setCampaign] = useState<string>('')
+  const [channel, setChannel] = useState<string>('')
+  const [platforms, setPlatforms] = useState<string[]>([])
+  const [title, setTitle] = useState('')
+  const [caption, setCaption] = useState('')
+  const [tags, setTags] = useState('')
+  const [reviewFirst, setReviewFirst] = useState(false)
+  const [busy, setBusy] = useState<'suggest' | 'post' | null>(null)
+  const [result, setResult] = useState<PostResult | null>(null)
+  const [error, setError] = useState('')
+
+  // Load the choices once; default channel = the first one, all its platforms ticked
+  useEffect(() => {
+    studio.postOptions().then((o) => {
+      setOpts(o)
+      if (o.channels[0]) {
+        setChannel(String(o.channels[0].id))
+        setPlatforms(o.channels[0].platforms)
+      }
+    }).catch((e) => setError(String(e)))
+  }, [])
+
+  const ch = opts?.channels.find((c) => String(c.id) === channel)
+  const creatorName = newCreator.trim() || opts?.creators.find((c) => c.slug === creator)?.name
+
+  const suggest = async () => {
+    setBusy('suggest'); setError('')
+    try {
+      const s = await studio.suggestPost(project, creatorName)
+      setTitle(s.title); setCaption(s.caption); setTags(s.hashtags.map((h) => `#${h}`).join(' '))
+    } catch (e) { setError(String(e)) } finally { setBusy(null) }
+  }
+
+  const send = async () => {
+    setBusy('post'); setError('')
+    try {
+      setResult(await studio.post(project.id, {
+        file, channel_id: channel ? Number(channel) : null, platforms, creator_slug: creator || null,
+        new_creator: newCreator.trim() || undefined, campaign_id: campaign ? Number(campaign) : null,
+        title, caption, hashtags: tags.split(/[\s,]+/).map((t) => t.replace(/^#/, '')).filter(Boolean), review_first: reviewFirst,
+      }))
+    } catch (e) { setError(String(e)) } finally { setBusy(null) }
+  }
+
+  if (result) {
+    return (
+      <div className="grid gap-1.5 rounded-xl border p-3 text-sm">
+        <div className="flex items-center gap-2 font-medium text-emerald-600"><CheckCircle2 className="size-4" />
+          {result.status === 'pending_review' ? `Clip #${result.clip_id} sent to Review` : `Clip #${result.clip_id} added to the queue`}
+        </div>
+        {result.posts.map((p) => (
+          <p key={p.platform} className="text-muted-foreground text-xs">
+            <span className="capitalize">{p.platform}</span>: {p.status === 'scheduled' && p.scheduled_at ? `scheduled ${dayTime(p.scheduled_at)}` : `${p.status} — ${p.error ?? ''}`}
+          </p>
+        ))}
+      </div>
+    )
+  }
+
+  const input = 'bg-muted rounded-md px-2.5 py-1.5 text-sm outline-none focus:ring-1'
+  return (
+    <div className="grid gap-3 rounded-xl border p-3">
+      <div className="text-sm font-semibold">Post it</div>
+      {files.length > 1 && (
+        <Choice label="File" value={file} onChange={setFile} options={files.map((f) => ({ value: f, label: f.split(/[\\/]/).pop() ?? f }))} />
+      )}
+      <Choice label="Creator" value={creator} onChange={setCreator}
+        options={[{ value: '', label: '— none / new —' }, ...(opts?.creators ?? []).map((c) => ({ value: c.slug, label: c.name }))]} />
+      {!creator && <input className={input} placeholder="New creator name (optional)" value={newCreator} onChange={(e) => setNewCreator(e.target.value)} />}
+      <Choice label="Campaign" value={campaign} onChange={setCampaign}
+        options={[{ value: '', label: '— no campaign —' }, ...(opts?.campaigns ?? []).map((c) => ({ value: String(c.id), label: c.title }))]} />
+      <Choice label="Channel" value={channel} onChange={(v) => { setChannel(v); setPlatforms(opts?.channels.find((c) => String(c.id) === v)?.platforms ?? []) }}
+        options={(opts?.channels ?? []).map((c) => ({ value: String(c.id), label: c.name }))} />
+      {ch && (
+        <div className="flex flex-wrap gap-3 text-sm">
+          {ch.platforms.map((pf) => (
+            <label key={pf} className="inline-flex items-center gap-1.5 capitalize">
+              <input type="checkbox" checked={platforms.includes(pf)}
+                onChange={(e) => setPlatforms((cur) => (e.target.checked ? [...cur, pf] : cur.filter((x) => x !== pf)))} />
+              {pf}
+            </label>
+          ))}
+        </div>
+      )}
+      <div className="flex items-center justify-between">
+        <span className="text-muted-foreground text-xs">Post text</span>
+        <Button size="sm" variant="ghost" className="rounded-full" disabled={busy !== null} onClick={suggest}>
+          {busy === 'suggest' ? <Loader2 className="animate-spin" /> : null} AI suggestion
+        </Button>
+      </div>
+      <input className={input} placeholder="Title (YouTube)" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={100} />
+      <textarea className={cn(input, 'min-h-16')} placeholder="Caption" value={caption} onChange={(e) => setCaption(e.target.value)} />
+      <input className={input} placeholder="#hashtags" value={tags} onChange={(e) => setTags(e.target.value)} />
+      <label className="inline-flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={reviewFirst} onChange={(e) => setReviewFirst(e.target.checked)} /> Send to Review first
+      </label>
+      <p className="text-muted-foreground text-xs">Uses the next free slot within each account's safe daily limit. A campaign's rules (exact caption, tags) are applied for you.</p>
+      {error && <p className="text-destructive text-xs">{error}</p>}
+      <Button className="rounded-full" disabled={busy !== null || (!reviewFirst && (!channel || !platforms.length))} onClick={send}>
+        {busy === 'post' ? <Loader2 className="animate-spin" /> : null} {reviewFirst ? 'Send to Review' : 'Add to queue'}
+      </Button>
+    </div>
   )
 }
 

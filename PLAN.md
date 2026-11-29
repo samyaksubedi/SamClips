@@ -766,7 +766,9 @@ Result: that creator's "viral signature" (e.g. IShowSpeed: jump + scream + shock
 is scanned for the same signals, so Claude sees "jump + scream + shocked face at 12:03" instead of
 only the transcript. Scores of picked moments learn from which ones then do well (F).
 
-**I. Studio → post, the same flow as automatic clips.** In the Studio editor a "Post" panel:
+**I. Studio → post, the same flow as automatic clips.** ✅ built 2026-11-29 — `studio/post.py`,
+Post panel under a finished export (Export dialog), `/api/studio/post-options|…/post|…/post/suggest`.
+In the Studio editor a "Post" panel:
 - Creator: pick one, or add a new creator right there (same Creator records as everywhere).
 - Campaign (optional): its rules are applied (exact caption, tags, per-day limit, deadline).
 - Accounts: the channel(s) / platforms to post on (default: the channel that fits the creator).

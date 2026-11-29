@@ -24,6 +24,10 @@ Export
     POST   /api/studio/projects/{id}/export/cancel stop it
     GET    /api/studio/projects/{id}/exports/{f}   play an exported file
     POST   /api/studio/projects/{id}/reveal        show the last export in Explorer
+Post (same queue as automatic clips)
+    GET    /api/studio/post-options                creators, joined campaigns, channels
+    POST   /api/studio/projects/{id}/post/suggest  AI title / caption / hashtags
+    POST   /api/studio/projects/{id}/post          export → clip → scheduled (or Review first)
 Library
     GET    /api/studio/templates · POST /api/studio/templates/apply {key, project}
     GET    /api/studio/presets · POST /api/studio/presets {name, project} · POST /api/studio/presets/apply
@@ -328,6 +332,92 @@ def export_status(project_id: str) -> dict:
 def export_cancel(project_id: str) -> dict:
     """Stop the running export."""
     return {"cancelled": export.cancel(project_id)}
+
+
+# --------------------------------------------------------------------------- post (PLAN scaling I)
+
+
+class PostIn(BaseModel):
+    """Body of POST /projects/{id}/post: the export + where / how it goes out."""
+
+    file: str = ""  # one of the project's exported files ("" = the latest export)
+    channel_id: int | None = None
+    platforms: list[str] = []
+    creator_slug: str | None = None
+    new_creator: str | None = None  # make a new creator right here
+    campaign_id: int | None = None
+    title: str = ""
+    caption: str = ""
+    hashtags: list[str] = []
+    review_first: bool = False
+
+
+class SuggestIn(BaseModel):
+    """Body of POST /projects/{id}/post/suggest."""
+
+    project: Project
+    creator_name: str | None = None
+
+
+def _export_file(project: Project, wanted: str) -> Path:
+    """The exported file to post — only the project's own exports are accepted (no arbitrary paths)."""
+    job = export.job_status(project.id) or {}
+    known = [Path(p) for p in job.get("outputs") or []]
+    folders = [store.project_dir(project.id) / "exports"]
+    if project.export.folder:
+        folders.append(Path(project.export.folder))
+    if not wanted:  # latest export
+        if not known:
+            raise HTTPException(400, "Export the clip first")
+        return known[0]
+    path = Path(wanted)
+    if path in known:
+        return path
+    for folder in folders:
+        try:
+            path.resolve().relative_to(folder.resolve())
+            if path.is_file():
+                return path
+        except ValueError:
+            continue
+    raise HTTPException(400, "That file isn't one of this project's exports")
+
+
+@router.get("/post-options")
+def post_options() -> dict:
+    """Creators, joined campaigns and channels for the Post panel."""
+    from samclips.services.studio import post
+
+    return post.options()
+
+
+@router.post("/projects/{project_id}/post/suggest")
+def post_suggest(project_id: str, body: SuggestIn) -> dict:
+    """AI title / caption / hashtags for the clip (editable in the panel)."""
+    from samclips.services.studio import post
+
+    _load(project_id)
+    try:
+        return post.suggest(_same(project_id, body.project), store.project_dir(project_id), body.creator_name)
+    except Exception as exc:  # noqa: BLE001 - AI down / limited → the panel says so, user types it
+        raise HTTPException(503, f"No AI suggestion right now: {exc}") from exc
+
+
+@router.post("/projects/{project_id}/post")
+def post_clip(project_id: str, body: PostIn) -> dict:
+    """The export becomes a normal clip → the shared queue (or Review first)."""
+    from samclips.services.studio import post
+
+    project = _load(project_id)
+    file = _export_file(project, body.file)
+    try:
+        return post.add_to_queue(
+            project, str(file), channel_id=body.channel_id, platforms=body.platforms or None,
+            creator_slug=body.creator_slug, new_creator=body.new_creator, campaign_id=body.campaign_id,
+            title=body.title, caption=body.caption, hashtags=body.hashtags, review_first=body.review_first,
+        )  # fmt: skip
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @router.get("/projects/{project_id}/exports/{name}")

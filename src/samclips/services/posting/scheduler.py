@@ -60,8 +60,14 @@ def on_approved(clip_id: int) -> list[Post] | None:
     return None
 
 
-def schedule_clip(clip_id: int, channel_id: int, now: datetime | None = None) -> list[Post]:
-    """Create one scheduled Post per suitable account of the channel. Blocked ones get status 'blocked'."""
+def schedule_clip(
+    clip_id: int, channel_id: int, now: datetime | None = None, platforms: set[str] | None = None
+) -> list[Post]:
+    """
+    Create one scheduled Post per suitable account of the channel. Blocked ones get status 'blocked'.
+    `platforms` (Studio's Post panel) = only these of the channel's accounts; the campaign's own
+    platform list still applies on top.
+    """
     from samclips.services.pipeline import load_options
 
     now = now or datetime.now(UTC)
@@ -85,6 +91,8 @@ def schedule_clip(clip_id: int, channel_id: int, now: datetime | None = None) ->
         for acc in accounts:
             if allowed and acc.platform not in allowed:
                 continue
+            if platforms and acc.platform not in platforms:
+                continue  # not picked in Studio's Post panel
             post = Post(clip_id=clip_id, account_id=acc.id, platform=acc.platform, campaign_id=campaign_id,
                         caption=caption, scheduled_at=now, origin=origin)  # fmt: skip
             try:
