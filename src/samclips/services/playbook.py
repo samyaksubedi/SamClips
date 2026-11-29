@@ -165,9 +165,14 @@ def prompt_block(slug: str | None) -> str | None:
         lines.append(f"The reviewer approves {rate:.0%} of this creator's clips")
     for r in data.get("reject_reasons") or []:
         lines.append(f"Often rejected because: {r['reason']} ({r['times']}×)")
+    # Viral signature from the clips you handed in (PLAN H)
+    from samclips.services import viral
+
+    signature = viral.signature_text(slug)
     if not lines:
-        return None
-    return "## Creator playbook (from our own posts and reviews)\n" + "\n".join(f"- {x}" for x in lines)
+        return signature
+    block = "## Creator playbook (from our own posts and reviews)\n" + "\n".join(f"- {x}" for x in lines)
+    return f"{block}\n\n{signature}" if signature else block
 
 
 def view(slug: str) -> dict:

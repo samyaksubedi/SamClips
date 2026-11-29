@@ -78,6 +78,61 @@ function PlaybookTable({ title, rows }: { title: string; rows?: PlaybookRow[] })
   )
 }
 
+/** Viral examples: clips you hand in → measured → the creator's viral signature (PLAN H) */
+function ViralExamples({ slug }: { slug: string }) {
+  const qc = useQueryClient()
+  // Poll while something is still being measured by the worker
+  const { data } = useQuery({
+    queryKey: ['viral', slug], queryFn: () => api.viral(slug),
+    refetchInterval: (q) => (q.state.data?.examples.some((e) => e.status === 'queued') ? 5000 : false),
+  })
+  const [url, setUrl] = useState('')
+  const refresh = () => qc.invalidateQueries({ queryKey: ['viral', slug] })
+  const addLink = useMutation({
+    mutationFn: () => api.addViralLink(slug, url),
+    onSuccess: () => { setUrl(''); refresh(); toast.success('Added — the worker measures it (a minute or two)') },
+    onError: (e) => toast.error(String(e)),
+  })
+  const addFile = useMutation({
+    mutationFn: (f: File) => api.addViralFile(slug, f),
+    onSuccess: () => { refresh(); toast.success('Uploaded — the worker measures it') },
+    onError: (e) => toast.error(String(e)),
+  })
+  const remove = useMutation({ mutationFn: (name: string) => api.removeViral(slug, name), onSuccess: refresh })
+  return (
+    <Card className="gap-2">
+      <CardHeader><CardTitle className="text-sm">Viral examples</CardTitle></CardHeader>
+      <CardContent className="grid gap-3 text-sm">
+        <p className="text-muted-foreground text-xs">Hand in clips of this creator that went viral. Each is measured (loudness jump, screaming, movement, face size, words and timing of the peak); together they make the creator's viral signature, which Claude uses to pick moments.</p>
+        <div className="flex gap-2">
+          <input className="bg-muted flex-1 rounded-md px-3 py-1.5 text-sm outline-none focus:ring-1" placeholder="https://www.tiktok.com/@…/video/…"
+            value={url} onChange={(e) => setUrl(e.target.value)} />
+          <Button size="sm" disabled={!url.trim() || addLink.isPending} onClick={() => addLink.mutate()}>Add link</Button>
+          <label className="bg-secondary hover:bg-secondary/80 inline-flex cursor-pointer items-center rounded-md px-3 text-xs font-medium">
+            Upload
+            <input type="file" accept="video/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) addFile.mutate(f); e.target.value = '' }} />
+          </label>
+        </div>
+        {data?.text && <pre className="bg-muted rounded-md p-2 text-xs whitespace-pre-wrap">{data.text.replace('## Viral signature\n', '')}</pre>}
+        <div className="grid gap-1.5">
+          {(data?.examples ?? []).map((e) => (
+            <div key={e.name} className="flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs">
+              <span className="min-w-0 truncate" title={e.url ?? e.file}>{e.url ?? e.file ?? e.name}</span>
+              <span className="text-muted-foreground flex shrink-0 items-center gap-2">
+                {e.status === 'done'
+                  ? `peak ${e.peak_sec ?? '?'} s · +${e.loud_jump_db ?? 0} dB${e.screaming ? ' · scream' : ''} · move ×${e.motion_ratio ?? 1}`
+                  : e.status === 'failed' ? `failed: ${e.error ?? ''}` : 'measuring…'}
+                <button className="hover:text-destructive" title="Remove" onClick={() => remove.mutate(e.name)}>✕</button>
+              </span>
+            </div>
+          ))}
+          {!data?.examples.length && <p className="text-muted-foreground text-xs">No examples yet.</p>}
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
 /** Playbook tab — what works for this creator (rebuilt weekly) + your notes for Claude */
 function PlaybookTab({ slug }: { slug: string }) {
   const qc = useQueryClient()
@@ -114,6 +169,7 @@ function PlaybookTab({ slug }: { slug: string }) {
           </div>
         </CardContent>
       </Card>
+      <ViralExamples slug={slug} />
       <div className="grid gap-4 md:grid-cols-2">
         <PlaybookTable title="Clip length" rows={d.length} />
         <PlaybookTable title="Look" rows={d.looks} />

@@ -297,6 +297,8 @@ class Creator(Base):
     playbook: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     playbook_at: Mapped[datetime | None] = mapped_column(nullable=True)
     playbook_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Viral signature (services/viral.py, PLAN H): what the viral clips you handed in have in common
+    viral_signature: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 

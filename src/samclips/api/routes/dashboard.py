@@ -22,7 +22,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
@@ -818,6 +818,65 @@ def set_creator_notes(slug: str, body: NotesBody) -> dict:
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from exc
     return playbook.view(slug)
+
+
+class ViralLinkBody(BaseModel):
+    """Body of POST /api/creators/{slug}/viral."""
+
+    url: str
+
+
+@router.get("/creators/{slug}/viral")
+def viral_examples(slug: str) -> dict:
+    """Viral examples you handed in + the creator's viral signature (PLAN H)."""
+    from samclips.services import viral
+
+    try:
+        return {"examples": viral.examples(slug), "signature": viral.saved_signature(slug),
+                "text": viral.signature_text(slug)}  # fmt: skip
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.post("/creators/{slug}/viral")
+def add_viral_link(slug: str, body: ViralLinkBody) -> dict:
+    """Add a viral clip by link (downloaded + measured by the worker)."""
+    from samclips.services import viral
+
+    try:
+        return viral.add_link(slug, body.url.strip())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/creators/{slug}/viral/upload")
+def add_viral_file(slug: str, file: UploadFile = File(...)) -> dict:
+    """Add a viral clip from a file on your computer."""
+    import tempfile
+
+    from samclips.services import viral
+
+    with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False, dir=paths.tmp_dir()) as tmp:
+        shutil.copyfileobj(file.file, tmp)
+        tmp_path = Path(tmp.name)
+    try:
+        return viral.add_file(slug, tmp_path, file.filename or "")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
+@router.delete("/creators/{slug}/viral/{name}")
+def remove_viral(slug: str, name: str) -> dict:
+    """Delete one viral example (the signature is rebuilt without it)."""
+    from samclips.services import viral
+
+    try:
+        viral.remove(slug, name)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"ok": True}
 
 
 @router.post("/creators/{slug}/playbook/rebuild")

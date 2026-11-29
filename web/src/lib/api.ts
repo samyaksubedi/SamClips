@@ -319,6 +319,14 @@ export type Playbook = {
   notes: string
 }
 
+/** Viral examples you handed in + the creator's viral signature (services/viral.py, PLAN H) */
+export type ViralExample = {
+  name: string; url?: string; file?: string; status: 'queued' | 'done' | 'failed'; error?: string
+  duration?: number; peak_sec?: number | null; loud_jump_db?: number; screaming?: boolean; motion_ratio?: number
+  face_size?: number; words_at_peak?: string; silence_before?: boolean
+}
+export type ViralInfo = { examples: ViralExample[]; signature: Record<string, unknown> | null; text: string | null }
+
 /** One clip going out on one account */
 export type Post = {
   id: number
@@ -487,6 +495,17 @@ export const api = {
   setPlaybookNotes: (slug: string, notes: string) =>
     request<Playbook>(`/api/creators/${slug}/playbook`, { method: 'PUT', body: JSON.stringify({ notes }) }),
   rebuildPlaybook: (slug: string) => post<Playbook>(`/api/creators/${slug}/playbook/rebuild`),
+  viral: (slug: string) => request<ViralInfo>(`/api/creators/${slug}/viral`),
+  addViralLink: (slug: string, url: string) => post<{ name: string }>(`/api/creators/${slug}/viral`, { url }),
+  addViralFile: async (slug: string, file: File) => {
+    // Multipart upload: no JSON content type (the browser sets the boundary)
+    const form = new FormData()
+    form.append('file', file)
+    const res = await fetch(`/api/creators/${slug}/viral/upload`, { method: 'POST', body: form })
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail ?? res.statusText)
+    return res.json() as Promise<{ name: string }>
+  },
+  removeViral: (slug: string, name: string) => request<{ ok: boolean }>(`/api/creators/${slug}/viral/${name}`, { method: 'DELETE' }),
   liveNow: () => request<LiveNow[]>('/api/live/discover'),
   recordLive: (channelId: string) => post<{ id: number }>(`/api/live/discover/${channelId}/record`),
   posts: (status: 'upcoming' | 'done' | 'all', creator?: string) =>

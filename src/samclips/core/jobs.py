@@ -190,6 +190,7 @@ def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
     # Import handlers so their @job_handler decorators register them
     from samclips.services import compilation as _compilation  # noqa: F401 - registers make_compilation
     from samclips.services import pipeline
+    from samclips.services import viral as _viral  # noqa: F401 - registers viral_example
     from samclips.services.indexer import service as _indexer  # noqa: F401 - registers index_run
     from samclips.services.posting import deleter as _deleter  # noqa: F401 - registers delete_clip_everywhere
     from samclips.services.posting import publisher

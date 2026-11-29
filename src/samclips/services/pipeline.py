@@ -152,11 +152,24 @@ def _hype_for(source_id: int, video: Path):  # noqa: ANN202 - returns Hype | Non
     from samclips.services.audio.energy import Hype, load_or_measure
 
     try:
-        return Hype(load_or_measure(video, paths.source_dir(source_id) / "energy.json"))
+        hype = Hype(load_or_measure(video, paths.source_dir(source_id) / "energy.json"))
     except Exception:
         # Energy tags are a bonus — never fail the pipeline because of them
         log.exception("Audio energy measurement failed for source #%d — continuing without", source_id)
-        return None
+        hype = None
+    # The creator's viral signature has big movement in it (PLAN H) → movement tags too ("eyes")
+    try:
+        from samclips.services import viral
+
+        with session_scope() as s:
+            slug = s.get(Source, source_id).creator_slug
+        if viral.wants_motion(slug) and ffmpeg.probe(video, allow_audio_only=True).width:
+            from samclips.services.vision import motion
+
+            return motion.with_motion(hype, motion.load_or_measure(video, paths.source_dir(source_id) / "motion.json"))
+    except Exception:
+        log.exception("Movement measurement failed for source #%d — continuing without", source_id)
+    return hype
 
 
 def _alert_clips_ready(source_id: int, title: str, picks: list, options: dict) -> None:

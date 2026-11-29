@@ -28,7 +28,8 @@ from samclips.core.models import Clip, Moment, Post, Source
 log = logging.getLogger(__name__)
 
 VIDEO_EXT = {".mp4", ".mkv", ".webm", ".mov", ".m4v", ".m4a", ".mp3", ".wav", ".opus", ".aac", ".part"}
-KEEP_NAMES = {"transcript.json", "options.json", "meta.json", "energy.json", "facecam.json", "gemini.json"}
+KEEP_NAMES = {"transcript.json", "options.json", "meta.json", "energy.json", "facecam.json", "gemini.json",
+              "motion.json"}  # fmt: skip
 WAITING_POSTS = ("scheduled", "posting")
 
 

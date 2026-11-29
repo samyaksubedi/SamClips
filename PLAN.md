@@ -764,7 +764,11 @@ are fixed (no tracking).
   per crop box (the box follows that person through the selected part; keyframes shown on the
   timeline, editable by dragging).
 
-**H. Why a clip went viral — per creator, from clips you hand in.** Today the Viral Indexer only
+**H. Why a clip went viral — per creator, from clips you hand in.** ✅ built 2026-11-29 —
+`services/viral.py` (link / upload → loudness jump, screaming, silence before, movement, face size,
+peak words + timing → Creator.viral_signature, in the playbook prompt), `vision/motion.py`
+("BIG MOVEMENT" transcript tags for creators whose signature has movement), creator page →
+Playbook → Viral examples. Not measured yet: facial expression (needs a model). Was: the Viral Indexer only
 measures STYLE (length, cuts, words/s, captions, layout, hook words) of Shorts it collects itself.
 New: on a creator's page → "Viral examples" you add clips by hand (upload or paste links); each is
 analysed for the MOMENT signals, second by second:
