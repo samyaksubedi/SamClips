@@ -505,6 +505,21 @@ C:\SamClipsData\                  # heavy data, NOT synced (see Infrastructure)
 
 ## 10. Build phases
 
+### ▶ Update 2026-11-29 (after `samclips reset`, everything below the scaling plan built)
+Built today, 375 tests passing: scaling **B** safe posting limits + auto-brake · **J** one queue +
+account counter (Posting page cards, /accounts) · **I** Studio → post · **D** clip budget · **K** less
+memory/disk · **E** look rotation + compilations · **F** Creator Playbook · **G** body / speaker
+framing + Studio Auto-frame · **H** viral signatures · **A** 3 worker lanes + supervisor · **C** channel
+picking · **L** logo campaigns · automation A1 A2 A4 A6 A7 · Drive folders / Kick / X / TikTok / IG links.
+Data was reset (clips, videos, campaigns gone; logins, accounts, settings kept). The channel is now
+5/day · 120 min · Tier 1, and the accounts are 9 days old → warming (2/day, 4 h apart) until 14 days.
+
+**Still open:** real campaign run (make clips → post → submit) · A3 / campaign verdicts (need real
+submissions) · A8 X (needs an X account) · A9 (discuss) · Studio per-box Track keyframes · GPU pose /
+facial-expression models · clipping split into download/transcribe/think/render stages · NVDEC ·
+music campaigns' in-app sound · Kick channel VOD listing · Hinglish in Latin letters · gameplay crop
+that follows the action · before going public: scrub personal paths + pick a licence.
+
 ### ▶ Status + what's left (updated 2026-11-21 evening)
 Running: API (dashboard + Telegram bot) + worker (jobs, hourly Campaign Scout, posting queue, tracker,
 daily summary). Posting is in **dry run**.
