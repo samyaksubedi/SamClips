@@ -114,6 +114,14 @@ def list_projects() -> list[dict]:
 def delete(project_id: str) -> None:
     """Delete a project folder with everything in it (exports in another folder stay)."""
     folder = project_dir(project_id)
+    # A video downloaded for this project (studio/downloads/…) goes too; your own files never do
+    try:
+        video = Path(load(project_id).source.path).resolve()
+        downloads = (studio_dir() / "downloads").resolve()
+        if video.is_relative_to(downloads):
+            shutil.rmtree(video.parent, ignore_errors=True)
+    except (FileNotFoundError, ValueError, OSError):
+        pass
     if folder.is_dir():
         shutil.rmtree(folder)
 
@@ -192,6 +200,22 @@ def import_style(target: Project, source: Project, group: str) -> Project:
     # Media files the copied settings point to come along
     _copy_media(source, target)
     return target
+
+
+def import_after_create(project: Project, import_from: str | None, group: str) -> Project:
+    """Copy settings from another project ("last" = the most recent one) into a new project."""
+    if not import_from:
+        return project
+    if import_from == "last":
+        others = [p for p in list_projects() if p["id"] != project.id]
+        if not others:
+            return project
+        import_from = others[0]["id"]
+    try:
+        import_style(project, load(import_from), group)
+    except (FileNotFoundError, ValueError):
+        return project
+    return save(project)
 
 
 def _copy_media(source: Project, target: Project) -> None:

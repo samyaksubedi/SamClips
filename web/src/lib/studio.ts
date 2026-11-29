@@ -98,6 +98,7 @@ export type CaptionStyleInfo = {
   color: string; highlight: string; stroke: boolean; banner: string; banner_color: string
 }
 export type Kit = { key: string; name: string; accent: string; handle: string }
+export type LinkDownload = { id: string; url: string; status: string; progress: number; message: string; project_id: string; error: string }
 export type ProxyState = { state: 'none' | 'making' | 'ready' | 'error'; progress: number; suggested: boolean; error?: string }
 
 // ----------------------------------------------------------------- API
@@ -166,6 +167,10 @@ export const studio = {
   proxyStart: (id: string) => call<ProxyState>(`${base}/projects/${id}/proxy`, { method: 'POST' }),
   fonts: () => call<FontInfo[]>(`${base}/fonts`),
   library: () => call<LibraryVideo[]>(`${base}/library`),
+  /** Download a video from a link → poll linkStatus until it gives the new project's id */
+  startLink: (body: { url: string; name?: string; import_from?: string; import_group?: string }) =>
+    call<LinkDownload>(`${base}/links`, json('POST', body)),
+  linkStatus: (id: string) => call<LinkDownload>(`${base}/links/${id}`),
   videoUrl: (id: string, light = false) => `${base}/projects/${id}/video${light ? '?light=1' : ''}`,
   filmstripUrl: (id: string) => `${base}/projects/${id}/filmstrip`,
   mediaUrl: (id: string, name: string) => `${base}/projects/${id}/media/${encodeURIComponent(name)}`,

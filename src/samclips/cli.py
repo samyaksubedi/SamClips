@@ -455,6 +455,29 @@ def install_desktop(
         console.print(f"[green]{'Removed' if remove else 'Made'}[/] {link}")
 
 
+@app.command("reset")
+def reset_all(
+    yes: bool = typer.Option(False, "--yes", help="Really delete (without it: only show what would go)"),
+) -> None:
+    """Start over: delete clips, videos, campaigns, creators, posts, jobs and their files (keeps logins + settings)."""
+    from samclips.services import reset as resetter
+
+    info = resetter.plan()
+    for table, n in info["rows"].items():
+        console.print(f"  {table:16} {n} rows")
+    for folder, size in {**info["folders"], **info["files"]}.items():
+        console.print(f"  {folder:16} {size / 1e9:.2f} GB")
+    if not yes:
+        console.print("[yellow]Nothing deleted.[/] Close SamClips (tray -> Quit), then run `samclips reset --yes`.")
+        return
+    try:
+        done = resetter.reset()
+    except RuntimeError as exc:
+        console.print(f"[red]{exc}[/]")
+        raise typer.Exit(1) from exc
+    console.print(f"[green]Reset done[/] — {done['freed_gb']} GB freed. Database backup: {done['backup']}")
+
+
 @app.command(name="clips")
 def list_clips(source: int = typer.Option(None, help="Only clips from this source id")) -> None:
     """List clips with their status."""

@@ -46,6 +46,7 @@ from samclips.services.studio import (
     export,
     geometry,
     kits,
+    links,
     media,
     proxy,
     sfx,
@@ -138,18 +139,7 @@ def create_project(body: NewProject) -> Project:
 
 def _import_settings(project: Project, import_from: str | None, group: str) -> Project:
     """Copy settings from another project ("last" = the most recent one) right after creating."""
-    if not import_from:
-        return project
-    if import_from == "last":
-        others = [p for p in store.list_projects() if p["id"] != project.id]
-        if not others:
-            return project
-        import_from = others[0]["id"]
-    try:
-        store.import_style(project, store.load(import_from), group)
-    except (FileNotFoundError, ValueError):
-        return project
-    return store.save(project)
+    return store.import_after_create(project, import_from, group)
 
 
 @router.post("/projects/upload")
@@ -534,3 +524,33 @@ def emoji_png(codepoints: str) -> FileResponse:
     if path is None:
         raise HTTPException(404, "Emoji not available")
     return FileResponse(path, headers={"Cache-Control": "max-age=31536000"})
+
+
+# --------------------------------------------------------------------------- paste a link
+
+
+class LinkIn(BaseModel):
+    """Download a video from a link and open it as a new project."""
+
+    url: str
+    name: str = ""
+    import_from: str | None = None
+    import_group: str = "everything"
+
+
+@router.post("/links")
+def start_link(body: LinkIn) -> dict:
+    """Start downloading the link (poll GET /links/{id}; it gives the project id when ready)."""
+    try:
+        return links.start(body.url, body.name, body.import_from, body.import_group).public()
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.get("/links/{download_id}")
+def link_status(download_id: str) -> dict:
+    """Progress of a link download."""
+    st = links.status(download_id)
+    if st is None:
+        raise HTTPException(404, "Unknown download")
+    return st

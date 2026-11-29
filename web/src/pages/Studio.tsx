@@ -1,7 +1,7 @@
 // pages/Studio.tsx — Studio home (/studio): recent projects + "New project".
 // A new project starts from: a video file you upload, a file path on this PC, or a video
 // SamClips already downloaded. Optionally copy the look of your last project.
-import { Clapperboard, FileVideo, FolderOpen, Library, Loader2, Plus, Trash2, TriangleAlert } from 'lucide-react'
+import { Clapperboard, FileVideo, FolderOpen, Library, Link2, Loader2, Plus, Trash2, TriangleAlert } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
@@ -77,13 +77,14 @@ export function StudioPage() {
   )
 }
 
-type Mode = 'upload' | 'path' | 'library'
+type Mode = 'link' | 'upload' | 'path' | 'library'
 
 function NewProjectDialog({ open, onOpenChange, hasProjects, onCreated }: {
   open: boolean; onOpenChange: (v: boolean) => void; hasProjects: boolean; onCreated: (id: string) => void
 }) {
-  const [mode, setMode] = useState<Mode>('upload')
+  const [mode, setMode] = useState<Mode>('link')
   const [path, setPath] = useState('')
+  const [link, setLink] = useState('')
   const [lib, setLib] = useState<LibraryVideo[]>([])
   const [importGroup, setImportGroup] = useState('none')
   const [busy, setBusy] = useState<string | null>(null)
@@ -104,7 +105,20 @@ function NewProjectDialog({ open, onOpenChange, hasProjects, onCreated }: {
     }
   }
 
+  /** Download the link on this PC (progress shown), then open the new project */
+  const fromLink = () => run('link', async () => {
+    let dl = await studio.startLink({ url: link, ...importArgs })
+    while (dl.status !== 'done' && dl.status !== 'failed') {
+      setBusy(dl.message || 'Downloading…')
+      await new Promise((r) => setTimeout(r, 1000))
+      dl = await studio.linkStatus(dl.id)
+    }
+    if (dl.status === 'failed') throw new Error(dl.error || 'Download failed')
+    return { id: dl.project_id }
+  })
+
   const modes: { key: Mode; label: string; icon: React.ReactNode }[] = [
+    { key: 'link', label: 'Paste a link', icon: <Link2 className="size-4" /> },
     { key: 'upload', label: 'Upload a video', icon: <FileVideo className="size-4" /> },
     { key: 'path', label: 'File on this PC', icon: <FolderOpen className="size-4" /> },
     { key: 'library', label: 'SamClips videos', icon: <Library className="size-4" /> },
@@ -116,7 +130,7 @@ function NewProjectDialog({ open, onOpenChange, hasProjects, onCreated }: {
           <DialogTitle>New project</DialogTitle>
           <DialogDescription>Pick any 16:9 video to turn into a vertical clip.</DialogDescription>
         </DialogHeader>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-4 gap-2">
           {modes.map((m) => (
             <button key={m.key} onClick={() => setMode(m.key)}
               className={cn('flex flex-col items-center gap-1.5 rounded-xl border p-3 text-xs font-medium', mode === m.key ? 'border-primary bg-primary/5' : 'hover:bg-muted')}>
@@ -124,6 +138,16 @@ function NewProjectDialog({ open, onOpenChange, hasProjects, onCreated }: {
             </button>
           ))}
         </div>
+
+        {mode === 'link' && (
+          <div className="grid gap-2">
+            <p className="text-muted-foreground text-xs">YouTube, Twitch, Kick, X, TikTok, Instagram, Google Drive or a direct .mp4 link — downloaded to this PC, then opened in the editor.</p>
+            <input value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://www.youtube.com/watch?v=…"
+              onKeyDown={(e) => e.key === 'Enter' && link.trim() && !busy && fromLink()}
+              className="bg-muted rounded-md px-3 py-2 font-mono text-xs outline-none focus:ring-1" />
+            <Button className="rounded-full" disabled={!link.trim() || !!busy} onClick={fromLink}>Download & open</Button>
+          </div>
+        )}
 
         {mode === 'upload' && (
           <div
@@ -183,7 +207,7 @@ function NewProjectDialog({ open, onOpenChange, hasProjects, onCreated }: {
             </select>
           </label>
         )}
-        {busy && <p className="text-muted-foreground flex items-center gap-2 text-sm"><Loader2 className="size-4 animate-spin" /> {busy.startsWith('Uploading') ? busy : 'Opening video…'}</p>}
+        {busy && <p className="text-muted-foreground flex items-center gap-2 text-sm"><Loader2 className="size-4 animate-spin" /> {busy === 'link' || busy === 'path' || busy === 'lib' || busy === 'upload' ? 'Opening video…' : busy}</p>}
       </DialogContent>
     </Dialog>
   )

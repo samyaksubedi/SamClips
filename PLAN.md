@@ -624,6 +624,32 @@ user pauses new work.
    AI limits; duplicate VOD moments; and missed posting windows. Cut over by pausing new
    work, starting the three workers, checking their heartbeats, then resuming.
 
+### Campaign types on our clipping sites (research 2026-11-29, from 359 scouted campaigns, before the reset)
+
+| Type | Count (gambling hidden) | Pay (median / max per 1k views) | What you post | Fits SamClips? |
+|---|---|---|---|---|
+| **Clipping** | 140 (12) | $1.25 / $10 | Clips of ONE creator's streams / videos (often a hashtag + tag), CPM or a pool | ✅ core flow (auto clipper) |
+| **Logo** | 45 (**31**) | $0.35 / $1.75 | ANY clips of a topic (e.g. any GTA 6 streamer) with the brand's logo in a fixed corner (e.g. bottom-right); some: Discord join, only US/UK/CA/AU views, cap per video | ✅✅ any footage works → huge supply; logo = Studio watermark (own logo image) |
+| **Music** | 134 (0) | $1.0 / $2.0 | Edits over the official sound (sometimes from an exact second), TikTok + IG only, "official audio only" | 🟡 needs the song as TikTok/IG sound (in-app), not mixed in — browser poster would have to pick the sound |
+| **UGC** | 34 (0) | $1.9 / $250 | Your own face / voice: scripts on camera, app demos, slideshows, reactions | ❌ needs a real person (some allow clipping their provided footage) |
+| **Other** | 6 (0) | $1.9 / $3 | Edits of supplied footage + a link / #Ad (e.g. pack openings) | 🟡 case by case |
+
+Sites: Clipster 151 (mostly music: 103), Content Rewards 146 (mostly clipping: 86), Clipstake 34
+(mostly logo, mostly gambling), Promote.fun 21, Vyro 7. Most logo campaigns are gambling brands
+(hidden by our rules); the non-gambling ones (e.g. "GTA Clipper Logo", "Clipup Logo", "LuxDrop
+Logo") pay less per view but accept ANY streamer's clips of the topic.
+
+**Plan L — logo campaigns (user likes them):**
+- Campaign Scout reads the logo file + required corner / size from the brief (Drive links) and
+  stores it as the campaign's "logo overlay".
+- Clips made for a logo campaign get that logo burned in (Studio watermark-image code), in the
+  required corner, sized as the brief says; check frame proves it before posting.
+- Footage: any matching stream / VOD of the topic (live watchlist + Viral Indexer finds), not one
+  creator → many more clips, but still under the posting limits (B) and the clip budget (D).
+- One clip can't carry two logos; one clip = one logo campaign (Uniqueness Ledger).
+- Studio: "Logo campaign" picker in the Post panel (I) adds the logo for you.
+- Respect geo / per-video caps from the brief (tracker stops counting past the cap).
+
 ### Scaling safely: many campaigns at once, posting limits, more accounts (planned 2026-11-29 · ⬜)
 
 **Why (user, 2026-11-29):** clip several campaigns at the same time; Instagram banned the account
