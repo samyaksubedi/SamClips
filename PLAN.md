@@ -723,9 +723,62 @@ are fixed (no tracking).
   per crop box (the box follows that person through the selected part; keyframes shown on the
   timeline, editable by dragging).
 
-**Build order:** B (safe limits + auto-brake) → D (clip budget) → E + F (looks, playbooks) →
-G (tracking) → A (lanes) → C (multi-channel scheduler + page to add channels / accounts and see
-room left).
+**H. Why a clip went viral — per creator, from clips you hand in.** Today the Viral Indexer only
+measures STYLE (length, cuts, words/s, captions, layout, hook words) of Shorts it collects itself.
+New: on a creator's page → "Viral examples" you add clips by hand (upload or paste links); each is
+analysed for the MOMENT signals, second by second:
+- Face: expression (shocked, laughing, angry, crying), how big / close the face is.
+- Body: movement energy (jumping, running, falling, throwing hands up) from the pose model (G).
+- Voice: loudness jumps, screaming / shouting, pitch, laughter, sudden silence.
+- Words: what is said right before / at the peak (keywords, a question, a reveal).
+- Chat (lives / VODs with chat): spikes and the words people spam.
+- Timing: how long the build-up is before the peak, where the peak sits in the clip.
+Result: that creator's "viral signature" (e.g. IShowSpeed: jump + scream + shocked face, peak at
+~3 s, short build-up). It goes into the Creator Playbook (F) and into moment picking: new footage
+is scanned for the same signals, so Claude sees "jump + scream + shocked face at 12:03" instead of
+only the transcript. Scores of picked moments learn from which ones then do well (F).
+
+**I. Studio → post, the same flow as automatic clips.** In the Studio editor a "Post" panel:
+- Creator: pick one, or add a new creator right there (same Creator records as everywhere).
+- Campaign (optional): its rules are applied (exact caption, tags, per-day limit, deadline).
+- Accounts: the channel(s) / platforms to post on (default: the channel that fits the creator).
+- Caption, title, hashtags: AI suggestion from the clip, editable.
+- "Add to queue" → the export becomes a normal Clip + Posts: same scheduler, same limits, same
+  campaign submit, same tracking and Creator Playbook learning. Optional "send to Review first".
+
+**J. One shared queue and a live counter per account (AI + manual in sync).**
+- Every post — automatic or from Studio — goes through the ONE scheduler and is tagged with
+  where it came from (AI / Studio / Telegram link / live).
+- Per account, one counter for today: posted + scheduled, split AI / manual, against its limit
+  (from B). Both flows read and write the same counter, so they can never overbook an account.
+- Day already full → the clip takes the next free slot (e.g. tomorrow 10:30) and you get a
+  message: "TikTok @x is full today (3/3) — scheduled for tomorrow 10:30". Campaign deadlines are
+  checked: if the next free slot is past the deadline you're told (pick another account / skip).
+  No "post now anyway" above the hard cap.
+- Accounts page (dashboard + Telegram /accounts): per account status (warming / active / braked /
+  blocked / logged out), today X / Y used (AI n · manual m), next free slot, last post + link,
+  health (recent views vs normal, last block), and the queue for the next days.
+
+**K. Use less memory (16 GB RAM, 6 GB VRAM).**
+- Whisper: today the model stays loaded in the worker forever → unload it after ~5 idle minutes;
+  load the speaker / pose / expression models only while needed, one at a time (GPU lane).
+- Whisper size: keep large-v3-turbo in int8 for quality; a distil / smaller model as a setting for
+  long-VOD sweeps when the GPU is busy.
+- Video decoding on the GPU (NVDEC) for renders and analysis: less CPU and RAM per render.
+- Renders: shrink the picture before splitting it into tiles / blur copies (fewer full-size frames
+  in memory); one working copy per render, deleted right after (already).
+- Bot browsers: at most 2 open, closed after each task (already), images / extras off where the
+  site still works, one shared browser per channel instead of one per platform where possible.
+- Analysis at 3 frames/s on small frames (already); live recorder keeps only rolling segments.
+- Disk (not RAM, but fills up): delete sources once their clips are done (keep the transcript),
+  old Studio work / preview files, rejected clips after 7 days, smooth-scrub copies of old projects.
+- Desktop app: API inside the app (one process less, done); a "low-memory mode" setting that
+  lowers parallel renders / browsers when RAM is tight (ties into the lanes in A).
+
+**Build order:** B (safe limits + auto-brake) → J (one queue + account counter, the base for
+everything else) → I (Studio → post) → D (clip budget) → K (memory) → E + F (looks, playbooks) →
+G (tracking) → H (viral signatures) → A (lanes) → C (multi-channel scheduler + accounts page
+extras).
 
 ### Studio — manual editor (planned 2026-11-29 · ✅ v1 built 2026-11-29, waiting for the user's test)
 
