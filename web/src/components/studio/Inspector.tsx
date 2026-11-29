@@ -89,6 +89,31 @@ type PanelProps = {
 
 // ----------------------------------------------------------------- Framing
 
+/** "Auto-frame": finds the people in the used part and moves each crop box onto one (PLAN G) */
+function AutoFrameButton({ p, update }: { p: Project; update: Props['update'] }) {
+  const [busy, setBusy] = useState(false)
+  const run = async () => {
+    setBusy(true)
+    try {
+      const r = await studio.autoframe(p)
+      if (!r.people) { toast.info('No people found in the used part'); return }
+      // Only the crop boxes change (everything else stays as you have it)
+      update((d) => { d.framing.crops = r.project.framing.crops })
+      toast.success(`${r.people} ${r.people === 1 ? 'person' : 'people'} found — boxes placed`)
+    } catch (e) {
+      toast.error(String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <button className="bg-muted hover:bg-muted/70 flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium disabled:opacity-60"
+      title="Find the people in the used part and put each crop box on one" disabled={busy} onClick={run}>
+      {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />} Auto-frame
+    </button>
+  )
+}
+
 function Framing({ p, update, uploader }: PanelProps) {
   const f = p.framing
   const b = p.backdrop
@@ -112,6 +137,7 @@ function Framing({ p, update, uploader }: PanelProps) {
         )}
         {f.layout === 'split' && f.arrangement === 'stack' && <Slider label="Top / bottom split" value={f.split_ratio * 100} min={20} max={80} unit="%" onChange={(v) => update((d) => (d.framing.split_ratio = v / 100), 'split')} />}
         {['split', 'trio', 'quad'].includes(f.layout) && <Slider label="Gap between" value={f.gap} min={0} max={80} unit="px" onChange={(v) => update((d) => (d.framing.gap = v), 'gap')} />}
+        {boxesFor(f.layout) > 0 && <AutoFrameButton p={p} update={update} />}
         {boxesFor(f.layout) >= 2 && (
           <button className="bg-muted hover:bg-muted/70 flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium"
             title="Swap the first two cameras / slots" onClick={() => update((d) => {

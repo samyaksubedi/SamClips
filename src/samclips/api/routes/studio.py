@@ -334,6 +334,16 @@ def export_cancel(project_id: str) -> dict:
     return {"cancelled": export.cancel(project_id)}
 
 
+@router.post("/projects/{project_id}/autoframe")
+def auto_frame(project_id: str, project: Project) -> dict:
+    """Move the crop boxes onto the people in the used part (not saved — the editor saves)."""
+    from samclips.services.studio import autoframe
+
+    _load(project_id)
+    framed, found = autoframe.autoframe(_same(project_id, project))
+    return {"project": framed.model_dump(), "people": found}
+
+
 # --------------------------------------------------------------------------- post (PLAN scaling I)
 
 

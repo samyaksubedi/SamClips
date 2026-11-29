@@ -117,7 +117,9 @@ def render_clip(
         raise ClipTooShort(f"Only {cutter.total_duration(keep):.1f}s of usable video (minimum {min_len:.0f}s)")
 
     # --- 2. Layout per segment (segments = kept ranges split at camera cuts) ---
-    segments = plan_segments(video_path, video_info, keep, layout=template.layout, facecam=facecam)
+    # Spoken words' times → with 3+ people on screen the window follows whoever is talking (PLAN G)
+    speech = [(w.start, w.end) for w in words if start <= w.start < end]
+    segments = plan_segments(video_path, video_info, keep, layout=template.layout, facecam=facecam, speech=speech)
     # Camera-cut splits can leave slivers (0.06 s) → join them to the touching neighbour
     segments = merge_slivers(segments)
 

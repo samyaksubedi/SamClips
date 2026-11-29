@@ -744,7 +744,12 @@ New: ONE playbook per creator, rebuilt weekly and shown / editable on the creato
   look rotation (looks that win get picked more, new ones still tried sometimes), scheduling
   (best hours / platform for that creator). New creators start from their niche's playbook.
 
-**G. Better tracking (face → body → speaker).** Today (`services/vision/`): frames sampled 3×/s,
+**G. Better tracking (face → body → speaker).** ✅ part built 2026-11-29 — body fallback
+(`vision/bodies.py`, OpenCV HOG, no download) instead of fit_blur; active speaker with 3+ people
+(mouth-area motion while words are spoken, 1.5 s hold); shared camera-operator smoothing
+(`_smooth`); Studio "Auto-frame" button (`studio/autoframe.py`). Not yet: per-box "Track" with
+editable keyframes on the Studio timeline; a GPU pose model (HOG is CPU + upright people only).
+Needs a check on real footage (videos were reset). Was: (`services/vision/`): frames sampled 3×/s,
 YuNet face detection, camera-cut detection; per shot: one face → smooth face-follow window, two
 faces → stacked, facecam → cam on top + gameplay, nobody → full picture on blur. Studio crop boxes
 are fixed (no tracking).

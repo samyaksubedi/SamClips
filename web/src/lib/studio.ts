@@ -152,6 +152,7 @@ export const studio = {
   suggestPost: (p: Project, creatorName?: string) =>
     call<{ title: string; caption: string; hashtags: string[] }>(`${base}/projects/${p.id}/post/suggest`, json('POST', { project: p, creator_name: creatorName ?? null })),
   post: (id: string, body: PostBody) => call<PostResult>(`${base}/projects/${id}/post`, json('POST', body)),
+  autoframe: (p: Project) => call<{ project: Project; people: number }>(`${base}/projects/${p.id}/autoframe`, json('POST', p)),
   projects: () => call<ProjectSummary[]>(`${base}/projects`),
   create: (body: { path?: string; source_id?: number; clip_id?: number; name?: string; import_from?: string; import_group?: string }) =>
     call<Project>(`${base}/projects`, json('POST', body)),
