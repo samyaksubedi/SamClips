@@ -658,6 +658,12 @@ Found in the data: channel `clipped-in-vice` was at **500 posts/account/day, 10 
 audience "always"** (was 6/day, 90 min). That pace is what triggered the bans.
 
 **A. Run many campaigns at once — sized for this laptop** (RTX 4050 **6 GB**, 16 GB RAM).
+✅ part built 2026-11-29 — `core/lanes.py`: `samclips worker` = a supervisor running 3 lane
+processes (clipping · posting · background), restarted with back-off when one crashes (Telegram
+🔁), lanes exit when the supervisor is gone; atomic job claims; fair turns between campaigns /
+creators in the clipping lane; periodic checks in the background lane only; `worker_mode=single`
+keeps the old worker. Smoke-tested on this PC. Not yet: splitting clipping itself into
+download ×3 / transcribe ×1 / think ×2 / render ×2 stages (needs process_source cut into stage jobs).
 The work is split into stages; each stage has its own lane and its own limit, so campaign A can
 render while B transcribes and C downloads. This replaces the single worker (extends the
 "three-lane queue" above):

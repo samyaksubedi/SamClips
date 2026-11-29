@@ -69,19 +69,69 @@ def enqueue(
 FOLLOW_UP_JOBS = ("submit_post",)
 
 
-def _claim_next_job(only: tuple[str, ...] | None = None) -> Job | None:
-    """Pick the most important job that is ready to run and mark it as running (`only` = these types)."""
+_last_turn: dict[str, str] = {}  # lane → whose video went last (fair turns between creators/campaigns)
+
+
+def _turn_key(s, job: Job) -> str:  # noqa: ANN001
+    """Whose work a clipping job is: the video's campaign, else its creator ('' = unknown)."""
+    if job.type != "process_source":
+        return ""
+    from samclips.core.models import Source
+
+    src = s.get(Source, int((job.payload or {}).get("source_id") or 0))
+    if src is None:
+        return ""
+    try:
+        from samclips.services.pipeline import load_options
+
+        cid = load_options(src.id).get("campaign_id")
+    except Exception:  # options unreadable → creator only
+        cid = None
+    return f"campaign:{cid}" if cid else f"creator:{src.creator_slug or ''}"
+
+
+def _claim_next_job(
+    only: tuple[str, ...] | None = None, exclude: tuple[str, ...] | None = None, lane: str = "all"
+) -> Job | None:
+    """
+    Pick the most important job that is ready to run and mark it as running.
+    `only` / `exclude` = job types (a lane's share of the queue, core/lanes.py).
+    The claim is ATOMIC (a conditional UPDATE): with several lane processes, two can never take the
+    same job. Among jobs of the same top priority, the clipping lane takes turns between campaigns /
+    creators, so one big VOD batch can't make every other video wait (PLAN A: fair between campaigns).
+    """
+    from sqlalchemy import update
+
     with session_scope() as s:
         # Highest priority first, then oldest first; only jobs whose run_after has passed
         query = select(Job).where(Job.status == "queued", Job.run_after <= utcnow())
         if only:
             query = query.where(Job.type.in_(only))
-        job = s.scalars(query.order_by(Job.priority.desc(), Job.id.asc()).limit(1)).first()
-        if job is None:
+        if exclude:
+            query = query.where(Job.type.not_in(exclude))
+        candidates = s.scalars(query.order_by(Job.priority.desc(), Job.id.asc()).limit(15)).all()
+        if not candidates:
             return None
-        job.status = "running"
-        job.attempts += 1
-        return job
+        top = [j for j in candidates if j.priority == candidates[0].priority]
+        if lane == "clipping" and len(top) > 1:
+            last = _last_turn.get(lane)
+            keyed = [(j, _turn_key(s, j)) for j in top]
+            other = [jk for jk in keyed if jk[1] != last]
+            ordered = other + [jk for jk in keyed if jk not in other]
+        else:
+            ordered = [(j, "") for j in top] + [(j, "") for j in candidates if j not in top]
+        for job, key in ordered:
+            claimed = s.execute(
+                update(Job).where(Job.id == job.id, Job.status == "queued")
+                .values(status="running", attempts=Job.attempts + 1)
+            ).rowcount  # fmt: skip
+            if claimed == 1:
+                s.flush()
+                s.refresh(job)
+                if key:
+                    _last_turn[lane] = key
+                return job
+        return None  # another lane process took them first — try again on the next loop
 
 
 def _finish(
@@ -165,49 +215,68 @@ def run_job(job: Job) -> None:
         _finish(job.id, error=tb, retry_in=timedelta(minutes=2**job.attempts))
 
 
-def requeue_interrupted() -> int:
+def requeue_interrupted(lane: str = "all") -> int:
     """
-    Jobs left "running" by a crash / killed worker (only one worker runs at a time) go back in
-    the queue. The steps they finished are kept (sources resume: no second download/transcription).
+    Jobs left "running" by a crash / killed worker go back in the queue — only THIS lane's job types
+    (each lane runs one job at a time, so a "running" job of its own lane at start-up was cut off; the
+    other lanes' running jobs are really running). Finished steps are kept (sources resume).
     """
+    from samclips.core.lanes import types_for
+
+    only, exclude = types_for(lane)
     with session_scope() as s:
-        stuck = s.scalars(select(Job).where(Job.status == "running")).all()
+        query = select(Job).where(Job.status == "running")
+        if only:
+            query = query.where(Job.type.in_(only))
+        if exclude:
+            query = query.where(Job.type.not_in(exclude))
+        stuck = s.scalars(query).all()
         for job in stuck:
             job.status = "queued"
     if stuck:
-        log.warning("Re-queued %d job(s) interrupted by a crash", len(stuck))
+        log.warning("Re-queued %d job(s) interrupted by a crash (lane %s)", len(stuck), lane)
     return len(stuck)
 
 
-def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
+def run_worker(poll_seconds: float = 2.0, once: bool = False, lane: str = "all", parent: int | None = None) -> None:
     """
     Main worker loop: keep taking jobs until stopped (Ctrl+C).
 
     Args:
         poll_seconds: how long to sleep when the queue is empty
         once:         stop when the queue is empty (useful for testing)
+        lane:         all | clipping | posting | background (core/lanes.py); only "all" and
+                      "background" run the periodic checks
+        parent:       the supervisor's process id — this lane exits when it is gone
     """
-    # Import handlers so their @job_handler decorators register them
+    from samclips.core.lanes import parent_alive, runs_periodic, types_for, watch_parent
+
+    only, exclude = types_for(lane)
+    periodic = runs_periodic(lane)
+    watch_parent(parent)  # lane of a supervisor → exits the moment the supervisor is gone
+    # Import handlers so their @job_handler decorators register them (every lane registers all of them:
+    # cheap, and a job is only ever claimed by the lane it belongs to)
     from samclips.services import compilation as _compilation  # noqa: F401 - registers make_compilation
-    from samclips.services import pipeline
+    from samclips.services import pipeline as _pipeline  # noqa: F401 - process_source / render_moment / rerender_clip
     from samclips.services import viral as _viral  # noqa: F401 - registers viral_example
     from samclips.services.indexer import service as _indexer  # noqa: F401 - registers index_run
     from samclips.services.posting import deleter as _deleter  # noqa: F401 - registers delete_clip_everywhere
-    from samclips.services.posting import publisher
+    from samclips.services.posting import publisher as _publisher  # noqa: F401 - registers publish_post
+    from samclips.services.posting import submitter as _submitter  # noqa: F401 - registers submit_post
     from samclips.services.scout import brief as _brief  # noqa: F401 - registers campaign_brief/join jobs
-    from samclips.services.scout import service as scout
-    from samclips.services.tracker import service as tracker  # registers track_posts
-    from samclips.services.tracker import summary as daily
+    from samclips.services.scout import service as _scout  # noqa: F401 - registers scout_campaigns
+    from samclips.services.tracker import service as _tracker  # noqa: F401 - registers track_posts
 
-    log.info("Worker started. Handlers: %s", ", ".join(sorted(_HANDLERS)))
-    requeue_interrupted()
+    log.info("Worker (lane %s) started. Handlers: %s", lane, ", ".join(sorted(_HANDLERS)))
+    requeue_interrupted(lane)
     from samclips.core import control
-    from samclips.core.resources import check_ram
 
-    # "Creator of a joined campaign is live?" → Telegram [Record] — its own thread, so long jobs never delay it
+    # "Creator of a joined campaign is live?" → Telegram [Record] — its own thread, so long jobs never
+    # delay it (one process only: the one that runs the periodic checks)
     from samclips.services.live import campaign_watch
 
-    campaign_watch.start_thread()
+    if periodic:
+        campaign_watch.start_thread()
     last_ram_check = 0.0
     last_cleanup = 0.0
     while True:
@@ -215,67 +284,79 @@ def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
         # Low-RAM alert (Telegram), checked about once a minute
         if time.time() - last_ram_check > 60:
             last_ram_check = time.time()
-            control.beat("worker")  # for Telegram /status ("worker running?")
-            check_ram("worker")
-            # Daily Telegram summary at the configured hour (sent even while paused)
-            try:
-                daily.send_if_due()
-            except Exception:
-                log.exception("Daily summary failed")
-            if not paused:
-                # Campaign Scout every few hours (needs the logged-in `hub` bot browser)
-                try:
-                    scout.schedule_if_due()
-                except Exception:
-                    log.exception("Could not schedule the campaign scan")
-                # Scheduled posts whose time has come → publish jobs (one at a time, browser/API)
-                try:
-                    publisher.queue_due()
-                except Exception:
-                    log.exception("Could not queue due posts")
-                # Posts whose views are due to be read (tracker, PLAN 6h)
-                try:
-                    tracker.schedule_if_due()
-                except Exception:
-                    log.exception("Could not schedule post tracking")
-            # Once an hour: free the disk space of clips rejected over a week ago
-            if time.time() - last_cleanup > 3600:
-                last_cleanup = time.time()
-                try:
-                    pipeline.cleanup_rejected_files()
-                except Exception:
-                    log.exception("Rejected-clip cleanup failed")
-                # Braked accounts that stayed healthy for a week get +1 post a day back
-                try:
-                    from samclips.services.posting import limits
-
-                    limits.raise_caps()
-                except Exception:
-                    log.exception("Posting-limit raise failed")
-                # Clip budget: Review clips nobody approved in 48 h (or whose campaign ended) expire
-                try:
-                    from samclips.services.posting import budget
-
-                    budget.expire_stale()
-                except Exception:
-                    log.exception("Clip expiry failed")
-                # Disk: finished videos' files + old Studio preview copies (services/upkeep.py)
-                from samclips.services import upkeep
-
-                upkeep.run_hourly()
-                # Creator Playbooks older than a week are rebuilt from the latest posts + reviews
-                try:
-                    from samclips.services import playbook
-
-                    playbook.rebuild_due()
-                except Exception:
-                    log.exception("Playbook rebuild failed")
-        # Paused from Telegram (/pause): take no new jobs until /resume
-        # Paused: no NEW work — only follow-ups of something already live (a post's submission)
-        job = _claim_next_job(FOLLOW_UP_JOBS) if paused else _claim_next_job()
+            control.beat("worker")  # for Telegram /status ("worker running?") — any lane counts
+            control.beat(f"worker_{lane}")
+            if not parent_alive(parent):
+                log.info("Lane %s: the supervisor is gone — stopping", lane)
+                return
+            if periodic:
+                _every_minute(paused)
+                # Once an hour: disk upkeep, clip expiry, posting-limit raises, playbooks
+                if time.time() - last_cleanup > 3600:
+                    last_cleanup = time.time()
+                    _every_hour()
+        # Paused from Telegram (/pause): no NEW work — only follow-ups of something already live
+        # (a post's submission), and only the ones that belong to this lane
+        if paused:
+            follow = tuple(t for t in FOLLOW_UP_JOBS if (not only or t in only) and (not exclude or t not in exclude))
+            job = _claim_next_job(follow, lane=lane) if follow else None
+        else:
+            job = _claim_next_job(only, exclude, lane=lane)
         if job is None:
             if once:
                 return
             time.sleep(poll_seconds)
             continue
         run_job(job)
+
+
+def _every_minute(paused: bool) -> None:
+    """The checks that run once a minute in ONE process (lane "background" or "all")."""
+    from samclips.core.resources import check_ram
+    from samclips.services.posting import publisher
+    from samclips.services.scout import service as scout
+    from samclips.services.tracker import service as tracker
+    from samclips.services.tracker import summary as daily
+
+    check_ram("worker")
+    # Daily Telegram summary at the configured hour (sent even while paused)
+    try:
+        daily.send_if_due()
+    except Exception:
+        log.exception("Daily summary failed")
+    if paused:
+        return
+    # Campaign Scout every few hours (needs the logged-in `hub` bot browser)
+    try:
+        scout.schedule_if_due()
+    except Exception:
+        log.exception("Could not schedule the campaign scan")
+    # Scheduled posts whose time has come → publish jobs (the posting lane runs them)
+    try:
+        publisher.queue_due()
+    except Exception:
+        log.exception("Could not queue due posts")
+    # Posts whose views are due to be read (tracker, PLAN 6h)
+    try:
+        tracker.schedule_if_due()
+    except Exception:
+        log.exception("Could not schedule post tracking")
+
+
+def _every_hour() -> None:
+    """The hourly upkeep (one process only). Each step on its own: one failing never stops the rest."""
+    from samclips.services import pipeline, playbook, upkeep
+    from samclips.services.posting import budget, limits
+
+    steps = (
+        ("Rejected-clip cleanup", pipeline.cleanup_rejected_files),  # files of clips rejected > 7 days ago
+        ("Posting-limit raise", limits.raise_caps),  # braked accounts healthy for a week: +1 a day
+        ("Clip expiry", budget.expire_stale),  # Review clips nobody approved in 48 h / campaign ended
+        ("Disk upkeep", upkeep.run_hourly),  # finished videos' files, old Studio preview copies
+        ("Playbook rebuild", playbook.rebuild_due),  # Creator Playbooks older than a week
+    )
+    for name, step in steps:
+        try:
+            step()
+        except Exception:
+            log.exception("%s failed", name)

@@ -175,6 +175,10 @@ class Settings(BaseSettings):
     # rendered, joined) — another clearly edited format (PLAN scaling E). 0 = off
     compilation_every: int = 5
 
+    # --- Worker: "lanes" = clipping / posting / background as 3 processes (a long render never delays
+    # a post or its campaign submit), restarted when one crashes; "single" = the old one-process worker
+    worker_mode: Literal["lanes", "single"] = "lanes"
+
     # --- Local web UI / API ---
     api_host: str = "127.0.0.1"
     api_port: int = 8000

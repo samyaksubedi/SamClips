@@ -174,6 +174,9 @@ GROUPS: tuple[Group, ...] = (
         Item("studio_proxy_keep_days", "Studio preview copies", "Delete the light preview copy of Studio projects "
              "not opened for this long (made again on demand).", "choice", options=(0.0, 7.0, 14.0, 30.0),
              labels=("Keep", "7 days", "14 days", "30 days")),
+        Item("worker_mode", "Worker", "Lanes = clipping, posting and background work run side by side (a long "
+             "render never delays a post); restarted by themselves if one crashes. Restart the app after "
+             "changing.", "choice", options=("lanes", "single"), labels=("3 lanes", "One process")),
         Item("whisper_idle_unload_min", "Free Whisper when idle", "Unload the speech model after this many idle "
              "minutes (gives ~3 GB of graphics memory back).", "choice", options=(0.0, 2.0, 5.0, 15.0),
              labels=("Never", "2 min", "5 min", "15 min")),

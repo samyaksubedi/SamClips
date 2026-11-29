@@ -407,11 +407,30 @@ def live_to_source(session_id: int = typer.Argument(..., help="Recording session
 
 
 @app.command()
-def worker(once: bool = typer.Option(False, help="Exit when the queue is empty")) -> None:
-    """Run the background job worker (Ctrl+C to stop)."""
-    from samclips.core.jobs import run_worker
+def worker(
+    once: bool = typer.Option(False, help="Exit when the queue is empty (one process, every lane)"),
+    lane: str = typer.Option(None, "--lane", help="Run one lane only: clipping | posting | background | all"),
+) -> None:
+    """
+    Run the background worker (Ctrl+C to stop). By default it starts the three lanes (clipping,
+    posting, background) as separate processes and restarts any that crash (core/lanes.py);
+    setting worker_mode=single keeps the old one-process worker.
+    """
+    import os
 
-    run_worker(once=once)
+    from samclips.core.jobs import run_worker
+    from samclips.core.lanes import run_supervisor
+
+    if once:
+        run_worker(once=True)
+    elif lane:
+        # A lane started by the supervisor gets its pid, so it stops when the supervisor is gone
+        parent = int(os.environ.get("SAMCLIPS_SUPERVISOR_PID") or 0) or None
+        run_worker(lane=lane, parent=parent)
+    elif get_settings().worker_mode == "single":
+        run_worker()
+    else:
+        run_supervisor()
 
 
 @app.command()

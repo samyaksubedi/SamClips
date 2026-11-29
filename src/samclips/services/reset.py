@@ -72,12 +72,28 @@ def plan() -> dict:
     return {"rows": rows, "folders": folders, "files": files}
 
 
+def _worker_process() -> bool:
+    """Is any `samclips worker` process (supervisor or lane) running on this PC?"""
+    import psutil
+
+    for proc in psutil.process_iter(["cmdline"]):
+        try:
+            cmd = " ".join(proc.info.get("cmdline") or [])
+        except (psutil.Error, TypeError):
+            continue
+        if "samclips" in cmd and " worker" in cmd:
+            return True
+    return False
+
+
 def running() -> list[str]:
     """Parts of SamClips that are still running (a reset must wait until they're closed)."""
     from samclips.core import control
 
     out = []
-    if control.alive("worker"):
+    # A fresh heartbeat alone isn't proof: it stays "fresh" for 3 min after the worker stopped →
+    # also look for a real worker process (supervisor or lane)
+    if control.alive("worker") and _worker_process():
         out.append("worker")
     try:
         import httpx
