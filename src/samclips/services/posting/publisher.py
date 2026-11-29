@@ -28,7 +28,7 @@ from samclips.core.models import Account, Campaign, Channel, Clip, Job, Moment, 
 from samclips.services.browser.session import BrowserBusy, NoRAM
 from samclips.services.notify import messages
 from samclips.services.notify.telegram import notify, notify_photo
-from samclips.services.posting import instagram, links, tiktok, youtube
+from samclips.services.posting import instagram, limits, links, tiktok, youtube
 from samclips.services.posting.instagram import DryRun, PostError
 from samclips.services.posting.links import LinkPending
 
@@ -249,6 +249,20 @@ def _publish(post_id: int, dry: bool, *, quiet: bool = False) -> str | None:
         _finish(post_id, "failed", error=reason, logged_out="logged out" in reason)
         if quiet:  # the repair check reports its own result
             log.warning("Post #%d: dry-run check failed: %s", post_id, reason)
+            return None
+        # The platform pushing back (action block, "try again later", rate limit) → brake this account:
+        # 48 h without posts + a halved daily limit (posting/limits.py) — its own message replaces ❌
+        if not dry and limits.is_block_error(reason):
+            with session_scope() as s:
+                post = s.get(Post, post_id)
+                # The upload was refused → the post goes back on the schedule; brake() re-spaces it
+                # behind the brake together with the account's other posts
+                post.status, post.error = "scheduled", f"platform pushed back: {reason}"[:500]
+                account_id = post.account_id
+            if not limits.brake(account_id, reason):
+                from samclips.services.posting import scheduler
+
+                scheduler.reschedule_all()  # brake already running → just re-space this post behind it
             return None
         notify(messages.build("❌", f"Post failed · {job['platform']} {job['handle']}",
                               facts=[("🎬", f"Clip #{job['clip_id']}"), ("💬", reason[:250])]))  # fmt: skip

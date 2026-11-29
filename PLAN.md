@@ -678,7 +678,9 @@ render while B transcribes and C downloads. This replaces the single worker (ext
 - Expected: roughly 2–3× more clips per hour than one worker, without overheating the GPU.
 
 **B. Posting limits that keep accounts alive** (our own safe numbers — the platforms don't
-publish theirs):
+publish theirs): ✅ built 2026-11-29 — `posting/limits.py` (tiers by account age, hard ceiling,
+auto-brake on block errors + shadow-ban reach check after each tracker run, weekly +1), used by
+the scheduler; "always" audience removed; `clipped-in-vice` set to 5/day · 120 min · Tier 1.
 
 | Account age / state | Posts per account per day | Gap between posts |
 |---|---|---|

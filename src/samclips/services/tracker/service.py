@@ -98,6 +98,14 @@ def track_due() -> int:
     for pid in due_posts():
         if track_post(pid):
             ok += 1
+    # Fresh numbers → any account whose newest posts suddenly get ~0 views (shadow-ban sign) is braked
+    if ok:
+        from samclips.services.posting import limits
+
+        try:
+            limits.check_all_reach()
+        except Exception:  # never lose a tracker run over the check
+            log.exception("Reach check failed")
     return ok
 
 

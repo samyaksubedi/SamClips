@@ -26,8 +26,12 @@ def setup(tmp_path, monkeypatch):  # noqa: ANN001, ANN201
         ch = Channel(slug="gta", name="GTA 6 Moments", posts_per_day=4, min_gap_min=90, window_start=0, window_end=24)
         s.add(ch)
         s.flush()
-        s.add_all([Account(channel_id=ch.id, platform="tiktok", handle="@t", status="active"),
-                   Account(channel_id=ch.id, platform="youtube", handle="@y", status="active")])  # fmt: skip
+        # Accounts added 20 days before NOW → "normal" tier (5/day, ≥ 2 h), not warming
+        old = NOW - timedelta(days=20)
+        s.add_all([
+            Account(channel_id=ch.id, platform="tiktok", handle="@t", status="active", created_at=old),
+            Account(channel_id=ch.id, platform="youtube", handle="@y", status="active", created_at=old),
+        ])
         clips = []
         for a, b in ((0, 30), (5, 32), (100, 130)):  # clip 2 overlaps clip 1 (same moment)
             m = Moment(source_id=sid, start_sec=a, end_sec=b, caption="Speed loses it", hashtags=["gta6"])
@@ -149,13 +153,17 @@ def test_tier1_windows_cover_uk_and_australia_evenings() -> None:
     assert not audiences.in_window(us_night, audiences.windows_for("us"))
 
 
-def test_fast_pace_posts_every_10_to_15_minutes(setup) -> None:  # noqa: ANN001
-    """Gap 10 min + random 0–5 → every gap between 10 and 15 min, around the clock, never all equal."""
+def test_fast_channel_setting_is_capped_by_the_safe_pace(setup) -> None:  # noqa: ANN001
+    """
+    The setting that got the accounts banned (500/day, 10 min, around the clock) is overridden:
+    a proven account still posts ≥ 90 min apart (+ random 0–5 min), at most 8 a day.
+    """
+    from collections import Counter
     from datetime import UTC, datetime
 
     from samclips.core import db
     from samclips.core.models import Account, Channel, Clip, Moment, Post, Source
-    from samclips.services.posting import scheduler
+    from samclips.services.posting import audiences, limits, scheduler
 
     now = datetime(2026, 11, 22, 3, 0, tzinfo=UTC)
     with db.session_scope() as s:
@@ -171,15 +179,20 @@ def test_fast_pace_posts_every_10_to_15_minutes(setup) -> None:  # noqa: ANN001
         ch = s.query(Channel).first()
         ch.min_gap_min, ch.posts_per_day, ch.audience = 10, 500, "always"
         acc = s.query(Account).filter(Account.platform == "tiktok").one()
+        acc.created_at = now - timedelta(days=60)  # proven: the fastest safe tier
         times = []
-        for _ in range(30):
+        for _ in range(20):
             t = scheduler._next_slot(s, acc, ch, now)
             s.add(Post(clip_id=clip.id, account_id=acc.id, platform="tiktok", status="scheduled", scheduled_at=t))
             s.flush()
             times.append(t)
     gaps = [(b - a).total_seconds() / 60 for a, b in zip(sorted(times), sorted(times)[1:], strict=False)]
-    assert all(10 <= g <= 15.01 for g in gaps), gaps
+    assert all(g >= limits.TIERS["proven"][1] for g in gaps), gaps
     assert len({round(g) for g in gaps}) > 1  # random, not a fixed beat
+    w = audiences.windows_for("always")  # removed preset → Tier-1 waking hours
+    assert w == audiences.windows_for("tier1")
+    per_day = Counter(audiences.day_key(t, w) for t in times)
+    assert max(per_day.values()) <= limits.TIERS["proven"][0]
 
 
 def test_blocked_account_gets_no_posts_before_its_block_ends(setup) -> None:  # noqa: ANN001

@@ -7,9 +7,10 @@ posting/scheduler.py — approved clip → scheduled posts on a channel's accoun
     on_approved(clip_id)                 called when a clip is approved: 1 channel → schedule now;
                                          several → the caller asks which (Telegram buttons)
 
-Slots per account: inside the channel's posting hours, at most `posts_per_day` (warming accounts: 2),
-at least `min_gap_min` apart, plus a random 0–JITTER_MIN min on top so the times don't look
-machine-made (min_gap_min 10 → a post every 10–15 min).
+Slots per account: inside the channel's posting hours, at most the account's safe daily number and
+at least its safe gap apart (posting/limits.py: tier by account age, brakes, hard ceiling 10/day ·
+60 min — the channel's posts_per_day / min_gap_min can only make it slower), plus a random
+0–JITTER_MIN min on top so the times don't look machine-made.
 
     reschedule_all()                     re-space every scheduled post with the current pace
                                          (after the channel's gap / daily limit / hours change)
@@ -25,11 +26,10 @@ from sqlalchemy import select
 
 from samclips.core.db import session_scope
 from samclips.core.models import Account, Campaign, Channel, Clip, Moment, Post
-from samclips.services.posting import audiences
+from samclips.services.posting import audiences, limits
 
 log = logging.getLogger(__name__)
 
-WARMING_PER_DAY = 2  # new accounts post slowly at first
 ACTIVE_STATUSES = ("scheduled", "posting", "posted")  # posts that count for limits + duplicates
 JITTER_MIN = 5  # random extra minutes on top of the gap: gap 10 → posts 10–15 min apart
 
@@ -156,8 +156,11 @@ def _next_slot(s, acc: Account, channel: Channel, now: datetime, campaign_id: in
     rule (per account), when its rules state one.
     """
     windows = audiences.windows_for(channel.audience, channel.window_start, channel.window_end)
-    per_day = WARMING_PER_DAY if acc.status == "warming" else channel.posts_per_day
-    gap = timedelta(minutes=channel.min_gap_min)
+    # Safe pace (posting/limits.py): the slowest of the channel setting, the account's tier, a brake
+    # and the hard ceiling — the channel's numbers can make posting slower, never faster
+    p = limits.pace(acc, channel, now)
+    per_day = p.per_day
+    gap = timedelta(minutes=p.gap_min)
     taken = [
         t.replace(tzinfo=UTC) if t.tzinfo is None else t
         for t in s.scalars(
@@ -176,8 +179,9 @@ def _next_slot(s, acc: Account, channel: Channel, now: datetime, campaign_id: in
         ).all()
     ) if camp_limit else Counter()
     candidate = now + timedelta(minutes=5)
-    if acc.blocked_until is not None:  # the platform refuses uploads until then (YouTube daily limit)
-        until = acc.blocked_until.replace(tzinfo=UTC) if acc.blocked_until.tzinfo is None else acc.blocked_until
+    # The platform refuses uploads until then (YouTube daily limit), or our own brake after a block
+    until = limits.not_before(acc)
+    if until is not None:
         candidate = max(candidate, until)
     for _ in range(20_000):  # each pass jumps past a post / to the next window → ends fast
         slot = audiences.next_in_window(candidate, windows)

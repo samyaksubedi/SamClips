@@ -109,8 +109,8 @@ def test_campaign_at_clip_limit_still_posts(temp_db) -> None:  # noqa: ANN001
 
 
 def test_long_overdue_posts_are_respaced_not_burst(temp_db) -> None:  # noqa: ANN001
-    """After a pause / downtime, overdue posts get new 10–15 min slots instead of all going out at once."""
-    from samclips.services.posting import publisher
+    """After a pause / downtime, overdue posts get new slots (a safe gap apart) instead of all going out at once."""
+    from samclips.services.posting import limits, publisher
 
     with db.session_scope() as s:
         ch = Channel(slug="c", name="C", min_gap_min=10, posts_per_day=500, audience="always")
@@ -135,7 +135,8 @@ def test_long_overdue_posts_are_respaced_not_burst(temp_db) -> None:  # noqa: AN
         times = sorted(p.scheduled_at for p in s.query(Post).all())
     assert all(t > datetime.now(UTC).replace(tzinfo=None) for t in times)  # … all moved to the future
     gaps = [(b - a).total_seconds() / 60 for a, b in zip(times, times[1:], strict=False)]
-    assert all(10 <= g <= 15.01 for g in gaps)
+    # A new account is warming: the channel's "10 min" is overridden by the safe 4 h gap
+    assert all(g >= limits.TIERS["warming"][1] for g in gaps), gaps
 
 
 def test_check_repairs_stuck_and_orphan_posts(temp_db) -> None:  # noqa: ANN001

@@ -243,6 +243,13 @@ def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
                     pipeline.cleanup_rejected_files()
                 except Exception:
                     log.exception("Rejected-clip cleanup failed")
+                # Braked accounts that stayed healthy for a week get +1 post a day back
+                try:
+                    from samclips.services.posting import limits
+
+                    limits.raise_caps()
+                except Exception:
+                    log.exception("Posting-limit raise failed")
         # Paused from Telegram (/pause): take no new jobs until /resume
         # Paused: no NEW work — only follow-ups of something already live (a post's submission)
         job = _claim_next_job(FOLLOW_UP_JOBS) if paused else _claim_next_job()

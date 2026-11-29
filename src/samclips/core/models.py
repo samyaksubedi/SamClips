@@ -328,6 +328,12 @@ class Account(Base):
     # The platform refuses uploads until then (YouTube "Daily upload limit reached" on an unverified
     # channel → 24 h): no post of this account is scheduled before it
     blocked_until: Mapped[datetime | None] = mapped_column(nullable=True)
+    # --- Auto-brake (posting/limits.py): the platform pushed back → our own pause + a halved limit ---
+    braked_until: Mapped[datetime | None] = mapped_column(nullable=True)  # no posts before this
+    braked_at: Mapped[datetime | None] = mapped_column(nullable=True)  # when the last brake started
+    brake_reason: Mapped[str | None] = mapped_column(Text, nullable=True)  # why (shown on the Accounts page)
+    daily_cap: Mapped[int | None] = mapped_column(Integer, nullable=True)  # halved limit; None = the tier's
+    cap_raised_at: Mapped[datetime | None] = mapped_column(nullable=True)  # last weekly +1
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
