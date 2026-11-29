@@ -491,6 +491,10 @@ export const api = {
   campaignAction: (id: number, action: 'rules' | 'join' | 'clips' | 'leave') => post<{ job_id: number }>(`/api/campaigns/${id}/${action}`),
   channels: () => request<Channel[]>('/api/channels'),
   accounts: () => request<AccountInfo[]>('/api/accounts'),
+  campaignChannels: (id: number) =>
+    request<{ pinned: string[]; channels: { slug: string; name: string; niche: string | null }[] }>(`/api/campaigns/${id}/channels`),
+  setCampaignChannels: (id: number, slugs: string[]) =>
+    request<{ pinned: string[] }>(`/api/campaigns/${id}/channels`, { method: 'PUT', body: JSON.stringify({ slugs }) }),
   playbook: (slug: string) => request<Playbook>(`/api/creators/${slug}/playbook`),
   setPlaybookNotes: (slug: string, notes: string) =>
     request<Playbook>(`/api/creators/${slug}/playbook`, { method: 'PUT', body: JSON.stringify({ notes }) }),

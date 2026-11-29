@@ -703,7 +703,10 @@ the scheduler; "always" audience removed; `clipped-in-vice` set to 5/day · 120 
 - Same clip never on two accounts of one platform (Uniqueness Ledger), captions/titles varied,
   campaign rules (per-day limits, required tags) still win.
 
-**C. More connected accounts (channels) — done the honest way.** Yes: more volume should come
+**C. More connected accounts (channels) — done the honest way.** ✅ scheduler part built
+2026-11-29 — `scheduler.pick_channel`: campaign pinned channels (campaign page "Post on") → niche
+match → most free room today; one channel per clip; asks only when nothing fits. Creating the
+accounts themselves is yours to do (rules below). Yes: more volume should come
 from more accounts, not from pushing one account. Each **channel** = one real identity with its
 own niche or creator (e.g. GTA clips, IShowSpeed clips, podcast clips), its own YouTube +
 Instagram + TikTok accounts and its own bot browser. The scheduler spreads approved clips over

@@ -268,6 +268,8 @@ class Campaign(Base):
     submit_limit_at: Mapped[datetime | None] = mapped_column(nullable=True)
     submit_limit_checked_at: Mapped[datetime | None] = mapped_column(nullable=True)
     image_url: Mapped[str | None] = mapped_column(Text, nullable=True)  # the card's picture on the site
+    # Channels this campaign's clips go to (Channel.slug list; empty = by niche, the one with most room)
+    channel_slugs: Mapped[list | None] = mapped_column(JSON, nullable=True)
     first_seen: Mapped[datetime] = mapped_column(default=utcnow)
     last_seen: Mapped[datetime] = mapped_column(default=utcnow)
 

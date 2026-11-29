@@ -2,6 +2,7 @@
 // info chips, the orange main action (Join → Make clips), then pay, fit, rules, Do / Don't and footage
 // in cards. Actions run as worker jobs in the hub bot browser (same as the Telegram buttons).
 import { ArrowLeft, Ban, CalendarDays, Check, Clapperboard, ExternalLink, Eye, FileText, LogIn, Paperclip, Sparkles, Users, Video, X } from 'lucide-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
@@ -10,6 +11,7 @@ import { LeaveButton } from '@/components/campaign/LeaveButton'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useCampaign, useCampaignAction } from '@/hooks/queries'
+import { api } from '@/lib/api'
 import { ago, compact } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -31,6 +33,36 @@ function Box({ icon, title, right, children, className }: { icon?: ReactNode; ti
       </header>
       <div className="px-5 py-4 text-sm">{children}</div>
     </section>
+  )
+}
+
+/**
+ * Pin the campaign to channels (PLAN scaling C). Nothing ticked = automatic: the channel whose niche
+ * fits, the one with the most room today. One clip always goes to ONE channel.
+ */
+function ChannelPicker({ id }: { id: number }) {
+  const qc = useQueryClient()
+  const { data } = useQuery({ queryKey: ['campaign-channels', id], queryFn: () => api.campaignChannels(id) })
+  const save = useMutation({
+    mutationFn: (slugs: string[]) => api.setCampaignChannels(id, slugs),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['campaign-channels', id] }),
+    onError: (e) => toast.error(String(e)),
+  })
+  if (!data || data.channels.length < 2) return null
+  const toggle = (slug: string, on: boolean) =>
+    save.mutate(on ? [...data.pinned, slug] : data.pinned.filter((s) => s !== slug))
+  return (
+    <div className="flex flex-wrap items-center gap-3 text-sm">
+      <span className="text-muted-foreground">Post on:</span>
+      {data.channels.map((ch) => (
+        <label key={ch.slug} className="inline-flex items-center gap-1.5">
+          <input type="checkbox" checked={data.pinned.includes(ch.slug)} disabled={save.isPending}
+            onChange={(e) => toggle(ch.slug, e.target.checked)} />
+          {ch.name}{ch.niche ? <span className="text-muted-foreground text-xs">({ch.niche})</span> : null}
+        </label>
+      ))}
+      {!data.pinned.length && <span className="text-muted-foreground text-xs">automatic — the channel that fits, with the most room today</span>}
+    </div>
   )
 }
 
@@ -154,6 +186,9 @@ export function CampaignPage() {
           )}
         </div>
       </div>
+
+      {/* Which of your channels posts this campaign's clips (only shown with 2+ channels) */}
+      <ChannelPicker id={c.id} />
 
       {/* Pay + fit */}
       <div className="grid gap-5 md:grid-cols-[2fr_1fr]">

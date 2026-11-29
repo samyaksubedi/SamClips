@@ -888,6 +888,43 @@ def rebuild_creator_playbook(slug: str) -> dict:
     return playbook.view(slug)
 
 
+class ChannelsBody(BaseModel):
+    """Body of PUT /api/campaigns/{id}/channels."""
+
+    slugs: list[str] = []
+
+
+@router.get("/campaigns/{campaign_id}/channels")
+def campaign_channels(campaign_id: int) -> dict:
+    """The campaign's pinned channels + every channel to pick from (PLAN scaling C)."""
+    from samclips.core.models import Campaign, Channel
+
+    with session_scope() as s:
+        c = s.get(Campaign, campaign_id)
+        if c is None:
+            raise HTTPException(404, "Campaign not found")
+        enabled = s.scalars(select(Channel).where(Channel.enabled.is_(True)).order_by(Channel.id)).all()
+        options = [{"slug": ch.slug, "name": ch.name, "niche": ch.niche} for ch in enabled]
+        return {"pinned": list(c.channel_slugs or []), "channels": options}
+
+
+@router.put("/campaigns/{campaign_id}/channels")
+def set_campaign_channels(campaign_id: int, body: ChannelsBody) -> dict:
+    """Pin the campaign to these channels (empty = automatic: by niche, the one with most room)."""
+    from samclips.core.models import Campaign, Channel
+
+    with session_scope() as s:
+        c = s.get(Campaign, campaign_id)
+        if c is None:
+            raise HTTPException(404, "Campaign not found")
+        known = set(s.scalars(select(Channel.slug)).all())
+        unknown = [x for x in body.slugs if x not in known]
+        if unknown:
+            raise HTTPException(400, f"Unknown channel(s): {', '.join(unknown)}")
+        c.channel_slugs = list(dict.fromkeys(body.slugs)) or None
+        return {"pinned": list(c.channel_slugs or [])}
+
+
 @router.get("/campaigns/{campaign_id}/brief")
 def campaign_brief(campaign_id: int) -> dict:
     """The campaign's rules (None until read) + whether we joined it."""

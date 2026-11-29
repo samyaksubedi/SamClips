@@ -25,7 +25,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 
 from samclips.core.db import session_scope
-from samclips.core.models import Account, Campaign, Channel, Clip, Moment, Post
+from samclips.core.models import Account, Campaign, Channel, Clip, Moment, Post, Source
 from samclips.services.posting import accounts as accounts_mod
 from samclips.services.posting import audiences, limits
 
@@ -49,15 +49,62 @@ def cancel_clip_posts(clip_id: int) -> int:
 
 
 def on_approved(clip_id: int) -> list[Post] | None:
-    """Clip approved → schedule it if there's exactly one channel; None = caller must ask which one."""
+    """
+    Clip approved → schedule it on the channel that fits (pick_channel); None = several fit equally
+    and nothing decides between them → the caller asks which one (Telegram buttons).
+    """
     with session_scope() as s:
-        channels = s.scalars(select(Channel).where(Channel.enabled.is_(True))).all()
-        ids = [c.id for c in channels]
+        ids = list(s.scalars(select(Channel.id).where(Channel.enabled.is_(True))).all())
     if not ids:
         return []  # no channels yet → nothing to schedule (approve still works as before)
     if len(ids) == 1:
         return schedule_clip(clip_id, ids[0])
-    return None
+    chosen = pick_channel(clip_id)
+    return schedule_clip(clip_id, chosen) if chosen else None
+
+
+def pick_channel(clip_id: int, now: datetime | None = None) -> int | None:
+    """
+    Which channel a clip goes to when there are several (PLAN scaling C — more accounts, each its
+    own identity; ONE channel per clip, never the same clip spread over several):
+        1. the campaign's pinned channels (Campaign.channel_slugs), if it has any
+        2. else channels whose niche matches the video's niche / creator / the campaign's tags
+        3. among those: the one with the most free room today (its accounts' safe limits − used)
+    None = no channel fits the niche at all → ask the user.
+    """
+    from samclips.services.pipeline import load_options
+
+    now = now or datetime.now(UTC)
+    with session_scope() as s:
+        clip = s.get(Clip, clip_id)
+        moment = s.get(Moment, clip.moment_id) if clip else None
+        if moment is None:
+            return None
+        opts = load_options(moment.source_id)
+        src_creator = s.scalar(select(Source.creator_slug).where(Source.id == moment.source_id))
+        camp = s.get(Campaign, int(opts["campaign_id"])) if opts.get("campaign_id") else None
+        channels = s.scalars(select(Channel).where(Channel.enabled.is_(True))).all()
+        pinned = set(camp.channel_slugs or []) if camp else set()
+        if pinned:
+            fitting = [c for c in channels if c.slug in pinned]
+        else:
+            words = {w.lower() for w in [opts.get("niche"), opts.get("creator"), src_creator,
+                                         *((camp.tags or []) if camp else [])] if w}  # fmt: skip
+            fitting = [c for c in channels if c.niche and c.niche.lower() in words]
+        if not fitting:
+            return None
+        rooms = []
+        for ch in fitting:
+            accs = s.scalars(
+                select(Account).where(Account.channel_id == ch.id, Account.status.in_(("warming", "active")))
+            ).all()
+            room = 0
+            for acc in accs:
+                t = accounts_mod.today(acc, ch, s, now)
+                room += max(0, t.limit - t.used)
+            rooms.append((room, -ch.id, ch.id))  # most room first; the older channel on a tie
+        best = max(rooms)
+        return best[2]
 
 
 def schedule_clip(
