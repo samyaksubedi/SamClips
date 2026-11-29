@@ -14,6 +14,8 @@ import { ReviewPage } from '@/pages/Review'
 import { SettingsPage } from '@/pages/Settings'
 import { StatsPage } from '@/pages/Stats'
 import { StylesPage } from '@/pages/Styles'
+import { StudioPage } from '@/pages/Studio'
+import { StudioEditorPage } from '@/pages/StudioEditor'
 import { VideosPage } from '@/pages/Videos'
 
 export default function App() {
@@ -24,6 +26,9 @@ export default function App() {
         <Route path="/review" element={<ReviewPage />} />
         <Route path="/videos" element={<VideosPage />} />
         <Route path="/live" element={<LivePage />} />
+        {/* Studio: the manual editor (project list + editor) */}
+        <Route path="/studio" element={<StudioPage />} />
+        <Route path="/studio/:id" element={<StudioEditorPage />} />
         <Route path="/creators" element={<CreatorsPage />} />
         <Route path="/creators/:slug" element={<CreatorPage />} />
         <Route path="/campaigns" element={<CampaignsPage />} />

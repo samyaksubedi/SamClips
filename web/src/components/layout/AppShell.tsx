@@ -18,6 +18,7 @@ import {
   Target,
   Users,
   Video,
+  WandSparkles,
   type LucideIcon,
 } from 'lucide-react'
 import { useTheme } from 'next-themes'
@@ -53,6 +54,7 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
       { to: '/review', label: 'Review', icon: Clapperboard },
       { to: '/videos', label: 'Videos', icon: Video },
       { to: '/live', label: 'Live', icon: Radio },
+      { to: '/studio', label: 'Studio', icon: WandSparkles },
     ],
   },
   {

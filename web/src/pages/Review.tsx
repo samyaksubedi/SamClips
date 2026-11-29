@@ -3,7 +3,7 @@
 //   Player window (components/ClipPlayer): full-height uncropped clip + details, keyboard review
 //   (← → next/previous, A approve, R reject, C copy caption) — fast to go through a whole queue.
 // Tabs filter by status. Reject asks for an optional reason (Claude avoids similar moments next time).
-import { Check, Clapperboard, Copy, Play, RefreshCw, X } from 'lucide-react'
+import { Check, Clapperboard, Copy, Play, RefreshCw, WandSparkles, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { toast } from 'sonner'
@@ -18,6 +18,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { useApprove, useClips, useOverview, useRerender, useReject } from '@/hooks/queries'
 import type { Clip } from '@/lib/api'
+import { studio } from '@/lib/studio'
 
 /** Short labels for the live detector that found a clip */
 const DETECTOR_LABEL: Record<string, string> = { chat: 'Chat spike', audio: 'Audio spike', sweep: 'Claude sweep' }
@@ -114,6 +115,17 @@ function ClipCard({ clip, onOpen, onApprove, onReject, onRerender }: CardProps) 
         </Button>
         <Button size="icon-sm" variant="ghost" onClick={() => onRerender(clip)} title="Re-render with the current style" aria-label="Re-render">
           <RefreshCw />
+        </Button>
+        {/* Open this clip's moment in Studio to edit it by hand (same video, times, hook, transcript) */}
+        <Button size="icon-sm" variant="ghost" title="Edit in Studio" aria-label="Edit in Studio" onClick={async () => {
+          try {
+            const p = await studio.create({ clip_id: clip.id })
+            window.location.assign(`/studio/${p.id}`)
+          } catch (e) {
+            toast.error(String(e instanceof Error ? e.message : e))
+          }
+        }}>
+          <WandSparkles />
         </Button>
       </CardFooter>
     </Card>

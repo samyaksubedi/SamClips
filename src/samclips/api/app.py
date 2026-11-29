@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from samclips import __version__, paths
-from samclips.api.routes import dashboard, review, settings, stats
+from samclips.api.routes import dashboard, review, settings, stats, studio
 from samclips.config import PROJECT_ROOT
 from samclips.core.db import init_db
 from samclips.core.logging import setup_logging
@@ -38,6 +38,7 @@ def create_app() -> FastAPI:
     app.include_router(dashboard.router)
     app.include_router(stats.router)  # Stats page + pause/resume (PLAN 6h)
     app.include_router(settings.router)  # Settings page (also /settings in Telegram)
+    app.include_router(studio.router)  # Studio: the manual editor (PLAN "Studio — manual editor")
     app.include_router(review.router, prefix="/legacy")
 
     # Telegram review buttons (Approve / Reject / Re-render) are handled while the API runs

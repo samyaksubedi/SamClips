@@ -29,6 +29,12 @@ FONTS = {
     "Luckiest Guy": "apache/luckiestguy/LuckiestGuy-Regular.ttf",
     "Bangers": "ofl/bangers/Bangers-Regular.ttf",
     "Archivo Black": "ofl/archivoblack/ArchivoBlack-Regular.ttf",
+    # Studio fonts (PLAN "Studio"): clean UI-style text for cards, headlines and outros
+    "Inter": "ofl/inter/Inter[opsz,wght].ttf",
+    "Poppins": "ofl/poppins/Poppins-Bold.ttf",
+    "Montserrat": "ofl/montserrat/Montserrat[wght].ttf",
+    "Instrument Serif": "ofl/instrumentserif/InstrumentSerif-Regular.ttf",
+    "JetBrains Mono": "ofl/jetbrainsmono/JetBrainsMono[wght].ttf",
 }
 _FONT_BASE = "https://raw.githubusercontent.com/google/fonts/main/"
 
@@ -73,6 +79,15 @@ def ensure_fonts() -> Path:
             # Missing font is not fatal: libass falls back to a system font
             log.warning("Could not download font %s: %s", name, exc)
     return folder
+
+
+def font_file(family: str) -> Path | None:
+    """The downloaded .ttf of a font family (None = unknown family / not downloaded yet)."""
+    rel = FONTS.get(family)
+    if rel is None:
+        return None
+    path = fonts_dir() / Path(rel).name
+    return path if path.exists() else None
 
 
 def ensure_sfx() -> dict[str, Path]:

@@ -177,7 +177,9 @@ Claude / FFmpeg, YouTube uploads (official API), Telegram (bot API).
 | User's own Brave/apps | rest | the laptop is still used normally |
 
 Rules (resource guard, built with the first bot browser):
-- Heavy GPU work (Whisper, render) already runs one job at a time (single worker).
+- Heavy GPU work (Whisper, render) currently runs one job at a time (single worker); the
+  planned three-lane queue below keeps one clipping worker and adds separate posting and
+  background workers.
 - Max **2 bot browsers open at once** (`BROWSER_MAX_PARALLEL`); a browser job waits if free RAM
   < 2 GB (psutil check) and retries in a minute — never crashes the laptop.
 - Bot browsers run with background tabs/extensions off and close right after their task.
@@ -553,6 +555,12 @@ Puffco). The site's platform list wins over the rules doc (Lacy = X only → un-
 Next: first real "Make clips" → post → submit.
 
 **To build next**
+- **Studio** — a manual 9:16 editor inside SamClips with every YIZERGE feature, then bundle the
+  whole app as a desktop app. See "Studio — manual editor" below (user 2026-11-29: build first,
+  user tests, then asks for changes).
+- Three-lane worker queue so live/campaign/Telegram clipping can proceed while approved clips
+  post and submit; see "Concurrent clipping and posting" below. Live recording already runs
+  separately, but the current shared worker serializes clipping, posting, and scans.
 - X (Twitter) posting — A8 below (user links an X account first).
 - Campaign "reference materials": read Google Drive folders / Notion / PDF rules and the campaign's
   "files" (unlocked after joining). ✅ 2026-11-22: every shared file / link is listed and the ones
@@ -567,6 +575,131 @@ Next: first real "Make clips" → post → submit.
 - Caption Part B steps 5–7: facecam lip check, `all_styled` policy, speaker tags in Claude's transcript.
 - Voice print per creator (instead of "most talking time = streamer").
 - Before going public: scrub personal paths / names from PLAN.md + the dashboard greeting; choose a licence.
+
+### Concurrent clipping and posting (planned 2026-11-22; not built)
+
+**Goal:** accept a live stream, a campaign video source, and a Telegram link (including one with
+no campaign) at the same time while approved posts and their submissions continue. Accepting
+multiple clip requests means they can queue together; the single clipping lane processes one
+video at a time to fit the 6 GB GPU. The live recorder remains its own process and can capture
+streams while the workers run. Today one worker handles clipping, posting, and campaign work,
+so a long transcript or render can delay a post or a fresh live cut.
+
+| Lane (one worker process each) | Jobs | Main resources |
+|---|---|---|
+| Posting | Upload, find post URL, submit, delete everywhere | Channel browser; hub browser briefly for submissions |
+| Clipping | Live cuts, campaign videos, Telegram links, renders and re-renders | GPU, CPU, disk, AI |
+| Background | Campaign scan, rules, join/leave, view and earnings tracking | Hub browser, AI |
+
+**Queue policy:** start/restart all three lanes together (plus the live recorder when enabled).
+Within clipping, take fresh live cuts first, then user-requested Telegram links, then other
+campaign/long videos. Within posting, respect each post's due time and submission deadline
+first; among otherwise eligible posts prefer earning campaign clips, then fresh live clips,
+then other non-campaign clips. Never bypass per-account pacing, warming, platform caps,
+campaign limits, approval, or posting windows. A campaign clip follows its brief and is
+submitted; a non-campaign clip is posted without a campaign submission. Posting must be able
+to progress during clipping and scans. A submission already started must finish even if the
+user pauses new work.
+
+**Build and verify:**
+1. Make job claims atomic in SQLite so two workers cannot take the same job. Store lane,
+   worker identity, claim time and heartbeat/lease; on restart, recover only expired claims
+   from dead workers, preserving attempts and idempotency for external actions.
+2. Route existing job types to lanes, keep one transcript/render job active on the GPU, and
+   give each browser profile a shared lock across lanes. A submit has deadline priority on
+   the hub browser; scans, rules, and join/leave jobs wait and retry when it is busy.
+3. Apply the global pause to new jobs in all lanes and to new recordings. Preserve the
+   existing rule that an in-flight post finishes its required submission. Resume queued work
+   without duplicate posts or submissions.
+4. Gate Whisper and browser launches on available RAM; postpone non-urgent jobs and send one
+   Telegram alert if low memory persists. Keep the Codex backup for AI limits, including
+   mid-job failures; rate-limit concurrent AI calls across lanes.
+5. Recognize a later VOD of a recorded stream by creator and stream time, warn about overlap,
+   and skip already clipped moment ranges. Keep the Uniqueness Ledger as the final post guard.
+6. Show per-lane heartbeat, current job and backlog in `/status` and the dashboard. Telegram
+   "clips queued" counts only videos ahead in the clipping lane. Alert when the posting
+   backlog exceeds roughly one day of eligible capacity.
+7. Test concurrent live capture, campaign clipping, Telegram non-campaign clipping, posting
+   and submitting; worker crashes/restarts; shared hub contention; pause/resume; memory and
+   AI limits; duplicate VOD moments; and missed posting windows. Cut over by pausing new
+   work, starting the three workers, checking their heartbeats, then resuming.
+
+### Studio — manual editor (planned 2026-11-29 · ✅ v1 built 2026-11-29, waiting for the user's test)
+
+**Status v1:** features 1–16 built (backend `services/studio/` + `api/routes/studio.py`, 20 tests in
+`tests/test_studio.py` incl. a real export; editor `web/src/pages/Studio*.tsx` +
+`web/src/components/studio/`; "Edit in Studio" button on Review clips). Tested in Chrome on an
+11-hour GTA stream: crop boxes, split, live captions from the SamClips transcript, headline tags,
+post-card template, 60 s export in ~15 s on NVENC. Not done yet: iOS emoji font in captions,
+YIZERGE Pro's dual-camera B-roll slots, item 17 (reuse in the auto clipper), the desktop bundle.
+Exports run in an API thread (one at a time) — move to the clipping lane with the three-lane queue.
+New projects on videos > 3 min start with a 60 s selection.
+
+**Why:** the user wants to clip by hand too, like the YIZERGE app (1.2.10, installed on the laptop),
+and wants every YIZERGE feature in SamClips. YIZERGE was studied with REA (morluto/rea): its UI text
+and its Python engine's function names / strings (`export_pipeline`, `subtitles`, `headline`,
+`assets_prep`, `outro_generator`). We learn WHAT it does and build our own — no YIZERGE code, icons
+or template art is copied. YIZERGE has no AI (manual crop boxes, imported .srt); SamClips adds its
+own Whisper captions on top.
+
+**Where:** dashboard page `/studio` (project list) + `/studio/:id` (editor). Backend
+`services/studio/` + `api/routes/studio.py`. Projects are JSON files in
+`<data>/studio/<id>/project.json` (+ `media/` uploads, `exports/` finished videos) — like
+YIZERGE's `.yizerge` files. One plan function computes the geometry for BOTH the live preview and
+the export, and the overlays (cards, headline, watermark) are rendered by the SAME Pillow code for
+preview and export → what you see is what you get.
+
+**Features (all from YIZERGE unless marked ★ = SamClips extra):**
+1. Projects: new / open / save / save as / recent list / delete / missing-file "locate", import
+   settings from the last project (everything / styling only / music only / start from scratch),
+   style presets (save + apply), reset all / reset crop boxes.
+2. Open video: upload a file, a local file path, ★ any downloaded source video, ★ "Edit in Studio"
+   from a Review clip (same moment, same captions).
+3. Timeline: scrub, play/pause, frame step (Shift = 5 frames), in/out points, clear, loop the
+   in/out range, zoom/fit, tracks shown (video, captions, headline, music, outro).
+4. Framing: aspect ratio 9:16 / 1:1 / 4:5 / 16:9 / 4:3; layouts Solo (1 crop box), Split (2 boxes,
+   adjustable split line), Trio (3 boxes), Centered (whole frame on a backdrop); crop boxes dragged
+   and resized on the source video; scale + X/Y position for Centered.
+5. Backdrop behind Centered/padded video: blur (subtle / medium / heavy / custom), solid colour,
+   gradient (vertical / horizontal / diagonal / radial + presets), own image (blur + dim), black bars.
+6. Frame & corners: rounded corners (0–60 px), padding (0–64 px), outer margin colour.
+7. Playback speed 1.0× – 2.0×.
+8. Headline (hook) overlay: rich text tags `[c=#hex]` `[b]` `[s=125]` `[f=Font]` per word,
+   font / size / colour, casing (as-is / UPPER / lower / Title / camel / Sentence), box style
+   full / fitted / per line / none, box colour + opacity + radius + padding, position presets
+   (top / centre / bottom / custom %), alignment, show from–to; warning when headline and captions
+   overlap.
+9. Captions: ★ automatic from Whisper (or import .srt, or none); font (bundled Google fonts),
+   size, text colour, highlight colour, casing, letter spacing; stroke (colour / width),
+   drop shadow (x / y / blur / colour / opacity), glow (colour / intensity); banner behind text
+   (full / fitted / per line / none, colour, opacity); position presets; animations: pop-in word,
+   pop-in full line, one word at a time, word-by-word build-up, active-word highlight, static line.
+10. Whole-video templates (our own designs): post card (light / dark: avatar, name, handle,
+    verified tick, post text), comment reply card, podcast show bar, breaking-news bar,
+    quote card, terminal, creator-insight card, phone notification. Click = framing + text +
+    caption position set for you.
+11. Watermark: handle with a platform badge (YouTube, TikTok, Instagram, X, Twitch, Kick, Discord,
+    …; drawn by us, not official logo files), or own image; size, opacity, position + corner snap;
+    second watermark (hashtag).
+12. Music: own track, volume, loops when shorter, ★ ducks under speech; optional volume rise into
+    the outro (OFF by default — no synthetic effects, see feedback).
+13. Outro: own video / image, or an animated template outro (picture + "Follow for more" text,
+    colours, duration, animation time).
+14. Export: resolution 720p / 1080p / 1440p / 4K / match source, encoder auto / NVENC / CPU,
+    folder + file name, progress bar, cancel, open file / show in folder, quick export (Ctrl+M).
+15. Keyboard shortcuts sheet (Space, I / O, Alt+X, ← / →, Shift+L, Ctrl+S, Ctrl+M, Ctrl+Z / Y).
+16. Undo / redo.
+17. ★ Use the same new caption animations / backdrops / cards in the automatic clipper's Style
+    Templates (later step, after the user has tested Studio).
+
+**Build order:** backend models + plan + overlays + captions + export (tested with a generated
+test video) → API → editor page → user tests → changes.
+
+**Last step — bundle as a desktop app:** one Windows installer that starts the API + worker
+in the background and opens the dashboard in its own window (pywebview, like YIZERGE, or Tauri),
+with FFmpeg included, a tray icon, start-on-boot (A1). Decide pywebview vs Tauri when we get there;
+blockers from the "sell it later" notes (FFmpeg GPL build, size, NVIDIA need) apply only if it is
+ever sold.
 
 
 | Phase | Deliverable | Done when |
