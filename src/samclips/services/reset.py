@@ -123,7 +123,12 @@ def reset() -> dict:
             if child.is_dir():
                 shutil.rmtree(child, ignore_errors=True)
             else:
-                child.unlink(missing_ok=True)
+                # A file still open (e.g. this very command's own samclips.log) can't be deleted on
+                # Windows — skip it instead of aborting the reset halfway through
+                try:
+                    child.unlink(missing_ok=True)
+                except PermissionError:
+                    log.warning("Reset: skipped %s (in use)", child)
     for f in STATE_FILES:
         (root / f).unlink(missing_ok=True)
     paths.ensure_dirs()
