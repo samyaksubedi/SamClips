@@ -624,6 +624,109 @@ user pauses new work.
    AI limits; duplicate VOD moments; and missed posting windows. Cut over by pausing new
    work, starting the three workers, checking their heartbeats, then resuming.
 
+### Scaling safely: many campaigns at once, posting limits, more accounts (planned 2026-11-29 · ⬜)
+
+**Why (user, 2026-11-29):** clip several campaigns at the same time; Instagram banned the account
+and TikTok shadow-banned it after too many posts in one day; YouTube has a daily upload cap.
+Found in the data: channel `clipped-in-vice` was at **500 posts/account/day, 10 min apart,
+audience "always"** (was 6/day, 90 min). That pace is what triggered the bans.
+
+**A. Run many campaigns at once — sized for this laptop** (RTX 4050 **6 GB**, 16 GB RAM).
+The work is split into stages; each stage has its own lane and its own limit, so campaign A can
+render while B transcribes and C downloads. This replaces the single worker (extends the
+"three-lane queue" above):
+
+| Lane | Work | At once | Why that number |
+|---|---|---|---|
+| Download | yt-dlp, recordings → sources | 3 | network only |
+| Transcribe | Whisper (+ voice alignment) | **1** | Whisper uses ~3 GB of the 6 GB VRAM |
+| Think | Claude / Codex moment picking, rules | 2 | API limits, not the laptop |
+| Render | ffmpeg filters (CPU) + NVENC encode | **2** | CPU-heavy filters; the 4050 runs several NVENC sessions; 2 keeps RAM < ~10 GB |
+| Post | one bot browser per account, uploads + submits | 1 per account, max 2 browsers | RAM (Brave ≈ 1 GB each), PLAN 4.2 |
+| Background | scans, tracking, earnings | 1 | light |
+
+- **Fair between campaigns:** clipping takes jobs round-robin per campaign (fresh live cuts and
+  campaigns with the nearest deadline first), so one big VOD never blocks the others.
+- **Guards:** RAM / VRAM checked before Whisper or a render starts (wait, don't crash); Studio
+  exports count as a render; pause stops new work in every lane.
+- Expected: roughly 2–3× more clips per hour than one worker, without overheating the GPU.
+
+**B. Posting limits that keep accounts alive** (our own safe numbers — the platforms don't
+publish theirs):
+
+| Account age / state | Posts per account per day | Gap between posts |
+|---|---|---|
+| Warming (first 14 days) | 1–2 | ≥ 4 h |
+| Normal | 3–5 | ≥ 2 h |
+| Proven (30+ days, steady reach) | up to 8 | ≥ 90 min |
+
+- Hard ceiling in code (e.g. 10/day, 60 min) — the settings can't go above it any more.
+- Posting hours = the audience's waking hours only (no "always").
+- **Auto-brake:** an action-block, "try again later", upload cap or a sudden drop to ~0 views
+  (shadow-ban sign) → that account pauses 48 h, its limit is halved, one Telegram message.
+  Limits rise again slowly (+1/week) only while reach stays healthy.
+- YouTube daily cap: already detected (posts move 24 h later); keep it.
+- Same clip never on two accounts of one platform (Uniqueness Ledger), captions/titles varied,
+  campaign rules (per-day limits, required tags) still win.
+
+**C. More connected accounts (channels) — done the honest way.** Yes: more volume should come
+from more accounts, not from pushing one account. Each **channel** = one real identity with its
+own niche or creator (e.g. GTA clips, IShowSpeed clips, podcast clips), its own YouTube +
+Instagram + TikTok accounts and its own bot browser. The scheduler spreads approved clips over
+every account that still has room today; a campaign can be pinned to the channels that fit it.
+Rules we keep: each account follows its platform's rules (Instagram allows up to 5 accounts per
+login, YouTube several channels per Google account, TikTok several accounts); no fingerprint
+spoofing / proxy farms; a banned account is appealed, never replaced to dodge the ban; the same
+clip is not spread over several accounts.
+
+**D. Clip budget (stop polluting the queue).** Today: 1 clip per 6 min of video (2–25 per video)
++ up to 8/hour per live stream → 100–200 clips/day, but 3 accounts can safely post ~9–15/day.
+- Daily budget = what all accounts can post today × 1.5; render only that many.
+- Claude still finds every moment; only the best-scoring are rendered (min score, e.g. 80), the
+  rest stay as saved moments (render later with one click).
+- Unposted clips expire after ~48 h (stream clips go stale); campaign clips keep their deadline.
+- Each campaign / creator gets a fair share of the budget; the queue posts best score first.
+
+**E. Clearly edited automatic clips (TikTok "unoriginal content").** Today every automatic clip
+is the same light edit (vertical crop + captions + 2.5 s hook box + silence cuts), and the look
+comes only from the layered Style Template (default → niche → creator); Studio looks are off.
+- Each channel gets 3–5 Studio looks (caption style, styled hook, card / PiP / emoji, watermark),
+  rotated so no two clips in a row look the same (no zoom punches / synthetic SFX).
+- Claude writes a context headline per clip (what's happening), not a generic hook.
+- Sometimes a compilation (2–3 moments of one stream, joined with pieces).
+- Captions / titles always varied. Campaign rules (exact caption, no edits) still win.
+
+**F. Creator Playbook — what works for each creator, learned and used.** Today the pieces exist
+separately: a creator style layer (`assets/templates/creator/ishowspeed.json`), the Viral
+Indexer's playbook (from OTHER people's viral clips), reject reasons per creator (Creators page,
+fed to Claude as "avoid similar"), and the learning loop (our best / worst hooks by views).
+New: ONE playbook per creator, rebuilt weekly and shown / editable on the creator page:
+- From our own posts: views per clip length, hook type, layout, look, posting hour, platform.
+- From the Viral Indexer: what goes viral for that creator elsewhere.
+- From Review: what you approve / reject and why.
+- Used by: moment picking (what to look for), the clip budget (which creator's clips first),
+  look rotation (looks that win get picked more, new ones still tried sometimes), scheduling
+  (best hours / platform for that creator). New creators start from their niche's playbook.
+
+**G. Better tracking (face → body → speaker).** Today (`services/vision/`): frames sampled 3×/s,
+YuNet face detection, camera-cut detection; per shot: one face → smooth face-follow window, two
+faces → stacked, facecam → cam on top + gameplay, nobody → full picture on blur. Studio crop boxes
+are fixed (no tracking).
+- Body / person tracking (small person + pose model on the GPU, run in the Whisper lane so it
+  never fights Whisper for the 6 GB): keeps following someone whose face is turned away, small or
+  far (IRL streams, walking, sport) instead of falling back to the blurred full picture.
+- Active speaker: with 3+ people, frame whoever is talking (mouth movement + the voice-split we
+  already have), with smooth switches and a minimum hold time so it doesn't flicker.
+- Camera-operator motion: hold still inside a dead zone, then ease to the new spot (no constant
+  sliding, no jitter).
+- Studio: "Auto-frame" button (places each crop box on a detected person / face) and "Track"
+  per crop box (the box follows that person through the selected part; keyframes shown on the
+  timeline, editable by dragging).
+
+**Build order:** B (safe limits + auto-brake) → D (clip budget) → E + F (looks, playbooks) →
+G (tracking) → A (lanes) → C (multi-channel scheduler + page to add channels / accounts and see
+room left).
+
 ### Studio — manual editor (planned 2026-11-29 · ✅ v1 built 2026-11-29, waiting for the user's test)
 
 **Status v1:** features 1–16 built (backend `services/studio/` + `api/routes/studio.py`, 20 tests in
