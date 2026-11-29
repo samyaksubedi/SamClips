@@ -257,6 +257,10 @@ def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
                     budget.expire_stale()
                 except Exception:
                     log.exception("Clip expiry failed")
+                # Disk: finished videos' files + old Studio preview copies (services/upkeep.py)
+                from samclips.services import upkeep
+
+                upkeep.run_hourly()
         # Paused from Telegram (/pause): take no new jobs until /resume
         # Paused: no NEW work — only follow-ups of something already live (a post's submission)
         job = _claim_next_job(FOLLOW_UP_JOBS) if paused else _claim_next_job()

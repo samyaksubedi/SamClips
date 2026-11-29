@@ -793,7 +793,11 @@ In the Studio editor a "Post" panel:
   blocked / logged out), today X / Y used (AI n · manual m), next free slot, last post + link,
   health (recent views vs normal, last block), and the queue for the next days.
 
-**K. Use less memory (16 GB RAM, 6 GB VRAM).**
+**K. Use less memory (16 GB RAM, 6 GB VRAM).** ✅ part built 2026-11-29 — Whisper unloads after
+`whisper_idle_unload_min` (5) idle min; `services/upkeep.py` frees finished videos' files after
+`source_keep_days` (3, transcript kept) and old Studio preview copies (`studio_proxy_keep_days`);
+all three on the Settings page. Not done: NVDEC decoding (risky for the render filters — test on
+its own first), low-memory mode (comes with the lanes, A).
 - Whisper: today the model stays loaded in the worker forever → unload it after ~5 idle minutes;
   load the speaker / pose / expression models only while needed, one at a time (GPU lane).
 - Whisper size: keep large-v3-turbo in int8 for quality; a distil / smaller model as a setting for

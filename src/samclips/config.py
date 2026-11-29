@@ -33,6 +33,13 @@ class Settings(BaseSettings):
     whisper_model: str = "large-v3-turbo"
     whisper_device: str = "auto"  # auto | cuda | cpu
     whisper_compute_type: str = "int8_float16"  # used on GPU; CPU always uses int8
+    # Unload Whisper after this many idle minutes (frees ~3 GB of the 6 GB VRAM); 0 = keep it loaded
+    whisper_idle_unload_min: float = 5
+    # Delete a finished video's file this many days after its last clip is done (posted / rejected /
+    # expired) — the transcript + moments stay; 0 = keep every video
+    source_keep_days: float = 3
+    # Delete Studio's light preview copies of projects not opened for this many days (0 = keep)
+    studio_proxy_keep_days: float = 14
 
     # --- AI provider (Claude remains the default) ---
     ai_provider: Literal["claude", "codex"] = "claude"

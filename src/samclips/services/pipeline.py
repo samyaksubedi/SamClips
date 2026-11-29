@@ -605,7 +605,13 @@ def render_moment_job(payload: dict) -> None:
         if m is None:
             raise ValueError(f"Moment #{moment_id} not found")
         source_id = m.source_id
-        video, transcript_path = Path(m.source.video_path), Path(m.source.transcript_path)
+        video_path, transcript_file = m.source.video_path, m.source.transcript_path
+    # The video's file was freed by the disk upkeep (all its clips were done) → say so, don't retry
+    if not video_path or not Path(video_path).exists():
+        raise PermanentError("This video's file was deleted to save disk space — add the video again to render it")
+    if not transcript_file or not Path(transcript_file).exists():
+        raise PermanentError("This video has no transcript any more — add the video again to render it")
+    video, transcript_path = Path(video_path), Path(transcript_file)
     info = ffmpeg.probe(video, allow_audio_only=True)
     template = template_for(source_id)
     facecam = None if info.width == 0 else _facecam_for(source_id, video, info, template)

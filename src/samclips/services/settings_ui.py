@@ -162,6 +162,15 @@ GROUPS: tuple[Group, ...] = (
              "below (0 = never).", "int", presets=(0, 60, 120), min=0, max=1440, unit="min"),
         Item("long_vod_max_height", "Long video quality", "Max quality for long YouTube videos.", "choice",
              options=(720, 1080, 1440), labels=("720p", "1080p", "1440p")),
+        Item("source_keep_days", "Free finished videos after", "A video whose clips are all done (posted / "
+             "rejected / expired) loses its file after this many days. Transcript + moments stay.", "choice",
+             options=(0.0, 1.0, 3.0, 7.0, 14.0), labels=("Never", "1 day", "3 days", "7 days", "14 days")),
+        Item("studio_proxy_keep_days", "Studio preview copies", "Delete the light preview copy of Studio projects "
+             "not opened for this long (made again on demand).", "choice", options=(0.0, 7.0, 14.0, 30.0),
+             labels=("Keep", "7 days", "14 days", "30 days")),
+        Item("whisper_idle_unload_min", "Free Whisper when idle", "Unload the speech model after this many idle "
+             "minutes (gives ~3 GB of graphics memory back).", "choice", options=(0.0, 2.0, 5.0, 15.0),
+             labels=("Never", "2 min", "5 min", "15 min")),
     )),
     Group("keys", "Keys", "🔑", "Optional accounts (saved privately in .env — never shown again)", (
         Item("hf_token", "Hugging Face token", "For 'Streamer only' captions. huggingface.co/settings/tokens "
