@@ -38,6 +38,8 @@ export function useRecordLive() {
   })
 }
 export const useChannels = () => useQuery({ queryKey: ['channels'], queryFn: api.channels, refetchInterval: SLOW })
+// Per-account counter + pace (Posting page) — same numbers as Telegram /accounts
+export const useAccounts = () => useQuery({ queryKey: ['accounts'], queryFn: api.accounts, refetchInterval: SLOW })
 export const usePosts = (status: 'upcoming' | 'done' | 'all', creator?: string) =>
   useQuery({ queryKey: ['posts', status, creator ?? ''], queryFn: () => api.posts(status, creator), refetchInterval: LIVE })
 export function useCancelPost() {

@@ -26,6 +26,7 @@ from sqlalchemy import select
 
 from samclips.core.db import session_scope
 from samclips.core.models import Account, Campaign, Channel, Clip, Moment, Post
+from samclips.services.posting import accounts as accounts_mod
 from samclips.services.posting import audiences, limits
 
 log = logging.getLogger(__name__)
@@ -72,19 +73,29 @@ def schedule_clip(clip_id: int, channel_id: int, now: datetime | None = None) ->
         channel = s.get(Channel, channel_id)
         accounts = s.scalars(
             select(Account).where(Account.channel_id == channel_id, Account.status.in_(("warming", "active")))
-        ).all()
-        campaign_id = load_options(moment.source_id).get("campaign_id")
+        ).all()  # (variable name kept; the accounts MODULE is imported as accounts_mod)
+        options = load_options(moment.source_id)
+        campaign_id = options.get("campaign_id")
+        origin = accounts_mod.origin_of(options)  # ai | live | telegram | studio — same queue for all
         allowed = _allowed_platforms(s, campaign_id)
+        deadline = _campaign_deadline(s, campaign_id)
         caption = _post_text(moment)
         created: list[Post] = []
+        notices: list[tuple[str, str]] = []  # (cooldown key, message) — sent after the commit
         for acc in accounts:
             if allowed and acc.platform not in allowed:
                 continue
             post = Post(clip_id=clip_id, account_id=acc.id, platform=acc.platform, campaign_id=campaign_id,
-                        caption=caption, scheduled_at=now)  # fmt: skip
+                        caption=caption, scheduled_at=now, origin=origin)  # fmt: skip
             try:
                 _guard(s, clip, moment, acc.platform, campaign_id)
+                # Today's counter BEFORE this post: full → the slot lands on a later day → tell the user
+                t = accounts_mod.today(acc, channel, s, now)
                 post.scheduled_at = _next_slot(s, acc, channel, now, campaign_id)
+                windows = audiences.windows_for(channel.audience, channel.window_start, channel.window_end)
+                if t.used >= t.limit and audiences.day_key(post.scheduled_at, windows) != t.day:
+                    text = accounts_mod.full_today_notice(acc.platform, acc.handle, t, post.scheduled_at, deadline)
+                    notices.append((f"full:{acc.id}:{t.day}", text))
             except Blocked as exc:
                 post.status, post.error = "blocked", str(exc)
             s.add(post)
@@ -93,7 +104,38 @@ def schedule_clip(clip_id: int, channel_id: int, now: datetime | None = None) ->
         s.expunge_all()
     for p in created:
         log.info("Clip #%d → %s %s (%s)", clip_id, p.platform, p.status, p.error or p.scheduled_at.isoformat())
+    _send_notices(notices)
     return created
+
+
+def _send_notices(notices: list[tuple[str, str]]) -> None:
+    """'Full today' messages — once per account per day (a batch of approvals sends one, not ten)."""
+    if not notices:
+        return
+    from samclips.services.notify.telegram import notify
+
+    for key, text in notices:
+        try:
+            notify(text, key=key, cooldown_sec=20 * 3600)
+        except Exception:  # never fail scheduling over a message
+            log.debug("full-today notice failed", exc_info=True)
+
+
+def _campaign_deadline(s, campaign_id: int | None) -> datetime | None:  # noqa: ANN001
+    """The campaign's end date from its rules ("2026-12-15" / ISO), None if unknown or unreadable."""
+    if not campaign_id:
+        return None
+    c = s.get(Campaign, int(campaign_id))
+    text = str(((c.brief or {}).get("deadline") if c else None) or "").strip()
+    if not text:
+        return None
+    try:
+        d = datetime.fromisoformat(text[:19])
+    except ValueError:
+        return None  # free text ("until the budget runs out") → no check
+    if len(text) <= 10:  # date only → the end of that day
+        d = d.replace(hour=23, minute=59)
+    return d if d.tzinfo else d.replace(tzinfo=UTC)
 
 
 def cancel(post_id: int) -> None:

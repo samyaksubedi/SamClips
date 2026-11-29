@@ -875,6 +875,14 @@ def list_channels() -> list[dict]:
         return out
 
 
+@router.get("/accounts")
+def list_accounts() -> list[dict]:
+    """Per account: status, safe pace, today's counter (AI / manual), next slot, reach, brake (PLAN J)."""
+    from samclips.services.posting import accounts
+
+    return accounts.overview()
+
+
 @router.get("/posts")
 def list_posts(status: str = "upcoming", creator: str | None = None, limit: int = 200) -> list[dict]:
     """Posts: upcoming (scheduled/posting) · done (posted/failed/blocked/cancelled) · all; optional creator."""

@@ -281,6 +281,28 @@ export type Channel = {
   accounts: { id: number; platform: string; handle: string; status: string; scheduled: number; posted: number }[]
 }
 
+/** One social account with its safe pace + today's shared counter (posting/accounts.py, PLAN J) */
+export type AccountInfo = {
+  id: number
+  channel: string
+  channel_slug: string
+  platform: string
+  handle: string
+  status: 'active' | 'warming' | 'braked' | 'blocked' | 'logged_out' | 'paused'
+  tier: 'warming' | 'normal' | 'proven'
+  per_day: number
+  gap_min: number
+  /** posted + scheduled on today's posting day, split AI / manual (Studio) */
+  today: { used: number; limit: number; ai: number; manual: number; day: string }
+  next_slot: string | null
+  last_post: { at: string; url: string | null } | null
+  health: { label: string; recent: number | null; before: number | null }
+  brake: { until: string; reason: string | null } | null
+  halved_to: number | null
+  blocked_until: string | null
+  upcoming: { day: string; scheduled: number }[]
+}
+
 /** One clip going out on one account */
 export type Post = {
   id: number
@@ -444,6 +466,7 @@ export const api = {
   campaignBrief: (id: number) => request<CampaignBrief>(`/api/campaigns/${id}/brief`),
   campaignAction: (id: number, action: 'rules' | 'join' | 'clips' | 'leave') => post<{ job_id: number }>(`/api/campaigns/${id}/${action}`),
   channels: () => request<Channel[]>('/api/channels'),
+  accounts: () => request<AccountInfo[]>('/api/accounts'),
   liveNow: () => request<LiveNow[]>('/api/live/discover'),
   recordLive: (channelId: string) => post<{ id: number }>(`/api/live/discover/${channelId}/record`),
   posts: (status: 'upcoming' | 'done' | 'all', creator?: string) =>

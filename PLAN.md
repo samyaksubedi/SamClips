@@ -774,7 +774,9 @@ only the transcript. Scores of picked moments learn from which ones then do well
 - "Add to queue" → the export becomes a normal Clip + Posts: same scheduler, same limits, same
   campaign submit, same tracking and Creator Playbook learning. Optional "send to Review first".
 
-**J. One shared queue and a live counter per account (AI + manual in sync).**
+**J. One shared queue and a live counter per account (AI + manual in sync).** ✅ built 2026-11-29 —
+`posting/accounts.py` (Post.origin, shared counter, "full today" message with deadline check),
+/api/accounts, account cards on the Posting page, Telegram /accounts.
 - Every post — automatic or from Studio — goes through the ONE scheduler and is tagged with
   where it came from (AI / Studio / Telegram link / live).
 - Per account, one counter for today: posted + scheduled, split AI / manual, against its limit

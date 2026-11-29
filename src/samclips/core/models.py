@@ -359,6 +359,9 @@ class Post(Base):
     post_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     caption: Mapped[str] = mapped_column(Text, default="")  # post text incl. hashtags
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Where the clip came from: ai | live | telegram | studio (posting/accounts.py) — the per-account
+    # daily counter splits AI vs manual on it; every origin shares the same limits
+    origin: Mapped[str | None] = mapped_column(String(20), nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     # --- Latest numbers from the tracker (PLAN 6h, tracker/service.py); history in PostStat ---
     views: Mapped[int | None] = mapped_column(Integer, nullable=True)

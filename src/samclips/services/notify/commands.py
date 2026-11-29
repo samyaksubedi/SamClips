@@ -69,6 +69,7 @@ MENU = [
     ("status", "Is everything running?"),
     ("review", "Next clips to review"),
     ("posts", "Scheduled + latest posts"),
+    ("accounts", "Accounts: today's limit, reach, brakes"),
     ("campaigns", "Your joined campaigns"),
     ("discover", "Find new campaigns"),
     ("creators", "Creators we clip"),
@@ -108,7 +109,8 @@ HELP_GROUPS = [
     ("📊 Check in", [("status", "🩺", "is everything running?"), ("summary", "📊", "today in numbers"),
                     ("earnings", "💰", "money so far")]),
     ("🎬 Clips & posts", [("clip", "✂️", "send a video link → clips"), ("review", "📥", "clips waiting for you"),
-                         ("posts", "📤", "scheduled + latest posts")]),
+                         ("posts", "📤", "scheduled + latest posts"),
+                         ("accounts", "👥", "today's limit per account")]),
     ("🎯 Find work", [("campaigns", "🎯", "your joined campaigns"), ("discover", "🧭", "find new campaigns"),
                      ("creators", "👤", "who we clip"),
                      ("live", "🔴", "streamers live / recording"), ("alerts", "🔔", "live alerts on/off")]),
@@ -221,6 +223,36 @@ def cmd_posts() -> Reply:
             rows.append(f'•  <a href="{href}">{label}</a>' if url else f"•  {label}")
         text += "\n\n<b>✅ Latest</b>\n" + "\n".join(rows)
     return text, None
+
+
+_ACCOUNT_ICON = {"active": "🟢", "warming": "🌱", "braked": "🛑", "blocked": "⏸", "logged_out": "🔑", "paused": "⚫"}
+
+
+def cmd_accounts() -> Reply:
+    """Per account: status, today's counter (AI · manual) vs its safe limit, next slot, reach, brake."""
+    from datetime import datetime as dt
+
+    from samclips.services.posting import accounts
+
+    rows = accounts.overview()
+    if not rows:
+        return Reply(build("👥", "Accounts", facts=[("💬", "No accounts yet — add them on the Posting page")]))
+    sections = []
+    for a in rows:
+        t = a["today"]
+        lines = [
+            f"{_ACCOUNT_ICON.get(a['status'], '•')} {a['status']} · {a['tier']} ({a['per_day']}/day, "
+            f"≥ {a['gap_min']} min apart)",
+            f"📊 Today {t['used']}/{t['limit']} (AI {t['ai']} · manual {t['manual']})",
+            f"⏭ Next free slot: {_local(dt.fromisoformat(a['next_slot'])) if a['next_slot'] else '—'}",
+            f"📈 Reach: {a['health']['label']}"
+            + (f" (last 5: ~{a['health']['recent']:,} · before: ~{a['health']['before']:,})"
+               if a["health"]["recent"] is not None and a["health"]["before"] is not None else ""),
+        ]  # fmt: skip
+        if a["brake"]:
+            lines.append(f"🛑 Braked until {_local(dt.fromisoformat(a['brake']['until']))}: {a['brake']['reason']}")
+        sections.append((f"{a['platform'].title()} {a['handle']}", lines))
+    return Reply(build("👥", "Accounts", sections=sections))
 
 
 def _pay_chip(c) -> tuple[str, str] | None:  # noqa: ANN001 - Campaign row
@@ -664,7 +696,8 @@ def clip_link(text: str) -> Reply:
     after = text[m.end() :].split()
     # Optional clip count right after the link (1–50)
     count = int(after[0]) if after and after[0].isdigit() and 0 < int(after[0]) <= 50 else None
-    source_id, _job_id = queue_source(url, count, {})
+    # origin = telegram: its posts are counted per account like every other clip (posting/accounts.py)
+    source_id, _job_id = queue_source(url, count, {"origin": "telegram"})
     worker = "" if control.alive("worker") else " ⚠️ The worker isn't running: start <code>samclips worker</code>."
     return Reply(
         build(
@@ -691,6 +724,7 @@ COMMANDS: dict[str, Callable[[], Reply]] = {
     "status": cmd_status,
     "review": cmd_review,
     "posts": cmd_posts,
+    "accounts": cmd_accounts,
     "campaigns": cmd_campaigns,
     "discover": cmd_discover,
     "creators": cmd_creators,
