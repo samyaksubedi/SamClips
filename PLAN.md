@@ -566,8 +566,9 @@ Next: first real "Make clips" → post → submit.
   "files" (unlocked after joining). ✅ 2026-11-22: every shared file / link is listed and the ones
   SamClips can't use are sent to the user ("📎 Files & links to check yourself", scout/resources.py).
 - Reference-clip agent — see A9 below (to discuss with the user first).
-- Footage links still not handled: Google Drive FOLDERS, Kick VODs / channels, X / TikTok / Instagram
-  video links (yt-dlp can do most) — today: YouTube video/live/channel, Twitch VOD/channel, Drive file, .mp4.
+- Footage links: ✅ 2026-11-29 Google Drive FOLDERS (every video queued on its own, campaign footage
+  packs too), Kick VODs, X / TikTok / Instagram post links (yt-dlp). Still not: listing a Kick
+  CHANNEL's newest VODs (its API needs a browser-like client; not done on purpose).
 - More automation A1–A7 (see "More automation" below): start on boot, new upload alerts, campaign
   results + earnings, budget guard, auto-approve, repost winners, upkeep.
 - Read campaign verdicts (approved / rejected per submission) from the clipping sites into the tracker

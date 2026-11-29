@@ -377,10 +377,21 @@ def redo_transcript(source_id: int, language: str | None) -> list[int]:
 
 
 def queue_source(url: str, clips_wanted: int | None = None, options: dict | None = None) -> tuple[int, int]:
-    """Create a source and put a `process_source` job in the queue. Returns (source_id, job_id)."""
-    source_id = create_source(url, clips_wanted, options)
-    job_id = enqueue("process_source", {"source_id": source_id}, priority=10)
-    return source_id, job_id
+    """
+    Create a source and put a `process_source` job in the queue. Returns (source_id, job_id).
+    A Google Drive FOLDER link becomes one source per video in it (same options); the first one's
+    ids are returned (the others are logged).
+    """
+    urls = ingest.expand(url) if ingest.is_drive_folder(url) else [url]
+    first: tuple[int, int] | None = None
+    for u in urls:
+        source_id = create_source(u, clips_wanted, options)
+        job_id = enqueue("process_source", {"source_id": source_id}, priority=10)
+        first = first or (source_id, job_id)
+    if len(urls) > 1:
+        log.info("Drive folder %s → %d videos queued", url, len(urls))
+    assert first is not None
+    return first
 
 
 def _live_clipped(options: dict) -> list[tuple[float, float]]:

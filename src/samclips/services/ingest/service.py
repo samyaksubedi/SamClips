@@ -37,6 +37,44 @@ class IngestResult:
     title: str | None
 
 
+_DRIVE_FOLDER = re.compile(r"drive\.google\.com/drive/(?:u/\d+/)?folders/([\w-]{10,})")
+_VIDEO_NAME = re.compile(r"\.(mp4|mov|mkv|webm|m4v|avi)$", re.IGNORECASE)
+
+
+def is_drive_folder(url: str) -> bool:
+    """A shared Google Drive FOLDER link (many videos), not a single file."""
+    return bool(_DRIVE_FOLDER.search(url or ""))
+
+
+def drive_folder_videos(url: str) -> list[str]:
+    """
+    The video files of a shared Drive folder as single-file links (…/file/d/<id>/view), in the
+    folder's order. Lists only — nothing is downloaded (each file becomes its own video later).
+    """
+    import gdown
+
+    files = gdown.download_folder(url=url, skip_download=True, quiet=True, use_cookies=False) or []
+    out = []
+    for f in files:
+        name = getattr(f, "path", "") or getattr(f, "local_path", "")
+        if _VIDEO_NAME.search(str(name)) and getattr(f, "id", None):
+            out.append(f"https://drive.google.com/file/d/{f.id}/view")
+    return out
+
+
+def expand(url: str) -> list[str]:
+    """
+    A link that stands for SEVERAL videos → one link per video (a Drive folder); anything else →
+    itself. Used before queueing so every video of a folder becomes its own source.
+    """
+    if is_drive_folder(url):
+        found = drive_folder_videos(url)
+        if not found:
+            raise ValueError("No videos found in that Drive folder (is it shared with 'Anyone with the link'?)")
+        return found
+    return [url]
+
+
 def detect_kind(url: str) -> str:
     """Decide which downloader to use for a link or path."""
     # A path that exists on this PC

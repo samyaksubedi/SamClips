@@ -92,6 +92,19 @@ def footage_urls(links: list[str], videos: int) -> list[str]:
     So channels are only used when the rules link no single video at all.
     """
     urls = [raw if raw.startswith("http") else f"https://{raw.lstrip('/')}" for raw in links]
+    # A shared Drive folder = the campaign's footage pack → each video in it counts as a single video
+    from samclips.services.ingest import service as ingest
+
+    expanded: list[str] = []
+    for u in urls:
+        if ingest.is_drive_folder(u):
+            try:
+                expanded += ingest.drive_folder_videos(u)
+            except Exception as exc:  # private / not shared → skip it, the other links may work
+                log.warning("Could not list Drive folder %s: %s", u, exc)
+        else:
+            expanded.append(u)
+    urls = expanded
     singles = [u for u in urls if _is_single_video(u)]
     if singles:
         return list(dict.fromkeys(singles))[:videos]
@@ -106,7 +119,13 @@ def footage_urls(links: list[str], videos: int) -> list[str]:
 def _is_single_video(url: str) -> bool:
     """A link to one video (not a channel page)."""
     return bool(
-        re.search(r"youtube\.com/(watch|live/)|youtu\.be/|twitch\.tv/videos/|drive\.google\.com/file|\.mp4($|\?)", url)
+        re.search(
+            r"youtube\.com/(watch|live/)|youtu\.be/|twitch\.tv/videos/|drive\.google\.com/file|\.mp4($|\?)"
+            # Kick VODs, X / TikTok / Instagram posts (yt-dlp downloads all of them)
+            r"|kick\.com/(video/|[^/]+/videos/)|(x|twitter)\.com/[^/]+/status/|tiktok\.com/@[^/]+/video/"
+            r"|instagram\.com/(reel|reels|p)/",
+            url,
+        )
     )
 
 
