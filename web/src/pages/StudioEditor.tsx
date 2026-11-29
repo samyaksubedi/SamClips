@@ -7,7 +7,7 @@ import {
   ArrowLeft, Check, ChevronLeft, ChevronRight, CircleAlert, Keyboard, LayoutTemplate, Loader2, Pause, Play,
   Redo2, Repeat, Save, Scissors, ShieldAlert, SlidersHorizontal, Undo2, Upload,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
 import { cn } from 'cn'
@@ -22,7 +22,10 @@ import { PreviewCanvas } from '@/components/studio/PreviewCanvas'
 import { SourceMonitor } from '@/components/studio/SourceMonitor'
 import { Timeline } from '@/components/studio/Timeline'
 import { useProject } from '@/components/studio/useProject'
-import { planFor, studio, type FontInfo, type Layers, type Project, type ProjectSummary, type Word } from '@/lib/studio'
+import {
+  planFor, ranges, studio, toOutput, toSource, type FontInfo, type Layers, type Project, type ProjectSummary, type ProxyState, type Word,
+} from '@/lib/studio'
+import type { DragTarget } from '@/components/studio/PreviewCanvas'
 
 export function StudioEditorPage() {
   const { id = '' } = useParams()
@@ -68,12 +71,13 @@ function Editor({ initial }: { initial: Project }) {
   const [quickExport, setQuickExport] = useState(0)
   const plan = useMemo(() => planFor(p), [p])
   const trimEnd = p.trim.end || p.source.duration
+  void trimEnd // (kept for the End key)
 
   useEffect(() => { void loadFonts().then(setFonts) }, [])
 
   // --- Overlay pictures from the backend, refreshed shortly after a look-changing edit ---
-  const lookKey = JSON.stringify([p.framing.aspect, p.framing.layout, p.framing.split_ratio, p.framing.scale, p.framing.pos_x, p.framing.pos_y,
-    p.backdrop, p.frame, p.headline, p.card, p.watermark, p.export.resolution])
+  const lookKey = JSON.stringify([p.framing.aspect, p.framing.layout, p.framing.arrangement, p.framing.split_ratio, p.framing.scale,
+    p.framing.pos_x, p.framing.pos_y, p.framing.gap, p.framing.pip, p.backdrop, p.frame, p.headline, p.texts, p.card, p.watermark, p.export.resolution])
   useEffect(() => {
     const t = window.setTimeout(() => {
       studio.preview(p).then((r) => { setLayers(r.layers); setHeadlineBox(r.headline_box) }).catch(() => {})
@@ -83,7 +87,7 @@ function Editor({ initial }: { initial: Project }) {
   }, [lookKey])
 
   // --- Caption words for the current part (Whisper only on request; .srt / SamClips videos load by themselves) ---
-  const wordsKey = JSON.stringify([p.captions.source, p.captions.srt, p.captions.language, p.trim, p.speed])
+  const wordsKey = JSON.stringify([p.captions.source, p.captions.srt, p.captions.language, p.trim, p.pieces, p.speed])
   const [words, setWords] = useState<Word[]>([])
   const [wordsState, setWordsState] = useState<{ loading: boolean; error: string | null; ran: string }>({ loading: false, error: null, ran: '' })
   const fetchWords = useCallback(() => {
@@ -103,7 +107,26 @@ function Editor({ initial }: { initial: Project }) {
   }, [wordsKey])
   const needsRun = p.captions.source === 'auto' && wordsState.ran !== wordsKey && !wordsState.loading
 
-  // --- Playback: speed, stay inside in–out, loop ---
+  // --- Light preview copy: suggested for 4K / very long videos; used by the player when ready ---
+  const [proxy, setProxy] = useState<ProxyState | null>(null)
+  useEffect(() => { void studio.proxyStatus(p.id).then(setProxy) }, [p.id])
+  useEffect(() => {
+    if (proxy?.state !== 'making') return
+    const id = window.setInterval(async () => setProxy(await studio.proxyStatus(p.id)), 1500)
+    return () => window.clearInterval(id)
+  }, [proxy?.state, p.id])
+  const light = proxy?.state === 'ready'
+  // Switching to the light copy reloads the player → keep the playhead where it was
+  const keepTime = useRef(0)
+  useEffect(() => {
+    if (!video) return
+    const restore = () => { if (keepTime.current) video.currentTime = keepTime.current }
+    video.addEventListener('loadedmetadata', restore)
+    return () => { keepTime.current = video.currentTime; video.removeEventListener('loadedmetadata', restore) }
+  }, [video, light])
+
+  // --- Playback: speed, stay inside the used part(s), jump from piece to piece, loop ---
+  const parts = useMemo(() => ranges(p), [p])
   useEffect(() => { if (video) video.playbackRate = p.speed || 1 }, [video, p.speed])
   useEffect(() => {
     if (!video) return
@@ -112,15 +135,20 @@ function Editor({ initial }: { initial: Project }) {
     video.addEventListener('play', onPlay)
     video.addEventListener('pause', onPause)
     // Jump to the in point once the video is ready
-    const onReady = () => { if (video.currentTime < p.trim.start) video.currentTime = p.trim.start }
+    const onReady = () => { if (!keepTime.current && video.currentTime < parts[0][0]) video.currentTime = parts[0][0] }
     video.addEventListener('loadedmetadata', onReady)
     let raf = 0
     const guard = () => {
       raf = requestAnimationFrame(guard)
-      if (!video.paused && video.currentTime >= trimEnd) {
-        if (loop) video.currentTime = p.trim.start
-        else { video.pause(); video.currentTime = trimEnd }
-      }
+      if (video.paused) return
+      const now = video.currentTime
+      const i = parts.findIndex(([a, b]) => now >= a - 0.05 && now < b)
+      if (i >= 0) return
+      // Past the end of a piece: on to the next piece, or back to the start / stop at the end
+      const next = parts.find(([a]) => a > now - 0.05)
+      if (next && parts.length > 1 && now < parts[parts.length - 1][1]) video.currentTime = next[0]
+      else if (loop) video.currentTime = parts[0][0]
+      else { video.pause(); video.currentTime = parts[parts.length - 1][1] }
     }
     raf = requestAnimationFrame(guard)
     return () => {
@@ -129,16 +157,16 @@ function Editor({ initial }: { initial: Project }) {
       video.removeEventListener('pause', onPause)
       video.removeEventListener('loadedmetadata', onReady)
     }
-  }, [video, loop, p.trim.start, trimEnd])
+  }, [video, loop, parts])
 
   const togglePlay = useCallback(() => {
     if (!video) return
     if (video.paused) {
       // Playing from outside the kept part starts at the in point
-      if (video.currentTime < p.trim.start || video.currentTime >= trimEnd - 0.05) video.currentTime = p.trim.start
+      if (toOutput(p, video.currentTime) === null) video.currentTime = parts[0][0]
       void video.play()
     } else video.pause()
-  }, [video, p.trim.start, trimEnd])
+  }, [video, p, parts])
   const seek = useCallback((t: number) => { if (video) video.currentTime = Math.max(0, Math.min(p.source.duration, t)) }, [video, p.source.duration])
   const step = useCallback((frames: number) => { if (video) { video.pause(); seek(video.currentTime + frames / (p.source.fps || 30)) } }, [video, seek, p.source.fps])
   const setIn = useCallback(() => video && update((d) => (d.trim.start = Math.min(video.currentTime, (d.trim.end || d.source.duration) - 0.5))), [video, update])
@@ -159,7 +187,7 @@ function Editor({ initial }: { initial: Project }) {
         if (ctrl && k === 'm') { if (e.shiftKey) setQuickExport((n) => n + 1); setDialog('export'); return true }
         if (ctrl && k === 'l') { setSafeZones((v) => !v); return true }
         if (e.altKey && k === 'x') { clearTrim(); return true }
-        if (e.altKey && /^[1-6]$/.test(e.key)) { setTab(TABS[Number(e.key) - 1].key); return true }
+        if (e.altKey && /^[1-7]$/.test(e.key)) { setTab(TABS[Number(e.key) - 1].key); return true }
         if (ctrl || e.altKey) return false
         if (e.key === ' ') { togglePlay(); return true }
         if (k === 'i') { setIn(); return true }
@@ -179,7 +207,8 @@ function Editor({ initial }: { initial: Project }) {
   }, [dialog, saveNow, undo, redo, clearTrim, togglePlay, setIn, setOut, step, seek, p.trim.start, trimEnd])
 
   // --- Dragging in the preview moves what the open tab is about ---
-  const dragTarget = tab === 'framing' && p.framing.layout === 'centered' ? 'video'
+  const dragTarget: DragTarget = tab === 'framing' && p.framing.layout === 'centered' ? 'video'
+    : tab === 'framing' && p.framing.layout === 'pip' ? 'pip'
     : tab === 'headline' && p.headline.text.trim() ? 'headline'
       : tab === 'captions' && p.captions.source !== 'none' ? 'captions'
         : tab === 'brand' && p.watermark.on ? 'watermark' : 'none'
@@ -187,7 +216,8 @@ function Editor({ initial }: { initial: Project }) {
     if (target === 'video') {
       const c = plan.content
       update((d) => { d.framing.pos_x = Math.min(1, Math.max(0, (fx * plan.width - c.x) / c.w)); d.framing.pos_y = Math.min(1, Math.max(0, (fy * plan.height - c.y) / c.h)) }, 'dragvideo')
-    } else if (target === 'headline') update((d) => (d.headline.y_pct = Math.round(fy * 1000) / 10), 'draghead')
+    } else if (target === 'pip') update((d) => { d.framing.pip.x = fx; d.framing.pip.y = fy }, 'dragpip')
+    else if (target === 'headline') update((d) => (d.headline.y_pct = Math.round(fy * 1000) / 10), 'draghead')
     else if (target === 'captions') update((d) => (d.captions.y_pct = Math.round(fy * 1000) / 10), 'dragcap')
     else if (target === 'watermark') update((d) => { d.watermark.x_pct = Math.round(fx * 100); d.watermark.y_pct = Math.round(fy * 100) }, 'dragwm')
   }
@@ -227,14 +257,15 @@ function Editor({ initial }: { initial: Project }) {
 
       {/* ---------------- middle: source │ preview │ inspector ---------------- */}
       <div className={cn('grid grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)_340px] gap-3', middleH)}>
-        <SourceMonitor src={studio.videoUrl(p.id)} project={p} plan={plan} onVideo={setVideo}
+        <SourceMonitor src={studio.videoUrl(p.id, light)} project={p} plan={plan} onVideo={setVideo}
           onCrop={(i, box) => update((d) => { d.framing.crops[i] = box }, `crop${i}`)} />
         <div className="relative h-full min-h-0 overflow-hidden">
           <PreviewCanvas video={video} project={p} plan={plan} layers={layers} words={words}
             dragTarget={dragTarget} onDrag={onDrag} safeZones={safeZones} />
         </div>
         <Inspector tab={tab} setTab={setTab} project={p} update={update} fonts={fonts} overlap={overlap}
-          onTemplates={() => setDialog('templates')}
+          onTemplates={() => setDialog('templates')} replace={replace} wordList={words}
+          playhead={() => (video ? toOutput(p, video.currentTime) ?? 0 : 0)} onSeek={(t) => seek(toSource(p, t))}
           words={{ count: words.length, loading: wordsState.loading, error: wordsState.error, needsRun, run: fetchWords }} />
       </div>
 
@@ -249,10 +280,20 @@ function Editor({ initial }: { initial: Project }) {
           <Button variant="outline" size="sm" className="rounded-full" title="Set out point (O)" onClick={setOut}>Out ]</Button>
           <Button variant="ghost" size="sm" className="rounded-full" title="Clear in / out (Alt+X)" onClick={clearTrim}><Scissors /> Clear</Button>
           <Button variant="ghost" size="sm" title="Loop the in–out range (Shift+L)" onClick={() => setLoop((v) => !v)} className={cn('rounded-full', loop && 'text-primary')}><Repeat /> Loop</Button>
-          <span className="text-muted-foreground ml-auto text-xs">Speed {p.speed}× · {plan.width}×{plan.height}</span>
+          <span className="text-muted-foreground ml-auto flex items-center gap-3 text-xs">
+            {proxy?.suggested && proxy.state === 'none' && (
+              <button className="text-primary font-medium" title="Big video: make a light copy so scrubbing is instant (the export still uses the original)"
+                onClick={async () => setProxy(await studio.proxyStart(p.id))}>Make smooth-scrub copy</button>
+            )}
+            {proxy?.state === 'making' && <span>Making smooth-scrub copy… {Math.round(proxy.progress * 100)}%</span>}
+            {proxy?.state === 'ready' && <span title="The player uses a light 540p copy; the export uses the original">⚡ Smooth scrubbing</span>}
+            {proxy?.state === 'error' && <button className="text-destructive" onClick={async () => setProxy(await studio.proxyStart(p.id))}>Copy failed — retry</button>}
+            <span>Speed {p.speed}× · {plan.width}×{plan.height} · {plan.fps} fps</span>
+          </span>
         </div>
         <Timeline project={p} video={video} words={words} filmstrip={studio.filmstripUrl(p.id)}
-          onSeek={seek} onTrim={(start, end) => update((d) => { d.trim.start = Math.max(0, start); d.trim.end = Math.min(d.source.duration, end) }, 'trim')} />
+          onSeek={seek} onTrim={(start, end) => update((d) => { d.trim.start = Math.max(0, start); d.trim.end = Math.min(d.source.duration, end) }, 'trim')}
+          onPieces={(pieces, mode) => update((d) => { d.pieces = pieces; if (mode) d.pieces_mode = mode })} />
       </div>
 
       {/* ---------------- dialogs ---------------- */}

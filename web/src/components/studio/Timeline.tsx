@@ -1,13 +1,15 @@
 // components/studio/Timeline.tsx — the editor's timeline across the WHOLE source video:
-//   ruler · V1 (thumbnails + the kept part with in/out handles) · CC (caption groups) ·
-//   HL (headline) · A1 (music) · the outro shown after the out point.
+//   ruler · V1 (thumbnails + the kept part with in/out handles + pieces) · CC (caption groups) ·
+//   HL (headline) · TX (text track) · FX (sound effects) · A1 (music) · the outro after the end.
+// Pieces ("cut many pieces"): set in / out, press "Add piece"; repeat. Pieces play one after another
+// (or export as separate clips).
 // Click / drag anywhere to move the playhead; drag the orange handles to set in / out.
 // Zoom with the buttons or Ctrl + mouse wheel; "Fit" shows the whole video again.
-import { Minus, Plus, Scan } from 'lucide-react'
+import { Minus, Plus, Scan, Scissors, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { cn } from 'cn'
 import { groupWords } from '@/components/studio/PreviewCanvas'
-import { tc, type Project, type Word } from '@/lib/studio'
+import { ranges, tc, toOutput, toSource, type Project, type Range, type Word } from '@/lib/studio'
 
 type Props = {
   project: Project
@@ -16,11 +18,12 @@ type Props = {
   filmstrip: string
   onTrim: (start: number, end: number) => void
   onSeek: (t: number) => void
+  onPieces: (pieces: Range[], mode?: Project['pieces_mode']) => void
 }
 
 const LABEL_W = 44 // the track-name column
 
-export function Timeline({ project, video, words, filmstrip, onTrim, onSeek }: Props) {
+export function Timeline({ project, video, words, filmstrip, onTrim, onSeek, onPieces }: Props) {
   const duration = project.source.duration || 1
   const scroller = useRef<HTMLDivElement>(null)
   const playhead = useRef<HTMLDivElement>(null)
@@ -50,7 +53,8 @@ export function Timeline({ project, video, words, filmstrip, onTrim, onSeek }: P
       raf = requestAnimationFrame(tick)
       if (!video || !playhead.current) return
       playhead.current.style.transform = `translateX(${xOf(video.currentTime)}px)`
-      if (timeLabel.current) timeLabel.current.textContent = `${tc(video.currentTime)} · clip ${tc(Math.max(0, (video.currentTime - trimStart) / speed))}`
+      const out = toOutput(project, video.currentTime)
+      if (timeLabel.current) timeLabel.current.textContent = `${tc(video.currentTime)} · clip ${out === null ? '—' : tc(out)}`
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
@@ -86,20 +90,43 @@ export function Timeline({ project, video, words, filmstrip, onTrim, onSeek }: P
   }, [pps, duration])
 
   // Caption groups on the source timeline (clip time × speed + in point)
-  const groups = useMemo(() => groupWords(words, project.captions.max_words), [words, project.captions.max_words])
-  const toSrc = (clipT: number) => trimStart + clipT * speed
+  const groups = useMemo(
+    () => groupWords(words, project.captions.max_words, project.captions.animation === 'one_by_one'),
+    [words, project.captions.max_words, project.captions.animation],
+  )
+  const toSrc = (clipT: number) => toSource(project, clipT)
   const h = project.headline
   const outroW = project.outro.on ? project.outro.duration * speed * pps : 0
+  const parts = ranges(project)
+  const lastEnd = parts[parts.length - 1][1]
+  const clipLen = parts.reduce((a, [x, y]) => a + y - x, 0) / speed
+  /** A clip-time bar [a, b] drawn on the source timeline */
+  const bar = (a: number, b: number) => ({ left: xOf(toSrc(a)), width: Math.max(3, xOf(toSrc(Math.min(b, clipLen))) - xOf(toSrc(a))) })
+  const pieces = project.pieces
 
-  const track = 'relative h-9 border-b border-white/5'
+  const track = 'relative h-7 border-b border-white/5'
   return (
     <div className="flex h-full min-w-0 flex-col overflow-hidden rounded-xl border bg-zinc-950 text-zinc-300 select-none">
       {/* Toolbar: time, zoom */}
       <div className="flex items-center gap-2 border-b border-white/10 px-3 py-1.5 text-[11px]">
         <span ref={timeLabel} className="font-mono tabular-nums text-zinc-100" />
         <span className="text-zinc-500">
-          in {tc(trimStart)} · out {tc(trimEnd)} · length {tc((trimEnd - trimStart) / speed)}{project.outro.on ? ` + outro ${project.outro.duration}s` : ''}
+          in {tc(trimStart)} · out {tc(trimEnd)} · clip {tc(clipLen)}{project.outro.on ? ` + outro ${project.outro.duration}s` : ''}
         </span>
+        {/* Pieces: add the in–out range as a piece; join them or export each separately */}
+        <button className="flex items-center gap-1 rounded bg-orange-500/20 px-1.5 py-0.5 text-orange-200 hover:bg-orange-500/30"
+          title="Add the in–out range as a piece (cut many pieces)"
+          onClick={() => onPieces([...pieces, { start: trimStart, end: trimEnd }])}>
+          <Scissors className="size-3" /> Add piece
+        </button>
+        {pieces.length > 0 && (
+          <>
+            <span className="text-zinc-400">{pieces.length} piece{pieces.length === 1 ? '' : 's'}</span>
+            <button className={cn('rounded px-1.5 py-0.5', project.pieces_mode === 'join' ? 'bg-white/15 text-white' : 'hover:bg-white/10')} onClick={() => onPieces(pieces, 'join')} title="All pieces in one clip">Join</button>
+            <button className={cn('rounded px-1.5 py-0.5', project.pieces_mode === 'separate' ? 'bg-white/15 text-white' : 'hover:bg-white/10')} onClick={() => onPieces(pieces, 'separate')} title="Export every piece as its own clip">Separate</button>
+            <button className="rounded px-1.5 py-0.5 hover:bg-white/10" onClick={() => onPieces([])} title="Remove all pieces (back to the in–out range)">Clear</button>
+          </>
+        )}
         <div className="ml-auto flex items-center gap-1">
           <button className="rounded p-1 hover:bg-white/10" title="Zoom out" onClick={() => setZoom((z) => Math.max(1, z / 1.6))}><Minus className="size-3.5" /></button>
           <span className="w-10 text-center tabular-nums">{zoom.toFixed(1)}×</span>
@@ -125,7 +152,7 @@ export function Timeline({ project, video, words, filmstrip, onTrim, onSeek }: P
           {/* Track names (stay visible while scrolling) */}
           <div className="sticky left-0 z-20 float-left grid bg-zinc-950 text-[10px] font-semibold text-zinc-500" style={{ width: LABEL_W }}>
             <div className="h-6" />
-            {['V1', 'CC', 'HL', 'A1'].map((n) => <div key={n} className="grid h-9 place-items-center border-b border-white/5">{n}</div>)}
+            {['V1', 'CC', 'HL', 'TX', 'FX', 'A1'].map((n) => <div key={n} className="grid h-7 place-items-center border-b border-white/5">{n}</div>)}
           </div>
           <div className="relative" style={{ marginLeft: LABEL_W, width: totalW + outroW + 40 }} onPointerDown={(e) => onDown(e, 'seek')}>
             {/* Ruler */}
@@ -143,15 +170,26 @@ export function Timeline({ project, video, words, filmstrip, onTrim, onSeek }: P
               {/* In / out handles */}
               <Handle x={xOf(trimStart)} side="in" onDown={(e) => onDown(e, 'in')} />
               <Handle x={xOf(trimEnd)} side="out" onDown={(e) => onDown(e, 'out')} />
+              {/* Pieces (numbered, in play order) */}
+              {pieces.map((pc, i) => (
+                <div key={i} className="group absolute inset-y-0.5 rounded border border-sky-300 bg-sky-400/25"
+                  style={{ left: xOf(pc.start), width: Math.max(6, xOf(pc.end || duration) - xOf(pc.start)) }}
+                  title={`Piece ${i + 1}: ${tc(pc.start)}–${tc(pc.end || duration)}`}>
+                  <span className="absolute top-0 left-1 text-[10px] font-bold text-sky-100">{i + 1}</span>
+                  <button className="absolute -top-1 -right-1 hidden rounded-full bg-zinc-900 p-0.5 group-hover:block"
+                    onPointerDown={(e) => e.stopPropagation()} onClick={() => onPieces(pieces.filter((_, j) => j !== i))} title="Remove this piece">
+                    <X className="size-2.5" />
+                  </button>
+                </div>
+              ))}
               {project.outro.on && (
-                <div className="absolute inset-y-1 grid place-items-center rounded bg-violet-500/30 text-[10px] text-violet-200" style={{ left: xOf(trimEnd) + 2, width: Math.max(24, outroW) }}>OUTRO</div>
+                <div className="absolute inset-y-1 grid place-items-center rounded bg-violet-500/30 text-[10px] text-violet-200" style={{ left: xOf(lastEnd) + 2, width: Math.max(24, outroW) }}>OUTRO</div>
               )}
             </div>
             {/* CC: caption groups */}
             <div className={track}>
               {groups.map((g, i) => (
-                <div key={i} className="absolute inset-y-1.5 truncate rounded-sm bg-sky-500/30 px-1 text-[9px] leading-5 text-sky-100"
-                  style={{ left: xOf(toSrc(g[0].start)), width: Math.max(2, xOf(toSrc(g[g.length - 1].end)) - xOf(toSrc(g[0].start))) }}>
+                <div key={i} className="absolute inset-y-1 truncate rounded-sm bg-sky-500/30 px-1 text-[9px] leading-5 text-sky-100" style={bar(g[0].start, g[g.length - 1].end)}>
                   {g.map((w) => w.text).join(' ')}
                 </div>
               ))}
@@ -159,17 +197,32 @@ export function Timeline({ project, video, words, filmstrip, onTrim, onSeek }: P
             {/* HL: headline */}
             <div className={track}>
               {h.text.trim() && (
-                <div className="absolute inset-y-1.5 truncate rounded-sm bg-amber-500/30 px-1.5 text-[10px] leading-5 text-amber-100"
-                  style={{ left: xOf(toSrc(h.start)), width: Math.max(4, xOf(Math.min(trimEnd, h.end === null ? trimEnd : toSrc(h.end))) - xOf(toSrc(h.start))) }}>
+                <div className="absolute inset-y-1 truncate rounded-sm bg-amber-500/30 px-1.5 text-[10px] leading-5 text-amber-100" style={bar(h.start, h.end ?? clipLen)}>
                   {h.text.replace(/\[[^\]]*\]/g, '')}
                 </div>
               )}
             </div>
+            {/* TX: text track */}
+            <div className={track}>
+              {project.texts.map((b) => (
+                <div key={b.id} className="absolute inset-y-1 truncate rounded-sm bg-fuchsia-500/30 px-1.5 text-[10px] leading-5 text-fuchsia-100" style={bar(b.start, b.end ?? clipLen)}>
+                  {b.text.replace(/\[[^\]]*\]/g, '')}
+                </div>
+              ))}
+            </div>
+            {/* FX: sound effects (markers) */}
+            <div className={track}>
+              {project.sfx.map((ev) => (
+                <div key={ev.id} className="absolute inset-y-1 rounded-sm bg-rose-400 px-1 text-[9px] leading-5 text-rose-950" style={{ left: xOf(toSrc(ev.t)) }} title={`${ev.sound} at ${tc(ev.t)}`}>
+                  {ev.sound}
+                </div>
+              ))}
+            </div>
             {/* A1: music under the whole clip (+ outro) */}
             <div className={track}>
               {project.music.file && (
-                <div className="absolute inset-y-1.5 truncate rounded-sm bg-emerald-500/30 px-1.5 text-[10px] leading-5 text-emerald-100"
-                  style={{ left: xOf(trimStart), width: xOf(trimEnd) - xOf(trimStart) + outroW }}>
+                <div className="absolute inset-y-1 truncate rounded-sm bg-emerald-500/30 px-1.5 text-[10px] leading-5 text-emerald-100"
+                  style={{ left: xOf(parts[0][0]), width: xOf(lastEnd) - xOf(parts[0][0]) + outroW }}>
                   ♪ {project.music.file}{project.music.duck ? ' · ducks under speech' : ''}
                 </div>
               )}

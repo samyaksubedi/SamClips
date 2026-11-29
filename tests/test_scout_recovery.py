@@ -66,14 +66,25 @@ def test_limit_requeues_job_and_notifies(temp_db, monkeypatch) -> None:  # noqa:
     with db.session_scope() as s:
         row = s.get(jobs.Job, jid)
         assert row.status == "queued" and row.attempts == 0
-    assert len(sent) == 1 and "Claude" in sent[0]
+    # The message names the AI provider set in .env (Claude or its Codex backup) → check the limit part only
+    assert len(sent) == 1 and "limit reached" in sent[0]
 
 
 def test_failed_campaign_alert_stays_pending(temp_db, monkeypatch) -> None:  # noqa: ANN001
     with db.session_scope() as s:
-        row = Campaign(site="vyro", key="test", title="Test", kind="clipping", pay_model="cpm",
-                       gambling=False, status="open", score=99, score_why="", alerted=False,
-                       url="https://vyro.com/campaigns/test")
+        row = Campaign(
+            site="vyro",
+            key="test",
+            title="Test",
+            kind="clipping",
+            pay_model="cpm",
+            gambling=False,
+            status="open",
+            score=99,
+            score_why="",
+            alerted=False,
+            url="https://vyro.com/campaigns/test",
+        )
         s.add(row)
         s.flush()
         cid = row.id
@@ -92,9 +103,19 @@ def test_failed_campaign_alert_stays_pending(temp_db, monkeypatch) -> None:  # n
 
 def test_photo_failure_falls_back_to_text(temp_db, monkeypatch) -> None:  # noqa: ANN001
     with db.session_scope() as s:
-        row = Campaign(site="vyro", key="photo", title="Test", kind="clipping", pay_model="cpm",
-                       gambling=False, status="open", score=99, score_why="", alerted=False,
-                       url="https://vyro.com/campaigns/photo")
+        row = Campaign(
+            site="vyro",
+            key="photo",
+            title="Test",
+            kind="clipping",
+            pay_model="cpm",
+            gambling=False,
+            status="open",
+            score=99,
+            score_why="",
+            alerted=False,
+            url="https://vyro.com/campaigns/photo",
+        )
         s.add(row)
         s.flush()
         cid = row.id
@@ -158,8 +179,12 @@ def test_due_post_and_job_are_committed_together(temp_db) -> None:  # noqa: ANN0
         account = Account(channel_id=channel.id, platform="youtube", handle="test")
         s.add(account)
         s.flush()
-        post = Post(clip_id=clip.id, account_id=account.id, platform="youtube",
-                    scheduled_at=datetime.now(UTC).replace(tzinfo=None))
+        post = Post(
+            clip_id=clip.id,
+            account_id=account.id,
+            platform="youtube",
+            scheduled_at=datetime.now(UTC).replace(tzinfo=None),
+        )
         s.add(post)
         s.flush()
         pid = post.id
@@ -173,8 +198,18 @@ def test_due_post_and_job_are_committed_together(temp_db) -> None:  # noqa: ANN0
 def test_submission_and_job_are_committed_together(temp_db) -> None:  # noqa: ANN001
     with db.session_scope() as s:
         source = Source(url="https://example.com/video")
-        campaign = Campaign(site="vyro", key="submit", title="Test", kind="clipping", pay_model="cpm",
-                            gambling=False, status="open", score=50, score_why="", alerted=False)
+        campaign = Campaign(
+            site="vyro",
+            key="submit",
+            title="Test",
+            kind="clipping",
+            pay_model="cpm",
+            gambling=False,
+            status="open",
+            score=50,
+            score_why="",
+            alerted=False,
+        )
         channel = Channel(slug="submit", name="Test")
         s.add_all([source, campaign, channel])
         s.flush()
@@ -185,8 +220,14 @@ def test_submission_and_job_are_committed_together(temp_db) -> None:  # noqa: AN
         clip = Clip(moment_id=moment.id)
         s.add(clip)
         s.flush()
-        post = Post(clip_id=clip.id, account_id=account.id, platform="youtube", campaign_id=campaign.id,
-                    scheduled_at=datetime.now(UTC).replace(tzinfo=None), post_url="https://example.com/post")
+        post = Post(
+            clip_id=clip.id,
+            account_id=account.id,
+            platform="youtube",
+            campaign_id=campaign.id,
+            scheduled_at=datetime.now(UTC).replace(tzinfo=None),
+            post_url="https://example.com/post",
+        )
         s.add(post)
         s.flush()
         pid = post.id

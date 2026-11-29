@@ -39,7 +39,19 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from samclips.services.render import assets
-from samclips.services.studio import captions, export, geometry, media, store, templates
+from samclips.services.studio import (
+    caption_styles,
+    captions,
+    emoji,
+    export,
+    geometry,
+    kits,
+    media,
+    proxy,
+    sfx,
+    store,
+    templates,
+)
 from samclips.services.studio.schemas import Project
 
 router = APIRouter(prefix="/api/studio")
@@ -219,10 +231,15 @@ def import_settings(project_id: str, body: ImportIn) -> Project:
 
 
 @router.get("/projects/{project_id}/video")
-def project_video(project_id: str) -> FileResponse:
-    """The source video; FileResponse answers Range requests, so the player can seek."""
+def project_video(project_id: str, light: bool = False) -> FileResponse:
+    """
+    The source video (light=1: the 540p preview copy when it exists, for smooth scrubbing).
+    FileResponse answers Range requests, so the player can seek.
+    """
     p = _load(project_id)
     path = Path(p.source.path)
+    if light and proxy.proxy_path(p).is_file():
+        return FileResponse(proxy.proxy_path(p))
     if not path.is_file():
         raise HTTPException(404, "Video file missing")
     return FileResponse(path)
@@ -277,7 +294,8 @@ def caption_words(project_id: str, project: Project) -> list[dict]:
         words = captions.caption_words(_same(project_id, project), store.project_dir(project_id))
     except Exception as exc:  # noqa: BLE001 - show the reason in the editor
         raise HTTPException(500, f"Could not make captions: {exc}") from exc
-    return [w.model_dump() for w in words]
+    # Each word also says which 3D emoji "auto emoji" would show for it (the preview draws them)
+    return [{**w.model_dump(), "auto": emoji.for_word(w.text)} for w in words]
 
 
 @router.post("/projects/{project_id}/media")
@@ -415,3 +433,104 @@ def font_file(name: str) -> FileResponse:
 def library() -> list[dict]:
     """SamClips videos that are still on disk."""
     return media.library()
+
+
+# --------------------------------------------------------------------------- YIZERGE 1.4 extras
+
+
+@router.get("/projects/{project_id}/proxy")
+def proxy_status(project_id: str) -> dict:
+    """State of the light preview copy (none / making / ready / error + progress)."""
+    return proxy.status(_load(project_id))
+
+
+@router.post("/projects/{project_id}/proxy")
+def proxy_start(project_id: str) -> dict:
+    """Start making the light preview copy."""
+    return proxy.start(_load(project_id))
+
+
+@router.get("/caption-styles")
+def list_caption_styles() -> list[dict]:
+    """The 66 ready-made caption styles."""
+    return caption_styles.list_styles()
+
+
+class StyleIn(BaseModel):
+    """Apply a caption style to the (unsaved) project."""
+
+    key: str
+    project: Project
+
+
+@router.post("/caption-styles/apply")
+def apply_caption_style(body: StyleIn) -> Project:
+    """The project with the caption style applied (not saved yet)."""
+    if body.key not in caption_styles.all_styles():
+        raise HTTPException(404, "Unknown caption style")
+    return caption_styles.apply_to_project(body.project, body.key)
+
+
+@router.get("/kits")
+def list_kits() -> list[dict]:
+    """Saved brand kits."""
+    return kits.list_kits()
+
+
+@router.post("/kits")
+def save_kit(body: PresetIn) -> dict:
+    """Save the project's branding as a brand kit."""
+    if not body.name.strip():
+        raise HTTPException(400, "Give the brand kit a name")
+    return {"key": kits.save_kit(body.name.strip(), body.project)}
+
+
+@router.post("/kits/apply")
+def apply_kit(body: StyleIn) -> Project:
+    """The project with a brand kit applied (its pictures are copied into the project)."""
+    try:
+        return kits.apply_kit(body.project, body.key)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, "Brand kit not found") from exc
+
+
+@router.delete("/kits/{key}")
+def delete_kit(key: str) -> dict:
+    """Delete a brand kit."""
+    kits.delete_kit(key)
+    return {"ok": True}
+
+
+@router.get("/sfx")
+def list_sfx() -> list[str]:
+    """Built-in sound effects."""
+    return sfx.NAMES
+
+
+@router.get("/sfx/{name}")
+def sfx_file(name: str) -> FileResponse:
+    """A built-in sound (to listen to it in the editor)."""
+    try:
+        return FileResponse(sfx.builtin(name), media_type="audio/wav")
+    except KeyError as exc:
+        raise HTTPException(404, "Unknown sound") from exc
+
+
+@router.get("/emoji")
+def emoji_picker() -> list[str]:
+    """The emoji offered in the editor's picker (their pictures are fetched in the background once)."""
+    emoji.prefetch_picker()
+    return emoji.PICKER
+
+
+@router.get("/emoji/{codepoints}.png")
+def emoji_png(codepoints: str) -> FileResponse:
+    """One 3D emoji picture, by its code points in hex ("1f525" or "2764")."""
+    try:
+        ch = "".join(chr(int(c, 16)) for c in codepoints.split("-"))
+    except ValueError as exc:
+        raise HTTPException(404, "Bad emoji") from exc
+    path = emoji.file_for(ch)
+    if path is None:
+        raise HTTPException(404, "Emoji not available")
+    return FileResponse(path, headers={"Cache-Control": "max-age=31536000"})

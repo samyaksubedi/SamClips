@@ -432,6 +432,29 @@ def api(
     )
 
 
+@app.command()
+def desktop(
+    no_worker: bool = typer.Option(False, "--no-worker", help="Open only the window + API (no background worker)"),
+) -> None:
+    """Open SamClips as a desktop app: its own window, tray icon, worker in the background."""
+    from samclips import desktop as app_window
+
+    app_window.run(start_worker=not no_worker)
+
+
+@app.command("install-desktop")
+def install_desktop(
+    startup: bool = typer.Option(False, "--startup", help="Also start SamClips when Windows starts"),
+    remove: bool = typer.Option(False, "--remove", help="Remove the shortcuts again"),
+) -> None:
+    """Make Start Menu + Desktop shortcuts for the SamClips desktop app (optionally start with Windows)."""
+    from samclips import desktop as app_window
+
+    links = app_window.uninstall() if remove else app_window.install(startup=startup)
+    for link in links:
+        console.print(f"[green]{'Removed' if remove else 'Made'}[/] {link}")
+
+
 @app.command(name="clips")
 def list_clips(source: int = typer.Option(None, help="Only clips from this source id")) -> None:
     """List clips with their status."""

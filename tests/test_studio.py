@@ -14,8 +14,28 @@ from pathlib import Path
 import pytest
 
 from samclips import config
-from samclips.services.studio import captions, export, geometry, overlays, store, templates
-from samclips.services.studio.schemas import Headline, Project, SourceVideo
+from samclips.services.studio import (
+    caption_styles,
+    captions,
+    emoji,
+    export,
+    geometry,
+    kits,
+    overlays,
+    sfx,
+    store,
+    templates,
+)
+from samclips.services.studio.schemas import (
+    Headline,
+    Project,
+    SfxEvent,
+    SourceVideo,
+    TextBlock,
+    Trim,
+    WordStyle,
+    to_output,
+)
 from samclips.services.transcribe.schemas import Word
 
 
@@ -24,6 +44,9 @@ def data_dir(tmp_path, monkeypatch):  # noqa: ANN001, ANN201
     """Point SamClips' data folder at a temporary folder for the test."""
     monkeypatch.setenv("SAMCLIPS_DATA_DIR", str(tmp_path))
     config.get_settings.cache_clear()
+    # Tests never download emoji pictures from the internet
+    monkeypatch.setattr(emoji, "file_for", lambda _ch: None)
+    emoji.image.cache_clear()
     yield tmp_path
     config.get_settings.cache_clear()
 
@@ -56,7 +79,9 @@ def test_crop_keeps_the_tile_shape_and_stays_inside() -> None:
     assert sx + sw <= 1920 and sy + sh <= 1080
 
 
-@pytest.mark.parametrize("layout,count", [("solo", 1), ("split", 2), ("trio", 3), ("centered", 1)])
+@pytest.mark.parametrize(
+    "layout,count", [("solo", 1), ("split", 2), ("trio", 3), ("quad", 4), ("pip", 2), ("centered", 1)]
+)
 def test_layouts_make_the_right_tiles(layout: str, count: int) -> None:
     """Solo = 1 tile, split = 2, trio = 3, centered = 1 (whole picture); bands fill the height."""
     p = _project()
@@ -67,6 +92,31 @@ def test_layouts_make_the_right_tiles(layout: str, count: int) -> None:
         assert sum(t.rect.h for t in plan.tiles) == plan.content.h
     if layout == "centered":
         assert plan.needs_background and plan.tiles[0].crop == (0, 0, 1920, 1080)
+    if layout == "pip":
+        # The window is round (radius = half its width) and has a ring
+        assert plan.tiles[1].radius == plan.tiles[1].rect.w // 2 and plan.tiles[1].border > 0
+
+
+@pytest.mark.parametrize("arrangement", ["stack", "wide_top", "wide_bottom", "columns", "cards"])
+def test_split_arrangements_and_broll(arrangement: str) -> None:
+    """Every split arrangement gives two tiles inside the canvas; a media slot becomes B-roll."""
+    p = _project()
+    p.framing.layout, p.framing.arrangement = "split", arrangement
+    p.framing.slots[1].kind, p.framing.slots[1].media = "media", "broll.mp4"
+    plan = geometry.plan(p)
+    assert len(plan.tiles) == 2 and plan.tiles[1].media == "broll.mp4"
+    for t in plan.tiles:
+        assert 0 <= t.rect.x and t.rect.x + t.rect.w <= plan.width and t.rect.y + t.rect.h <= plan.height
+    if arrangement == "wide_top":
+        assert abs(plan.tiles[0].rect.w / plan.tiles[0].rect.h - 16 / 9) < 0.05
+
+
+def test_pieces_map_to_one_timeline() -> None:
+    """Pieces play one after another; speed shrinks the timeline."""
+    p = _project()
+    p.pieces = [Trim(start=10, end=12), Trim(start=30, end=33)]
+    p.speed = 2.0
+    assert to_output(p, 11) == 0.5 and to_output(p, 31) == 1.5 and to_output(p, 20) is None
 
 
 def test_card_sets_the_video_window_and_padding_shrinks_it() -> None:
@@ -111,15 +161,25 @@ def test_srt_words_share_the_line_time() -> None:
     assert words[0].start == 1.0 and abs(words[2].end - 3.0) < 0.01 and words[3].start == 4.0
 
 
-@pytest.mark.parametrize("animation", ["pop_in", "pop_in_full", "one_by_one", "build_up", "highlight", "static"])
+@pytest.mark.parametrize(
+    "animation",
+    ["pop_in", "pop_in_full", "one_by_one", "build_up", "highlight", "static",
+     "bounce", "karaoke", "letters", "box_pop", "slide_up", "fade_in"],
+)  # fmt: skip
 def test_every_caption_animation_builds(animation: str) -> None:
     """Each animation produces caption events; glow / shadow / banner add their layers."""
     p = _project()
     p.captions.animation = animation
     p.captions.glow.on = p.captions.shadow.on = True
     p.captions.banner.style = "fitted"
-    words = [Word(text=t, start=i * 0.4, end=i * 0.4 + 0.35) for i, t in enumerate("one two three four".split())]
+    words = [
+        captions.KeyedWord(text=t, start=i * 0.4, end=i * 0.4 + 0.35, key=f"{i * 0.4:.2f}")
+        for i, t in enumerate("one two three four".split())
+    ]
+    p.captions.word_styles["0.40"] = WordStyle(color="#00FF00", box=True)
     ass = captions.build_ass(words, p, geometry.plan(p), 3.0)
+    # The picked word ("two") gets its own colour
+    assert "&H0000FF00" in ass
     events = [ln for ln in ass.splitlines() if ln.startswith("Dialogue:")]
     assert events and any(",Box," in e for e in events) and any("\\blur" in e for e in events)
     if animation == "build_up":
@@ -266,3 +326,134 @@ def test_studio_api_flow(data_dir) -> None:  # noqa: ANN001
     # Video streams with seeking (Range) and bad file names can't escape the project folder
     assert client.get(f"/api/studio/projects/{pid}/video", headers={"Range": "bytes=0-99"}).status_code == 206
     assert client.get(f"/api/studio/projects/{pid}/media/..%2F..%2Fproject.json").status_code == 404
+
+
+# --------------------------------------------------------------------------- YIZERGE 1.4 extras
+
+
+def test_66_caption_styles_apply_and_keep_the_source() -> None:
+    """Every caption style applies; the caption source / picked words / auto emoji stay."""
+    styles = caption_styles.all_styles()
+    assert len(styles) == 66 and len(caption_styles.list_styles()) == 66
+    p = _project()
+    p.captions.source, p.captions.auto_emoji = "srt", True
+    p.captions.word_styles["1.00"] = WordStyle(color="#FF0000")
+    for key in styles:
+        c = caption_styles.apply_style(p.captions, key)
+        assert c.source == "srt" and c.auto_emoji and "1.00" in c.word_styles and c.style_name
+
+
+def test_emoji_helpers_and_caption_emoji_events() -> None:
+    """Emoji are split off text, removed for the subtitle renderer, and placed above caption lines."""
+    assert emoji.split("hi 🔥 x") == [(False, "hi "), (True, "🔥"), (False, " x")]
+    assert emoji.strip("so 🔥 hot") == "so hot"  # noqa: B005 - emoji.strip removes emoji, not characters and emoji.for_word("Money!") == "💰"
+    p = _project()
+    p.captions.auto_emoji = True
+    words = [
+        captions.KeyedWord(text=t, start=i * 0.5, end=i * 0.5 + 0.4, key=str(i))
+        for i, t in enumerate(["this", "is", "fire"])
+    ]
+    events = captions.emoji_events(words, p, 3.0)
+    assert events and events[0][2] == "🔥"
+
+
+def test_templates_and_sticker_mode(data_dir) -> None:  # noqa: ANN001
+    """19 templates; a card as a sticker floats over a full-frame video with nothing behind it."""
+    assert len(templates.TEMPLATES) == 19
+    p = templates.apply_template(_project(), "post_dark")
+    p.card.mode = "sticker"
+    plan = geometry.plan(p)
+    back, over = overlays.card_layers(p, plan, data_dir)
+    assert back is None and over is not None and plan.content.h == plan.height
+    for kind in ("poll", "story_reply", "yt_reaction", "tiktok_hook", "chat", "reddit"):
+        p.card.kind, p.card.mode = kind, "frame"
+        assert overlays.card_layers(p, geometry.plan(p), data_dir)[0] is not None
+
+
+def test_brand_kit_round_trip(data_dir) -> None:  # noqa: ANN001
+    """A kit saves the branding of one project and puts it on another."""
+    a = store.Project(id="aaaaaaaaaaaa", name="A")
+    a.card.handle, a.watermark.on, a.outro.text = "@brand", True, "Sub now"
+    store.save(a)
+    key = kits.save_kit("Client X", a)
+    b = store.Project(id="bbbbbbbbbbbb", name="B")
+    store.save(b)
+    kits.apply_kit(b, key)
+    assert b.card.handle == "@brand" and b.watermark.on and b.outro.text == "Sub now"
+    assert kits.list_kits()[0]["name"] == "Client X"
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+def test_builtin_sounds_are_generated(data_dir) -> None:  # noqa: ANN001
+    """Every built-in sound effect can be generated."""
+    for name in sfx.NAMES:
+        assert sfx.builtin(name).stat().st_size > 1000
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+def test_export_pieces_pip_broll_texts_and_sfx(data_dir, monkeypatch) -> None:  # noqa: ANN001
+    """Joined pieces + PiP with a B-roll picture + text track + sound effects + sticker; then separate pieces."""
+    video = data_dir / "in.mp4"
+    _make_video(video)
+    fonts = data_dir / "fonts"
+    fonts.mkdir()
+    monkeypatch.setattr(export.assets, "ensure_fonts", lambda: fonts)
+    p = store.create(video, "Pieces")
+    folder = store.project_dir(p.id)
+    # A B-roll picture for the PiP window
+    from PIL import Image
+
+    Image.new("RGB", (320, 240), (200, 30, 30)).save(folder / "media" / "pic.png")
+    p.framing.layout = "pip"
+    p.framing.slots[1].kind, p.framing.slots[1].media = "media", "pic.png"
+    p.pieces = [Trim(start=0.2, end=1.2), Trim(start=2.0, end=3.5)]
+    p.texts = [TextBlock(id="t1", text="Hello", start=0.0, end=1.0)]
+    p.sfx = [SfxEvent(id="s1", t=0.5, sound="pop")]
+    p.card.kind, p.card.mode, p.card.sticker_end = "post", "sticker", 1.5
+    p.captions.source = "none"
+    p.export.resolution, p.export.encoder, p.export.fps = "720", "cpu", "30"
+    store.save(p)
+
+    out = export.export(p, folder)
+    dur = float(
+        json.loads(
+            subprocess.run(["ffprobe", "-v", "error", "-print_format", "json", "-show_format", str(out)],
+                           capture_output=True, text=True, check=True).stdout
+        )["format"]["duration"]
+    )  # fmt: skip
+    assert abs(dur - 2.5) < 0.3  # 1.0 s + 1.5 s of pieces
+
+    # Separate pieces → one file per piece
+    p.pieces_mode = "separate"
+    outs = export.export_all(p, folder)
+    assert len(outs) == 2 and all(o.is_file() for o in outs)
+
+
+def test_auto_clipper_uses_a_studio_look(data_dir, monkeypatch) -> None:  # noqa: ANN001
+    """With a caption style + preset chosen in Settings, automatic clips get Studio captions, hook and watermark."""
+    from samclips.services.studio import bridge
+
+    assert not bridge.active()  # default: the clipper's own look
+    p = store.Project(id="cccccccccccc", name="Look")
+    p.watermark.on, p.headline.banner.style = True, "fitted"
+    store.save(p)
+    store.save_preset("Channel look", p)
+    monkeypatch.setenv("SAMCLIPS_AUTO_CAPTION_STYLE", "beast_red")
+    monkeypatch.setenv("SAMCLIPS_AUTO_STUDIO_PRESET", "Channel look")
+    config.get_settings.cache_clear()
+    assert bridge.active()
+    out = data_dir / "clip"
+    out.mkdir()
+    words = [Word(text="no", start=0.1, end=0.3), Word(text="way", start=0.35, end=0.6)]
+    layers = bridge.clip_layers(words, "He did WHAT", 2.5, 3.0, out)
+    assert layers.captions_ass and "Luckiest Guy" in (out / layers.captions_ass).read_text(encoding="utf-8")
+    assert layers.hook_png and (out / layers.hook_png).is_file() and layers.watermark_png
+
+
+def test_desktop_icon_and_url(data_dir) -> None:  # noqa: ANN001
+    """The desktop app draws its icon once and opens the configured dashboard address."""
+    from samclips import desktop
+
+    ico = desktop.icon_path()
+    assert ico.is_file() and ico.suffix == ".ico" and desktop.icon_path() == ico
+    assert desktop._url().startswith("http://127.0.0.1:")

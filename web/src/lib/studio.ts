@@ -5,14 +5,31 @@
 // ----------------------------------------------------------------- project types
 
 export type CropBox = { x: number; y: number; w: number }
+export type Slot = { kind: 'camera' | 'media'; media: string }
 export type Gradient = { start: string; end: string; flow: 'vertical' | 'horizontal' | 'diagonal' | 'radial' }
 export type Casing = 'as_is' | 'upper' | 'lower' | 'title' | 'camel' | 'sentence'
 export type Stroke = { on: boolean; color: string; width: number }
 export type Shadow = { on: boolean; color: string; x: number; y: number; blur: number; opacity: number }
 export type Glow = { on: boolean; color: string; intensity: number; opacity: number }
 export type Banner = { style: 'none' | 'full' | 'fitted' | 'per_line'; color: string; opacity: number; radius: number; pad_x: number; pad_y: number }
-export type CardKind = 'none' | 'post' | 'comment' | 'podcast' | 'news' | 'quote' | 'terminal' | 'insight' | 'notification'
-export type Animation = 'pop_in' | 'pop_in_full' | 'one_by_one' | 'build_up' | 'highlight' | 'static'
+export type CardKind =
+  | 'none' | 'post' | 'comment' | 'podcast' | 'news' | 'quote' | 'terminal' | 'insight' | 'notification'
+  | 'poll' | 'story_reply' | 'yt_reaction' | 'tiktok_hook' | 'chat' | 'reddit'
+export type Animation =
+  | 'pop_in' | 'pop_in_full' | 'one_by_one' | 'build_up' | 'highlight' | 'static'
+  | 'bounce' | 'karaoke' | 'letters' | 'box_pop' | 'slide_up' | 'fade_in'
+export type Layout = 'solo' | 'split' | 'trio' | 'quad' | 'pip' | 'centered'
+export type Arrangement = 'stack' | 'wide_top' | 'wide_bottom' | 'columns' | 'cards'
+export type WordStyle = { color: string; bold: boolean; italic: boolean; box: boolean; box_color: string; scale: number; emoji: string }
+export type Range = { start: number; end: number }
+
+export type TextStyle = {
+  text: string; font: string; size: number; color: string; bold: boolean; casing: Casing
+  align: 'left' | 'center' | 'right'; y_pct: number; width_pct: number; line_spacing: number
+  stroke: Stroke; shadow: Shadow; banner: Banner; start: number; end: number | null
+}
+export type TextBlock = TextStyle & { id: string }
+export type SfxEvent = { id: string; t: number; sound: string; volume: number }
 
 export type Project = {
   id: string
@@ -20,12 +37,20 @@ export type Project = {
   created_at: string
   updated_at: string
   source: { path: string; name: string; width: number; height: number; duration: number; fps: number; has_audio: boolean; source_id: number | null }
-  trim: { start: number; end: number }
+  trim: Range
   speed: number
+  pieces: Range[]
+  pieces_mode: 'join' | 'separate'
+  sfx: SfxEvent[]
+  texts: TextBlock[]
   framing: {
     aspect: '9:16' | '1:1' | '4:5' | '16:9' | '4:3'
-    layout: 'solo' | 'split' | 'trio' | 'centered'
+    layout: Layout
+    arrangement: Arrangement
     crops: CropBox[]
+    slots: Slot[]
+    pip: { shape: 'circle' | 'rounded' | 'square'; size: number; x: number; y: number; aspect: number; border: number; border_color: string }
+    gap: number
     split_ratio: number
     scale: number
     pos_x: number
@@ -33,24 +58,24 @@ export type Project = {
   }
   backdrop: { kind: 'blur' | 'color' | 'gradient' | 'image' | 'black'; blur: number; dim: number; color: string; gradient: Gradient; image: string; image_blur: number; image_dim: number }
   frame: { radius: number; padding: number }
-  headline: {
-    text: string; font: string; size: number; color: string; bold: boolean; casing: Casing
-    align: 'left' | 'center' | 'right'; y_pct: number; width_pct: number; line_spacing: number
-    stroke: Stroke; shadow: Shadow; banner: Banner; start: number; end: number | null
-  }
+  headline: TextStyle
   captions: {
     source: 'auto' | 'srt' | 'none'; srt: string; language: string | null; font: string; size: number
     color: string; highlight: string; casing: Casing; spacing: number; max_words: number; animation: Animation
     y_pct: number; stroke: Stroke; shadow: Shadow; glow: Glow; banner: Banner; censor: boolean
+    italic: boolean; style_name: string; auto_emoji: boolean; emoji_size: number; word_styles: Record<string, WordStyle>
   }
-  card: { kind: CardKind; theme: 'light' | 'dark'; name: string; handle: string; avatar: string; verified: boolean; text: string; secondary: string; accent: string }
+  card: {
+    kind: CardKind; theme: 'light' | 'dark'; name: string; handle: string; avatar: string; verified: boolean; text: string
+    secondary: string; accent: string; mode: 'frame' | 'sticker'; sticker_y: number; sticker_scale: number; sticker_end: number | null; options: string[]
+  }
   watermark: {
     on: boolean; platform: string; handle: string; image: string; size: number; opacity: number; x_pct: number; y_pct: number
     second_on: boolean; second_text: string; second_x_pct: number; second_y_pct: number
   }
-  music: { file: string; volume: number; offset: number; duck: boolean; rise_into_outro: boolean; peak_volume: number; rise_sec: number }
+  music: { file: string; volume: number; offset: number; duck: boolean; auto_level: boolean; rise_into_outro: boolean; peak_volume: number; rise_sec: number }
   outro: { on: boolean; kind: 'template' | 'file'; file: string; duration: number; text: string; bg: string; text_color: string; logo: string; logo_radius: number; anim_sec: number }
-  export: { resolution: '720' | '1080' | '1440' | '2160' | 'source'; encoder: 'auto' | 'nvenc' | 'cpu'; folder: string; name: string }
+  export: { resolution: '720' | '1080' | '1440' | '2160' | 'source'; encoder: 'auto' | 'nvenc' | 'amf' | 'qsv' | 'cpu'; fps: '30' | '60' | 'source'; folder: string; name: string }
 }
 
 export type ProjectSummary = {
@@ -58,15 +83,22 @@ export type ProjectSummary = {
   duration: number; aspect: string; layout: string; exports: number
 }
 export type Rect = { x: number; y: number; w: number; h: number }
-export type Tile = { crop: [number, number, number, number]; rect: Rect; radius: number }
-export type Plan = { width: number; height: number; scale: number; content: Rect; tiles: Tile[]; needs_background: boolean }
-export type Layers = Record<'background' | 'card_back' | 'card_over' | 'headline' | 'watermark' | 'mask0' | 'mask1' | 'mask2', string | null>
+export type Tile = { crop: [number, number, number, number]; rect: Rect; radius: number; slot: number; media: string; border: number; border_color: string }
+export type Plan = { width: number; height: number; scale: number; content: Rect; tiles: Tile[]; needs_background: boolean; fps: number }
+export type Layers = Record<string, string | null>
 export type Preview = { plan: Plan; layers: Layers; headline_box: [number, number, number, number] | null }
-export type Word = { text: string; start: number; end: number }
-export type ExportJob = { project_id?: string; status: string; progress?: number; message?: string; output?: string; error?: string }
+/** A caption word on the output timeline + its key (start time on the source, e.g. "123.45") */
+export type Word = { text: string; start: number; end: number; key?: string; auto?: string }
+export type ExportJob = { project_id?: string; status: string; progress?: number; message?: string; output?: string; outputs?: string[]; error?: string }
 export type TemplateInfo = { key: string; name: string; category: string; description: string }
 export type FontInfo = { family: string; url: string | null }
 export type LibraryVideo = { id: number; title: string; duration: number | null; creator: string | null }
+export type CaptionStyleInfo = {
+  key: string; name: string; look: string; accent: string; font: string; animation: Animation; casing: Casing
+  color: string; highlight: string; stroke: boolean; banner: string; banner_color: string
+}
+export type Kit = { key: string; name: string; accent: string; handle: string }
+export type ProxyState = { state: 'none' | 'making' | 'ready' | 'error'; progress: number; suggested: boolean; error?: string }
 
 // ----------------------------------------------------------------- API
 
@@ -122,13 +154,28 @@ export const studio = {
   presets: () => call<{ key: string; name: string }[]>(`${base}/presets`),
   savePreset: (name: string, project: Project) => call<{ key: string }>(`${base}/presets`, json('POST', { name, project })),
   applyPreset: (key: string, project: Project) => call<Project>(`${base}/presets/apply`, json('POST', { key, project })),
+  captionStyles: () => call<CaptionStyleInfo[]>(`${base}/caption-styles`),
+  applyCaptionStyle: (key: string, project: Project) => call<Project>(`${base}/caption-styles/apply`, json('POST', { key, project })),
+  kits: () => call<Kit[]>(`${base}/kits`),
+  saveKit: (name: string, project: Project) => call<{ key: string }>(`${base}/kits`, json('POST', { name, project })),
+  applyKit: (key: string, project: Project) => call<Project>(`${base}/kits/apply`, json('POST', { key, project })),
+  deleteKit: (key: string) => call<{ ok: boolean }>(`${base}/kits/${key}`, { method: 'DELETE' }),
+  sfxNames: () => call<string[]>(`${base}/sfx`),
+  emojiList: () => call<string[]>(`${base}/emoji`),
+  proxyStatus: (id: string) => call<ProxyState>(`${base}/projects/${id}/proxy`),
+  proxyStart: (id: string) => call<ProxyState>(`${base}/projects/${id}/proxy`, { method: 'POST' }),
   fonts: () => call<FontInfo[]>(`${base}/fonts`),
   library: () => call<LibraryVideo[]>(`${base}/library`),
-  videoUrl: (id: string) => `${base}/projects/${id}/video`,
+  videoUrl: (id: string, light = false) => `${base}/projects/${id}/video${light ? '?light=1' : ''}`,
   filmstripUrl: (id: string) => `${base}/projects/${id}/filmstrip`,
   mediaUrl: (id: string, name: string) => `${base}/projects/${id}/media/${encodeURIComponent(name)}`,
+  sfxUrl: (name: string) => `${base}/sfx/${name}`,
   exportUrl: (id: string, output: string) => `${base}/projects/${id}/exports/${encodeURIComponent(output.split(/[\\/]/).pop() ?? '')}`,
 }
+
+/** URL of a 3D emoji picture (code points in hex, the variation selector dropped). */
+export const emojiUrl = (ch: string) =>
+  `${base}/emoji/${Array.from(ch.replace(/️/g, '')).map((c) => c.codePointAt(0)!.toString(16)).join('-')}.png`
 
 // ----------------------------------------------------------------- geometry (copy of services/studio/geometry.py)
 
@@ -137,6 +184,8 @@ const ASPECTS: Record<string, [number, number]> = { '9:16': [9, 16], '1:1': [1, 
 export const CARD_WINDOWS: Record<string, [number, number, number, number]> = {
   post: [0.06, 0.3, 0.88, 0.5], comment: [0, 0.36, 1, 0.64], podcast: [0, 0, 1, 0.8], news: [0, 0, 1, 0.78],
   quote: [0.08, 0.4, 0.84, 0.42], terminal: [0.06, 0.34, 0.88, 0.5], insight: [0.06, 0.24, 0.88, 0.56], notification: [0, 0, 1, 1],
+  poll: [0, 0, 1, 0.56], story_reply: [0.07, 0.1, 0.86, 0.62], yt_reaction: [0, 0.26, 1, 0.46], tiktok_hook: [0, 0, 1, 1],
+  chat: [0, 0.44, 1, 0.56], reddit: [0.05, 0.3, 0.9, 0.52],
 }
 
 const even = (v: number) => Math.max(2, Math.round(v / 2) * 2)
@@ -159,6 +208,49 @@ export function cropFor(bx: number, by: number, bw: number, srcW: number, srcH: 
   return [sx, sy, sw, sh]
 }
 
+/** Tile rectangles of solo / split / trio / quad inside the content area (same as _rects in Python). */
+function rects(p: Project, c: Rect, scale: number): Rect[] {
+  const f = p.framing
+  const gap = f.gap ? even(f.gap * scale) : 0
+  const { x, y, w, h } = c
+  const rows = (heights: number[]) => {
+    const out: Rect[] = []
+    let cur = y
+    for (const hh of heights) { out.push({ x, y: cur, w, h: hh }); cur += hh + gap }
+    return out
+  }
+  if (f.layout === 'solo') return [{ x, y, w, h }]
+  if (f.layout === 'quad') {
+    const cw = (w - gap) / 2, ch = (h - gap) / 2
+    return [{ x, y, w: cw, h: ch }, { x: x + cw + gap, y, w: cw, h: ch }, { x, y: y + ch + gap, w: cw, h: ch }, { x: x + cw + gap, y: y + ch + gap, w: cw, h: ch }]
+  }
+  const wide = Math.min(h * 0.6, (w * 9) / 16)
+  if (f.layout === 'split') {
+    if (f.arrangement === 'wide_top') return rows([wide, h - wide - gap])
+    if (f.arrangement === 'wide_bottom') return rows([h - wide - gap, wide])
+    if (f.arrangement === 'columns') { const cw = (w - gap) / 2; return [{ x, y, w: cw, h }, { x: x + cw + gap, y, w: cw, h }] }
+    if (f.arrangement === 'cards') {
+      const cw = w * 0.92
+      const g = Math.max(gap, 24 * scale)
+      const ch = Math.min((cw * 9) / 16, (h - Math.max(gap, 24)) / 2)
+      const top = y + (h - 2 * ch - g) / 2
+      const cx = x + (w - cw) / 2
+      return [{ x: cx, y: top, w: cw, h: ch }, { x: cx, y: top + ch + g, w: cw, h: ch }]
+    }
+    const top = (h - gap) * f.split_ratio
+    return rows([top, h - gap - top])
+  }
+  // trio
+  if (f.arrangement === 'wide_top' || f.arrangement === 'wide_bottom') {
+    const cw = (w - gap) / 2
+    const rest = h - wide - gap
+    if (f.arrangement === 'wide_top') return [{ x, y, w, h: wide }, { x, y: y + wide + gap, w: cw, h: rest }, { x: x + cw + gap, y: y + wide + gap, w: cw, h: rest }]
+    return [{ x, y, w: cw, h: rest }, { x: x + cw + gap, y, w: cw, h: rest }, { x, y: y + rest + gap, w, h: wide }]
+  }
+  const third = (h - 2 * gap) / 3
+  return rows([third, third, h - 2 * gap - 2 * third])
+}
+
 /** Canvas, video area and tiles — the same plan the export uses. */
 export function planFor(p: Project): Plan {
   const [W, H] = canvasSize(p)
@@ -167,41 +259,92 @@ export function planFor(p: Project): Plan {
   const srcW = p.source.width || 1920
   const srcH = p.source.height || 1080
   const radius = Math.round(p.frame.radius * scale)
+  const framed = p.card.kind !== 'none' && p.card.mode === 'frame'
   let content: Rect
-  if (p.card.kind !== 'none') {
+  if (framed) {
     const [fx, fy, fw, fh] = CARD_WINDOWS[p.card.kind]
     content = { x: fx * W, y: fy * H, w: fw * W, h: fh * H }
   } else {
     const pad = p.frame.padding ? even(p.frame.padding * scale) : 0
     content = { x: pad, y: pad, w: W - 2 * pad, h: H - 2 * pad }
   }
-  let needs = p.card.kind !== 'none' || content.w < W || content.h < H
+  let needs = framed || content.w < W || content.h < H || !!f.gap || (f.layout === 'split' && f.arrangement === 'cards')
+  const make = (rect: Rect, i: number, rad: number): Tile => {
+    const slot = f.slots[i]
+    if (slot?.kind === 'media' && slot.media) return { crop: [0, 0, 0, 0], rect, radius: rad, slot: i, media: slot.media, border: 0, border_color: '#FFFFFF' }
+    const box = f.crops[i] ?? f.crops[f.crops.length - 1]
+    return { crop: cropFor(box.x, box.y, box.w, srcW, srcH, rect.w / Math.max(1, rect.h)), rect, radius: rad, slot: i, media: '', border: 0, border_color: '#FFFFFF' }
+  }
   const tiles: Tile[] = []
   if (f.layout === 'centered') {
     const tw = content.w * f.scale
     const th = (tw * srcH) / srcW
-    const cx = content.x + f.pos_x * content.w
-    const cy = content.y + f.pos_y * content.h
-    tiles.push({ crop: [0, 0, srcW, srcH], rect: { x: cx - tw / 2, y: cy - th / 2, w: tw, h: th }, radius })
+    const rect = { x: content.x + f.pos_x * content.w - tw / 2, y: content.y + f.pos_y * content.h - th / 2, w: tw, h: th }
+    const slot = f.slots[0]
+    tiles.push(slot?.kind === 'media' && slot.media
+      ? { crop: [0, 0, 0, 0], rect, radius, slot: 0, media: slot.media, border: 0, border_color: '#FFFFFF' }
+      : { crop: [0, 0, srcW, srcH], rect, radius, slot: 0, media: '', border: 0, border_color: '#FFFFFF' })
     needs = true
+  } else if (f.layout === 'pip') {
+    tiles.push(make(content, 0, radius))
+    const pp = f.pip
+    const pw = W * pp.size
+    const ph = pp.shape === 'circle' ? pw : pw / pp.aspect
+    const rad = pp.shape === 'circle' ? pw / 2 : pp.shape === 'rounded' ? pw * 0.16 : 0
+    const t = make({ x: pp.x * W - pw / 2, y: pp.y * H - ph / 2, w: pw, h: ph }, 1, rad)
+    t.border = pp.border * scale
+    t.border_color = pp.border_color
+    tiles.push(t)
   } else {
-    const heights =
-      f.layout === 'solo' ? [content.h]
-        : f.layout === 'split' ? [content.h * f.split_ratio, content.h * (1 - f.split_ratio)]
-          : [content.h / 3, content.h / 3, content.h / 3]
-    let y = content.y
-    heights.forEach((h, i) => {
-      const box = f.crops[i] ?? f.crops[f.crops.length - 1]
-      const rect = { x: content.x, y, w: content.w, h }
-      tiles.push({ crop: cropFor(box.x, box.y, box.w, srcW, srcH, rect.w / rect.h), rect, radius })
-      y += h
-    })
+    rects(p, content, scale).forEach((r, i) => tiles.push(make(r, i, radius)))
   }
-  return { width: W, height: H, scale, content, tiles, needs_background: needs }
+  const fps = p.export.fps === 'source' ? Math.max(24, Math.min(60, Math.round(p.source.fps || 30))) : Number(p.export.fps)
+  return { width: W, height: H, scale, content, tiles, needs_background: needs, fps }
 }
 
-/** How many crop boxes a layout uses. */
-export const boxesFor = (layout: Project['framing']['layout']) => (layout === 'solo' ? 1 : layout === 'split' ? 2 : layout === 'trio' ? 3 : 0)
+/** How many crop boxes / slots a layout uses. */
+export const boxesFor = (layout: Layout) =>
+  ({ solo: 1, split: 2, trio: 3, quad: 4, pip: 2, centered: 0 } as Record<Layout, number>)[layout]
+
+// ----------------------------------------------------------------- timeline helpers (copy of schemas.ranges / to_output)
+
+/** The source parts used, in play order: the pieces, or else the trim. */
+export function ranges(p: Project): [number, number][] {
+  const dur = p.source.duration
+  const parts = p.pieces.length ? p.pieces : [p.trim]
+  const out: [number, number][] = []
+  for (const r of parts) {
+    const a = Math.max(0, r.start)
+    const b = Math.min(r.end || dur, dur || Infinity)
+    if (b - a > 0.05) out.push([a, b])
+  }
+  return out.length ? out : [[0, dur]]
+}
+
+/** Source time → output (clip) time with pieces and speed (null = not in any used part). */
+export function toOutput(p: Project, srcT: number): number | null {
+  let acc = 0
+  for (const [a, b] of ranges(p)) {
+    if (srcT >= a && srcT < b) return (acc + srcT - a) / (p.speed || 1)
+    acc += b - a
+  }
+  return null
+}
+
+/** Output (clip) time → source time (inverse of toOutput). */
+export function toSource(p: Project, outT: number): number {
+  let acc = 0
+  const t = outT * (p.speed || 1)
+  for (const [a, b] of ranges(p)) {
+    if (t < acc + (b - a)) return a + (t - acc)
+    acc += b - a
+  }
+  const last = ranges(p).at(-1)!
+  return last[1]
+}
+
+/** Length of the main part of the export (all pieces, after the speed change). */
+export const clipLength = (p: Project) => ranges(p).reduce((s, [a, b]) => s + b - a, 0) / (p.speed || 1)
 
 // ----------------------------------------------------------------- small helpers
 
@@ -215,6 +358,11 @@ export function applyCasing(text: string, casing: Casing): string {
   return text
 }
 
+/** Emoji-ish characters (same ranges as services/studio/emoji.py). */
+export const EMOJI_RE = /([\u{1F000}-\u{1FAFF}☀-➿⬀-⯿⌀-⏿←-⇿][️‍\u{1F3FB}-\u{1F3FF}]*)/gu
+/** Text without emoji (the subtitle renderer can't draw them; they become pictures). */
+export const stripEmoji = (t: string) => t.replace(EMOJI_RE, ' ').replace(/\s+/g, ' ').trim()
+
 /** Seconds → "m:ss.d" for the timeline. */
 export function tc(sec: number): string {
   const s = Math.max(0, sec)
@@ -222,5 +370,5 @@ export function tc(sec: number): string {
   return `${m}:${(s - m * 60).toFixed(1).padStart(4, '0')}`
 }
 
-/** Length of the trimmed part after the speed change (what the export's main part lasts). */
-export const clipLength = (p: Project) => ((p.trim.end || p.source.duration) - p.trim.start) / (p.speed || 1)
+/** A short random id for new text blocks / sounds. */
+export const newId = () => Math.random().toString(36).slice(2, 10)

@@ -17,9 +17,10 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 from samclips.services.render import assets
+from samclips.services.studio import emoji
 from samclips.services.studio.geometry import Plan, Rect
 from samclips.services.studio.schemas import Casing, Headline, Project
 
@@ -91,6 +92,41 @@ def _canvas(plan: Plan) -> Image.Image:
     return Image.new("RGBA", (plan.width, plan.height), (0, 0, 0, 0))
 
 
+class EmojiDraw:
+    """
+    ImageDraw that also draws 3D emoji: text() splits off emoji and pastes their pictures
+    (sized to the font) instead of letting the font draw an empty box. Every other drawing
+    call goes straight to Pillow's ImageDraw.
+    """
+
+    def __init__(self, img: Image.Image) -> None:
+        self.img = img
+        self._draw = ImageDraw.Draw(img)
+
+    def __getattr__(self, name: str):  # noqa: ANN204 - forwards rectangle(), ellipse(), …
+        return getattr(self._draw, name)
+
+    def text(self, xy, text: str, font=None, fill=None, **kw) -> None:  # noqa: ANN001
+        """Draw text; emoji become pictures. A see-through fill (a shadow copy) skips the emoji."""
+        x, y = xy
+        size = getattr(font, "size", 20)
+        see_through = isinstance(fill, tuple) and len(fill) == 4 and fill[3] < 255
+        for is_emo, piece in emoji.split(text):
+            if not is_emo:
+                self._draw.text((x, y), piece, font=font, fill=fill, **kw)
+                x += font.getlength(piece) if font else 0
+                continue
+            pic = None if see_through else emoji.image(piece, int(size * 1.08))
+            if pic is not None:
+                self.img.alpha_composite(pic, (int(x), int(y + size * 0.04)))
+            x += size * 1.15
+
+
+def text_len(f: ImageFont.FreeTypeFont, text: str) -> float:
+    """Width of text in pixels, counting each emoji as a picture 1.15 × the font size wide."""
+    return sum(f.size * 1.15 if is_emo else f.getlength(piece) for is_emo, piece in emoji.split(text))
+
+
 def _rounded(draw: ImageDraw.ImageDraw, box: tuple[float, float, float, float], radius: float, fill) -> None:  # noqa: ANN001
     """Rounded rectangle (radius clipped so it never exceeds half the box)."""
     x0, y0, x1, y1 = box
@@ -136,7 +172,8 @@ def background_image(project: Project, plan: Plan, media_dir: Path) -> Image.Ima
     """
     b = project.backdrop
     W, H = plan.width, plan.height
-    if not plan.needs_background or project.card.kind != "none" or b.kind == "blur":
+    framed_card = project.card.kind != "none" and project.card.mode == "frame"
+    if not plan.needs_background or framed_card or b.kind == "blur":
         return None
     if b.kind == "black":
         return Image.new("RGB", (W, H), (0, 0, 0))
@@ -240,7 +277,11 @@ def plain_text(text: str) -> str:
 
 def headline_image(project: Project, plan: Plan) -> tuple[Image.Image | None, Rect | None]:
     """Draw the headline; also returns its box on the canvas (for the overlap warning)."""
-    h = project.headline
+    return text_image(project.headline, plan)
+
+
+def text_image(h: Headline, plan: Plan) -> tuple[Image.Image | None, Rect | None]:
+    """Draw one text block (the headline or a text-track block) + its box on the canvas."""
     if not plain_text(h.text).strip():
         return None, None
     s = plan.scale
@@ -259,7 +300,7 @@ def headline_image(project: Project, plan: Plan) -> tuple[Image.Image | None, Re
             line_w = 0.0
             continue
         f = font(w.family, int(base_size * w.scale), w.bold)
-        ww = f.getlength(w.text)
+        ww = text_len(f, w.text)
         gap = 0.0 if (w.glue or not lines[-1]) else space
         if lines[-1] and not w.glue and line_w + gap + ww > max_w:
             lines.append([])
@@ -280,7 +321,7 @@ def headline_image(project: Project, plan: Plan) -> tuple[Image.Image | None, Re
     top = cy - block_h / 2
 
     img = _canvas(plan)
-    draw = ImageDraw.Draw(img)
+    draw = EmojiDraw(img)
     pad_x, pad_y = h.banner.pad_x * s, h.banner.pad_y * s
     radius = h.banner.radius * s
     box_fill = rgba(h.banner.color, h.banner.opacity)
@@ -309,12 +350,12 @@ def headline_image(project: Project, plan: Plan) -> tuple[Image.Image | None, Re
     # --- Shadow layer (drawn separately so it can be blurred) ---
     if h.shadow.on:
         shadow = _canvas(plan)
-        sd = ImageDraw.Draw(shadow)
+        sd = EmojiDraw(shadow)
         _draw_lines(sd, lines, metrics, top, line_x, h, s, shadow_color=rgba(h.shadow.color, h.shadow.opacity))
         if h.shadow.blur:
             shadow = shadow.filter(ImageFilter.GaussianBlur(h.shadow.blur * s))
         img = Image.alpha_composite(img, shadow)
-        draw = ImageDraw.Draw(img)
+        draw = EmojiDraw(img)
 
     # --- The words themselves ---
     _draw_lines(draw, lines, metrics, top, line_x, h, s)
@@ -373,7 +414,7 @@ def watermark_image(project: Project, plan: Plan, media_dir: Path) -> Image.Imag
         return None
     s = plan.scale
     img = _canvas(plan)
-    draw = ImageDraw.Draw(img)
+    draw = EmojiDraw(img)
     size = wm.size * s
     if wm.on:
         x, y = plan.width * wm.x_pct / 100, plan.height * wm.y_pct / 100
@@ -419,13 +460,13 @@ def watermark_image(project: Project, plan: Plan, media_dir: Path) -> Image.Imag
 
 
 def _wrap(text: str, f: ImageFont.FreeTypeFont, max_w: float) -> list[str]:
-    """Wrap text into lines that fit `max_w` pixels."""
+    """Wrap text into lines that fit `max_w` pixels (emoji counted as pictures)."""
     lines: list[str] = []
     for para in text.split("\n"):
         line = ""
         for word in para.split():
             test = f"{line} {word}".strip()
-            if line and f.getlength(test) > max_w:
+            if line and text_len(f, test) > max_w:
                 lines.append(line)
                 line = word
             else:
@@ -464,15 +505,89 @@ def _tick(draw: ImageDraw.ImageDraw, x: float, y: float, d: float) -> None:
     )
 
 
+def _options(c) -> list[tuple[str, int]]:  # noqa: ANN001
+    """Poll answers from "text|percent" lines (percent missing → shared equally)."""
+    out = []
+    for line in c.options:
+        text, _, pct = line.partition("|")
+        try:
+            out.append((text.strip(), int(float(pct))))
+        except ValueError:
+            out.append((text.strip(), -1))
+    known = [p for _t, p in out if p >= 0]
+    rest = max(0, 100 - sum(known))
+    missing = sum(1 for _t, p in out if p < 0)
+    return [(t, p if p >= 0 else rest // max(1, missing)) for t, p in out if t]
+
+
 def card_layers(project: Project, plan: Plan, media_dir: Path) -> tuple[Image.Image | None, Image.Image | None]:
     """
     The whole-video template as (behind_video, over_video) pictures.
-    Behind = the card's background and texts around the video window; over = parts that sit
-    on top of the video (e.g. the phone notification).
+    Frame mode: behind = the card around the video window; over = parts on top of the video.
+    Sticker mode: nothing behind; the card's text part floats over the full video as a small card.
     """
     c = project.card
     if c.kind == "none":
         return None, None
+    if c.mode == "sticker":
+        return None, _sticker(project, plan, media_dir)
+    return _frame_card(project, plan, media_dir)
+
+
+def _sticker(project: Project, plan: Plan, media_dir: Path) -> Image.Image | None:
+    """
+    The card as a sticker: draw it as a full frame on a 9:16 canvas, cut out the part with the
+    texts (above or below its video window), round its corners and float it over the video.
+    """
+    from samclips.services.studio.geometry import CARD_WINDOWS
+    from samclips.services.studio.geometry import plan as make_plan
+
+    c = project.card
+    # Draw the card at the same width on a 9:16 canvas (frame mode)
+    tmp = project.model_copy(deep=True)
+    tmp.card.mode = "frame"
+    tmp.framing.aspect = "9:16"
+    tmp_plan = make_plan(tmp)
+    back, over = _frame_card(tmp, tmp_plan, media_dir)
+    full = back if back is not None else Image.new("RGBA", (tmp_plan.width, tmp_plan.height), (0, 0, 0, 0))
+    if over is not None:
+        full = Image.alpha_composite(full, over)
+    W, H = tmp_plan.width, tmp_plan.height
+    fx, fy, fw, fh = CARD_WINDOWS[c.kind]
+    win_top, win_bottom = int(fy * H), int((fy + fh) * H)
+    if fy >= 0.1:
+        region = (0, max(0, int(win_top - 0.30 * H)), W, win_top)  # texts sit above the window
+    elif fy + fh <= 0.9:
+        region = (0, win_bottom, W, H)  # texts sit below the window
+    else:
+        # Full-screen cards (notification, hook): their over-video part already is a sticker
+        return over.resize((plan.width, int(over.height * plan.width / over.width)), Image.LANCZOS) if over else None
+    piece = full.crop(region)
+    # Trim the empty card background around the texts (keep a margin), so the sticker hugs its content
+    bg_px = piece.getpixel((2, 2))
+    diff = ImageChops.difference(piece.convert("RGB"), Image.new("RGB", piece.size, bg_px[:3])).getbbox()
+    if diff:
+        m = int(40 * tmp_plan.scale)
+        piece = piece.crop((0, max(0, diff[1] - m), piece.width, min(piece.height, diff[3] + m)))
+    # Scale to the sticker size (90% of the canvas width × the user's scale) and round the corners
+    sw = int(plan.width * 0.9 * c.sticker_scale)
+    sh = max(2, int(piece.height * sw / piece.width))
+    piece = piece.resize((sw, sh), Image.LANCZOS)
+    mask = round_mask(sw, sh, int(36 * plan.scale))
+    piece.putalpha(Image.composite(piece.getchannel("A"), Image.new("L", (sw, sh), 0), mask))
+    out = _canvas(plan)
+    x, y = (plan.width - sw) // 2, int(plan.height * c.sticker_y)
+    # Soft drop shadow under the sticker
+    shadow = Image.new("RGBA", (sw, sh), (0, 0, 0, 110))
+    shadow.putalpha(mask.point(lambda a: int(a * 0.45)))
+    out.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(14 * plan.scale)), (x, y + int(10 * plan.scale)))
+    out.alpha_composite(piece, (x, y))
+    return out
+
+
+def _frame_card(project: Project, plan: Plan, media_dir: Path) -> tuple[Image.Image | None, Image.Image | None]:
+    """Draw a card in frame mode: (picture behind the video, picture over the video)."""
+    c = project.card
     W, H, s = plan.width, plan.height, plan.scale
     win = plan.content
     dark = c.theme == "dark"
@@ -480,9 +595,10 @@ def card_layers(project: Project, plan: Plan, media_dir: Path) -> tuple[Image.Im
     fg = (240, 240, 245) if dark else (17, 17, 20)
     muted = (150, 150, 160) if dark else (110, 110, 120)
     back = Image.new("RGBA", (W, H), (*bg, 255))
-    draw = ImageDraw.Draw(back)
+    draw = EmojiDraw(back)
     over: Image.Image | None = None
     margin = 0.06 * W
+    ink = (17, 17, 20)
 
     if c.kind == "post":
         # --- Social post: avatar + name + tick + handle, post text, video, small footer line ---
@@ -493,7 +609,7 @@ def card_layers(project: Project, plan: Plan, media_dir: Path) -> tuple[Image.Im
         nx = margin + d + 24 * s
         draw.text((nx, top + 10 * s), c.name, font=nf, fill=fg)
         if c.verified:
-            _tick(draw, nx + nf.getlength(c.name) + 12 * s, top + 16 * s, 38 * s)
+            _tick(draw, nx + text_len(nf, c.name) + 12 * s, top + 16 * s, 38 * s)
         draw.text((nx, top + 62 * s), c.handle, font=hf, fill=muted)
         tf = font("Inter", int(46 * s), True)
         ty = top + d + 34 * s
@@ -506,17 +622,17 @@ def card_layers(project: Project, plan: Plan, media_dir: Path) -> tuple[Image.Im
     elif c.kind == "comment":
         # --- Comment reply: a white speech bubble above the video ---
         bub = (margin, 0.08 * H, W - margin, win.y - 0.04 * H)
-        _rounded(draw, bub, 36 * s, (255, 255, 255, 255) if dark else (255, 255, 255, 255))
+        _rounded(draw, bub, 36 * s, (255, 255, 255, 255))
         d = int(92 * s)
         back.alpha_composite(_avatar(project, media_dir, d), (int(bub[0] + 34 * s), int(bub[1] + 34 * s)))
         nf, sf = font("Inter", int(36 * s), True), font("Inter", int(28 * s))
         tx = bub[0] + 34 * s + d + 22 * s
         draw.text((tx, bub[1] + 38 * s), f"Replying to {c.handle}", font=sf, fill=(110, 110, 120))
-        draw.text((tx, bub[1] + 76 * s), c.name, font=nf, fill=(17, 17, 20))
+        draw.text((tx, bub[1] + 76 * s), c.name, font=nf, fill=ink)
         tf = font("Inter", int(40 * s), True)
         ty = bub[1] + 34 * s + d + 24 * s
         for line in _wrap(c.text, tf, bub[2] - bub[0] - 68 * s)[:4]:
-            draw.text((bub[0] + 34 * s, ty), line, font=tf, fill=(17, 17, 20))
+            draw.text((bub[0] + 34 * s, ty), line, font=tf, fill=ink)
             ty += 52 * s
         # Small tail under the bubble
         draw.polygon(
@@ -532,7 +648,7 @@ def card_layers(project: Project, plan: Plan, media_dir: Path) -> tuple[Image.Im
         nf, sf, tf = font("Inter", int(52 * s), True), font("Inter", int(30 * s), True), font("Inter", int(36 * s))
         draw.text((margin, bar_top + 48 * s), c.name.upper(), font=nf, fill=(255, 255, 255))
         if c.secondary:
-            pill_w = sf.getlength(c.secondary) + 36 * s
+            pill_w = text_len(sf, c.secondary) + 36 * s
             _rounded(draw, (margin, bar_top + 124 * s, margin + pill_w, bar_top + 172 * s), 24 * s, rgba(c.accent))
             draw.text((margin + 18 * s, bar_top + 131 * s), c.secondary, font=sf, fill=(255, 255, 255))
         for i, line in enumerate(_wrap(c.text, tf, W - 2 * margin)[:2]):
@@ -544,7 +660,7 @@ def card_layers(project: Project, plan: Plan, media_dir: Path) -> tuple[Image.Im
         draw.rectangle((0, y0, W, H), fill=(10, 10, 14, 255))
         lf = font("Inter", int(40 * s), True)
         label = (c.name or "BREAKING NEWS").upper()
-        lw = lf.getlength(label) + 48 * s
+        lw = text_len(lf, label) + 48 * s
         draw.rectangle((0, y0 + 30 * s, lw, y0 + 96 * s), fill=rgba(c.accent))
         draw.text((24 * s, y0 + 40 * s), label, font=lf, fill=(255, 255, 255))
         _rounded(draw, (lw + 18 * s, y0 + 40 * s, lw + 128 * s, y0 + 86 * s), 10 * s, (255, 255, 255, 255))
@@ -554,14 +670,13 @@ def card_layers(project: Project, plan: Plan, media_dir: Path) -> tuple[Image.Im
         for i, line in enumerate(_wrap(c.text.upper(), hf, W - 2 * margin)[:2]):
             draw.text((margin, y0 + 124 * s + i * 58 * s), line, font=hf, fill=(10, 10, 14))
         if c.secondary:
-            draw.text(
-                (margin, y0 + 276 * s), c.secondary.upper(), font=font("Inter", int(32 * s), True), fill=(220, 220, 230)
-            )
+            sf = font("Inter", int(32 * s), True)
+            draw.text((margin, y0 + 276 * s), c.secondary.upper(), font=sf, fill=(220, 220, 230))
 
     elif c.kind == "quote":
         # --- Quote: big accent quote mark, serif quote text, author, framed video below ---
         back = gradient_image(W, H, "#0B0B10", "#1F1F2E", "vertical").convert("RGBA")
-        draw = ImageDraw.Draw(back)
+        draw = EmojiDraw(back)
         qf = font("Instrument Serif", int(220 * s))
         draw.text((margin, 0.05 * H), "“", font=qf, fill=rgba(c.accent))
         tf = font("Instrument Serif", int(64 * s))
@@ -570,17 +685,13 @@ def card_layers(project: Project, plan: Plan, media_dir: Path) -> tuple[Image.Im
             draw.text((margin, ty), line, font=tf, fill=(245, 245, 250))
             ty += 76 * s
         if c.secondary:
-            draw.text(
-                (margin, min(ty + 20 * s, win.y - 70 * s)),
-                f"— {c.secondary}",
-                font=font("Inter", int(34 * s), True),
-                fill=(170, 170, 185),
-            )
+            af = font("Inter", int(34 * s), True)
+            draw.text((margin, min(ty + 20 * s, win.y - 70 * s)), f"— {c.secondary}", font=af, fill=(170, 170, 185))
 
     elif c.kind == "terminal":
         # --- Terminal: window chrome (3 dots + title), prompt line, output line, video inside ---
         back = Image.new("RGBA", (W, H), (8, 10, 14, 255))
-        draw = ImageDraw.Draw(back)
+        draw = EmojiDraw(back)
         x0, x1 = win.x - 4 * s, win.x + win.w + 4 * s
         top = win.y - 0.16 * H
         _rounded(draw, (x0, top, x1, win.y + win.h + 4 * s), 22 * s, (22, 26, 34, 255))
@@ -598,7 +709,7 @@ def card_layers(project: Project, plan: Plan, media_dir: Path) -> tuple[Image.Im
         # --- Insight: label pill + bold title above the video, small note below ---
         lf = font("Inter", int(30 * s), True)
         label = (c.name or "CREATOR INSIGHTS").upper()
-        lw = lf.getlength(label) + 44 * s
+        lw = text_len(lf, label) + 44 * s
         _rounded(draw, (margin, 0.07 * H, margin + lw, 0.07 * H + 58 * s), 29 * s, rgba(c.accent))
         draw.text((margin + 22 * s, 0.07 * H + 11 * s), label, font=lf, fill=(255, 255, 255))
         tf = font("Inter", int(52 * s), True)
@@ -615,7 +726,7 @@ def card_layers(project: Project, plan: Plan, media_dir: Path) -> tuple[Image.Im
         # --- Phone notification floating over a full-screen video ---
         back = Image.new("RGBA", (W, H), (0, 0, 0, 255))
         over = _canvas(plan)
-        od = ImageDraw.Draw(over)
+        od = EmojiDraw(over)
         box = (margin * 0.6, 0.06 * H, W - margin * 0.6, 0.06 * H + 200 * s)
         _rounded(od, box, 40 * s, (245, 245, 247, 235) if not dark else (40, 40, 46, 235))
         d = int(84 * s)
@@ -623,10 +734,131 @@ def card_layers(project: Project, plan: Plan, media_dir: Path) -> tuple[Image.Im
         icon.putalpha(round_mask(d, d, int(20 * s)))
         over.alpha_composite(icon, (int(box[0] + 28 * s), int(box[1] + 28 * s)))
         tx = box[0] + 28 * s + d + 22 * s
-        tcol = (17, 17, 20) if not dark else (240, 240, 245)
+        tcol = ink if not dark else (240, 240, 245)
         od.text((tx, box[1] + 26 * s), c.name, font=font("Inter", int(34 * s), True), fill=tcol)
         od.text((box[2] - 110 * s, box[1] + 28 * s), "now", font=font("Inter", int(28 * s)), fill=(130, 130, 140))
-        for i, line in enumerate(_wrap(c.text, font("Inter", int(32 * s)), box[2] - tx - 30 * s)[:2]):
-            od.text((tx, box[1] + 72 * s + i * 42 * s), line, font=font("Inter", int(32 * s)), fill=tcol)
+        mf = font("Inter", int(32 * s))
+        for i, line in enumerate(_wrap(c.text, mf, box[2] - tx - 30 * s)[:2]):
+            od.text((tx, box[1] + 72 * s + i * 42 * s), line, font=mf, fill=tcol)
+
+    elif c.kind == "poll":
+        # --- Poll: question + answer bars with percentages under the video ---
+        y0 = win.y + win.h
+        qf, of = font("Inter", int(46 * s), True), font("Inter", int(38 * s), True)
+        ty = y0 + 50 * s
+        for line in _wrap(c.text, qf, W - 2 * margin)[:2]:
+            draw.text((margin, ty), line, font=qf, fill=fg)
+            ty += 56 * s
+        ty += 18 * s
+        bar_h = 86 * s
+        for i, (label, pct) in enumerate(_options(c)[:4]):
+            box = (margin, ty, W - margin, ty + bar_h)
+            _rounded(draw, box, 22 * s, (40, 40, 48, 255) if dark else (230, 230, 236, 255))
+            fill_w = (box[2] - box[0]) * max(0, min(100, pct)) / 100
+            if fill_w > 0:
+                col = rgba(c.accent) if i == 0 else ((90, 90, 104, 255) if dark else (190, 190, 200, 255))
+                _rounded(draw, (box[0], ty, box[0] + max(fill_w, 44 * s), ty + bar_h), 22 * s, col)
+            draw.text((box[0] + 28 * s, ty + 20 * s), label, font=of, fill=fg if i else (255, 255, 255))
+            pct_text = f"{pct}%"
+            draw.text((box[2] - 28 * s - text_len(of, pct_text), ty + 20 * s), pct_text, font=of, fill=fg)
+            ty += bar_h + 20 * s
+
+    elif c.kind == "story_reply":
+        # --- Story reply: rounded story window, "Replied to your story" + message bubble below ---
+        y0 = win.y + win.h + 40 * s
+        sf, mf = font("Inter", int(30 * s)), font("Inter", int(40 * s), True)
+        draw.text((margin, y0), "Replied to your story", font=sf, fill=muted)
+        lines = _wrap(c.text, mf, W * 0.6)[:3]
+        bw = max(text_len(mf, ln) for ln in lines) + 64 * s
+        bh = len(lines) * 52 * s + 44 * s
+        bx = W - margin - bw
+        _rounded(draw, (bx, y0 + 50 * s, W - margin, y0 + 50 * s + bh), 40 * s, rgba(c.accent))
+        for i, line in enumerate(lines):
+            draw.text((bx + 32 * s, y0 + 72 * s + i * 52 * s), line, font=mf, fill=(255, 255, 255))
+        d = int(72 * s)
+        back.alpha_composite(_avatar(project, media_dir, d), (int(margin), int(y0 + 50 * s + bh - d)))
+
+    elif c.kind == "yt_reaction":
+        # --- Video-site reaction: title + channel row above the video, a comment below ---
+        tf, nf, sf = font("Inter", int(44 * s), True), font("Inter", int(34 * s), True), font("Inter", int(30 * s))
+        ty = win.y - 0.21 * H
+        for line in _wrap(c.text, tf, W - 2 * margin)[:2]:
+            draw.text((margin, ty), line, font=tf, fill=fg)
+            ty += 54 * s
+        d = int(70 * s)
+        back.alpha_composite(_avatar(project, media_dir, d), (int(margin), int(ty + 14 * s)))
+        draw.text((margin + d + 20 * s, ty + 18 * s), c.name, font=nf, fill=fg)
+        draw.text((margin + d + 20 * s, ty + 56 * s), c.secondary or "1.2M views · 2 days ago", font=sf, fill=muted)
+        # Red subscribe pill on the right
+        pill = "Subscribe"
+        pw = text_len(nf, pill) + 48 * s
+        _rounded(draw, (W - margin - pw, ty + 20 * s, W - margin, ty + 78 * s), 29 * s, (255, 0, 51, 255))
+        draw.text((W - margin - pw + 24 * s, ty + 28 * s), pill, font=nf, fill=(255, 255, 255))
+        cy = win.y + win.h + 40 * s
+        draw.text((margin, cy), f"{c.handle}  ·  Top comment", font=sf, fill=muted)
+        for i, line in enumerate(_wrap(c.options[0].split("|")[0] if c.options else "", nf, W - 2 * margin)[:2]):
+            draw.text((margin, cy + 46 * s + i * 44 * s), line, font=nf, fill=fg)
+
+    elif c.kind == "tiktok_hook":
+        # --- Big hook text over a full-screen video + a "watch till the end" pill ---
+        back = Image.new("RGBA", (W, H), (0, 0, 0, 255))
+        over = _canvas(plan)
+        od = EmojiDraw(over)
+        hf = font("Montserrat", int(76 * s), True)
+        lines = _wrap(c.text.upper(), hf, W * 0.86)[:3]
+        ty = 0.11 * H
+        for line in lines:
+            lw = text_len(hf, line)
+            od.text(
+                ((W - lw) / 2, ty),
+                line,
+                font=hf,
+                fill=(255, 255, 255, 255),
+                stroke_width=int(8 * s),
+                stroke_fill=(0, 0, 0, 255),
+            )
+            ty += 92 * s
+        if c.secondary:
+            pf = font("Inter", int(34 * s), True)
+            pw = text_len(pf, c.secondary) + 56 * s
+            px = (W - pw) / 2
+            _rounded(od, (px, ty + 18 * s, px + pw, ty + 84 * s), 33 * s, rgba(c.accent))
+            od.text((px + 28 * s, ty + 31 * s), c.secondary, font=pf, fill=(255, 255, 255))
+
+    elif c.kind == "chat":
+        # --- Chat: message bubbles above the video ("me: …" right / "them: …" left) ---
+        mf = font("Inter", int(38 * s), True)
+        ty = 0.06 * H
+        for line in c.options[:6]:
+            who, _, msg = line.partition(":")
+            mine = who.strip().lower() in ("me", "i", "you")
+            msg = (msg if _ else line).strip()
+            lines = _wrap(msg, mf, W * 0.62)[:3]
+            bw = max(text_len(mf, ln) for ln in lines) + 56 * s
+            bh = len(lines) * 50 * s + 36 * s
+            bx = W - margin - bw if mine else margin
+            col = rgba(c.accent) if mine else ((44, 44, 52, 255) if dark else (228, 228, 234, 255))
+            _rounded(draw, (bx, ty, bx + bw, ty + bh), 34 * s, col)
+            for i, ln in enumerate(lines):
+                draw.text((bx + 28 * s, ty + 18 * s + i * 50 * s), ln, font=mf, fill=(255, 255, 255) if mine else fg)
+            ty += bh + 18 * s
+            if ty > win.y - 60 * s:
+                break
+
+    elif c.kind == "reddit":
+        # --- Forum post: community + user row, bold title, votes footer ---
+        d = int(64 * s)
+        top = win.y - int(0.22 * H)
+        back.alpha_composite(_avatar(project, media_dir, d), (int(margin), top))
+        cf, uf = font("Inter", int(32 * s), True), font("Inter", int(28 * s))
+        draw.text((margin + d + 18 * s, top + 2 * s), c.handle or "r/clips", font=cf, fill=fg)
+        draw.text((margin + d + 18 * s, top + 38 * s), f"u/{c.name.replace(' ', '')} · 5h", font=uf, fill=muted)
+        tf = font("Inter", int(44 * s), True)
+        ty = top + d + 30 * s
+        for line in _wrap(c.text, tf, W - 2 * margin)[:3]:
+            draw.text((margin, ty), line, font=tf, fill=fg)
+            ty += 54 * s
+        foot = f"▲ {c.secondary or '12.4k'}  ▼     💬 842     ↗ Share"
+        draw.text((margin, win.y + win.h + 28 * s), foot, font=cf, fill=muted)
 
     return back, over

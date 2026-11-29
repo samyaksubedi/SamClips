@@ -59,7 +59,19 @@ export function ExportDialog({ open, onOpenChange, project, update, quick }: {
                 options={[{ value: '720', label: '720p' }, { value: '1080', label: '1080p ★' }, { value: '1440', label: '1440p' }, { value: '2160', label: '4K' }, { value: 'source', label: 'Source' }]} />
             </Row>
             <Choice label="Encoder" value={e.encoder} onChange={(v) => update((d) => (d.export.encoder = v))}
-              options={[{ value: 'auto', label: 'Auto (GPU when available)' }, { value: 'nvenc', label: 'NVIDIA NVENC (GPU)' }, { value: 'cpu', label: 'CPU (x264, slower)' }]} />
+              options={[
+                { value: 'auto', label: 'Auto (graphics card when available)' }, { value: 'nvenc', label: 'NVIDIA NVENC' },
+                { value: 'amf', label: 'AMD AMF (Radeon)' }, { value: 'qsv', label: 'Intel QuickSync' }, { value: 'cpu', label: 'CPU (x264, slower)' },
+              ]} />
+            <Row label="Frame rate" stack>
+              <Seg value={e.fps} small onChange={(v) => update((d) => (d.export.fps = v))}
+                options={[{ value: '30', label: '30 fps' }, { value: '60', label: '60 fps' }, { value: 'source', label: `Source (${Math.round(project.source.fps)} fps)` }]} />
+            </Row>
+            {project.pieces.length > 1 && (
+              <p className="text-muted-foreground text-xs">
+                {project.pieces.length} pieces · {project.pieces_mode === 'separate' ? 'each piece becomes its own file' : 'joined into one clip'} (change it on the timeline)
+              </p>
+            )}
             <Row label="Folder" stack>
               <input value={e.folder} onChange={(ev) => update((d) => (d.export.folder = ev.target.value))} placeholder="Default: the project's exports folder"
                 className="bg-muted rounded-md px-2.5 py-1.5 font-mono text-xs outline-none focus:ring-1" />
@@ -85,6 +97,11 @@ export function ExportDialog({ open, onOpenChange, project, update, quick }: {
               <>
                 <div className="flex items-center gap-2 text-sm font-medium text-emerald-600"><CheckCircle2 className="size-4" /> Export complete</div>
                 <p className="text-muted-foreground font-mono text-xs break-all">{job.output}</p>
+                {(job.outputs?.length ?? 0) > 1 && (
+                  <ul className="text-muted-foreground grid gap-0.5 font-mono text-[11px]">
+                    {job.outputs!.map((o) => <li key={o} className="truncate">{o.split(/[\\/]/).pop()}</li>)}
+                  </ul>
+                )}
                 {!project.export.folder && <video src={studio.exportUrl(project.id, job.output)} controls className="max-h-[50vh] rounded-lg bg-black" />}
                 <div className="flex gap-2">
                   <Button variant="outline" className="flex-1 rounded-full" onClick={() => studio.reveal(project.id)}><FolderOpen /> Show in folder</Button>
@@ -171,6 +188,12 @@ function TemplateThumb({ kind }: { kind: string }) {
     terminal: <><div className="absolute top-[18%] left-[6%] h-[16%] w-[88%] rounded-t bg-zinc-700"><div className="mt-1 ml-1 flex gap-0.5"><span className="size-1 rounded-full bg-red-400" /><span className="size-1 rounded-full bg-yellow-400" /><span className="size-1 rounded-full bg-green-400" /></div></div><div className={cn('absolute top-[34%] left-[6%] h-1/2 w-[88%]', video)} /></>,
     insight: <><div className="absolute top-[7%] left-[8%] h-[4%] w-1/3 rounded-full bg-red-500" /><div className={cn('absolute top-[24%] left-[6%] h-[56%] w-[88%] rounded', video)} /></>,
     centered_blur: <><div className={cn('absolute inset-0 opacity-50 blur-sm', video)} /><div className={cn('absolute top-[38%] left-[4%] h-[24%] w-[92%] rounded', video)} /></>,
+    poll: <><div className={cn('absolute top-0 h-[56%] w-full', video)} /><div className="absolute top-[64%] left-[8%] h-[7%] w-[84%] rounded bg-red-500" /><div className="absolute top-[75%] left-[8%] h-[7%] w-[84%] rounded bg-zinc-600" /></>,
+    story_reply: <><div className={cn('absolute top-[10%] left-[7%] h-[62%] w-[86%] rounded-lg', video)} /><div className="absolute top-[80%] right-[6%] h-[8%] w-1/2 rounded-full bg-red-500" /></>,
+    yt_reaction: <><div className="absolute top-[8%] left-[8%] h-[4%] w-3/4 rounded bg-white/80" /><div className="absolute top-[17%] right-[6%] h-[4%] w-1/4 rounded-full bg-red-600" /><div className={cn('absolute top-[26%] h-[46%] w-full', video)} /></>,
+    tiktok_hook: <><div className={cn('absolute inset-0', video)} /><div className="absolute top-[10%] left-[10%] h-[6%] w-[80%] rounded bg-white" /><div className="absolute top-[19%] left-[30%] h-[4%] w-[40%] rounded-full bg-red-500" /></>,
+    chat: <><div className="absolute top-[6%] left-[6%] h-[8%] w-1/2 rounded-xl bg-zinc-600" /><div className="absolute top-[18%] right-[6%] h-[8%] w-1/2 rounded-xl bg-red-500" /><div className={cn('absolute bottom-0 h-[56%] w-full', video)} /></>,
+    reddit: <><div className="absolute top-[10%] left-[6%] size-3 rounded-full bg-orange-500" /><div className="absolute top-[18%] left-[6%] h-[4%] w-3/4 rounded bg-white/80" /><div className={cn('absolute top-[30%] left-[5%] h-[52%] w-[90%] rounded', video)} /></>,
   }
   return <div className={box}>{parts[kind]}</div>
 }
@@ -181,7 +204,7 @@ const SHORTCUTS: [string, [string, string][]][] = [
   ['Playback', [['Space', 'Play / pause'], ['← / →', 'Step 1 frame (Shift: 5 frames)'], ['Home / End', 'Go to in / out point'], ['Shift+L', 'Loop the in–out range']]],
   ['Timeline', [['I', 'Set in point at playhead'], ['O', 'Set out point at playhead'], ['Alt+X', 'Clear in / out (whole video)'], ['Ctrl + wheel', 'Zoom the timeline'], ['Enter', 'Fit timeline']]],
   ['Project', [['Ctrl+S', 'Save'], ['Ctrl+Z / Ctrl+Y', 'Undo / redo'], ['Ctrl+M', 'Export dialog'], ['Ctrl+Shift+M', 'Quick export (skip the dialog)']]],
-  ['Panels', [['Alt+1 … Alt+6', 'Framing · Headline · Captions · Template · Brand · Audio'], ['Ctrl+L', 'Show / hide safe zones'], ['?', 'This sheet'], ['Esc', 'Close a dialog']]],
+  ['Panels', [['Alt+1 … Alt+7', 'Framing · Headline · Captions · Texts · Template · Brand · Audio'], ['Ctrl+L', 'Show / hide safe zones'], ['?', 'This sheet'], ['Esc', 'Close a dialog']]],
 ]
 
 export function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {

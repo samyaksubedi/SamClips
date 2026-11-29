@@ -635,6 +635,23 @@ YIZERGE Pro's dual-camera B-roll slots, item 17 (reuse in the auto clipper), the
 Exports run in an API thread (one at a time) — move to the clipping lane with the three-lane queue.
 New projects on videos > 3 min start with a 60 s selection.
 
+**Status v2 (2026-11-29, waiting for the user's test) — everything above + YIZERGE 1.4 (paid) features,**
+checked on yizerge.in/explore: layouts (split stacked / 16:9 top / 16:9 bottom / side by side /
+cards, trio 16:9 + 2, quad 2×2, PiP circle / rounded / square with ring, gap, swap cameras),
+B-roll (video or picture) in any slot, 66 caption styles (22 looks × 3 colours, gallery) and
+6 new animations (bounce, karaoke, letters, box pop, slide up, fade in), style one word (colour /
+bold / italic / box / size / emoji), 3D emoji (Microsoft Fluent 3D, MIT, downloaded on first use)
+in headline / texts / cards / above captions + auto emoji, 19 templates (+ poll, story reply,
+video reaction, hook text, chat, forum post) usable as whole frame or sticker, text track,
+sound-effects track (8 generated sounds or own files), music auto level, brand kits, cut many
+pieces (join or export separately), smooth-scrub 540p copy for big videos, AMD AMF / Intel
+QuickSync encoders, 30 / 60 / source fps. Item 17 done: Settings → Captions "Auto-clip caption
+style" + "Auto-clip Studio preset" put a Studio look on automatic clips (services/studio/bridge.py).
+Desktop app done: `samclips desktop` (WebView2 window + tray, API in-process, worker hidden),
+`samclips install-desktop [--startup] [--remove]` (Start Menu + Desktop shortcuts made 2026-11-29;
+start-with-Windows NOT switched on). A one-file .exe installer (PyInstaller / Inno Setup) is not
+built — only needed if SamClips is ever given to other people. 307 tests pass.
+
 **Why:** the user wants to clip by hand too, like the YIZERGE app (1.2.10, installed on the laptop),
 and wants every YIZERGE feature in SamClips. YIZERGE was studied with REA (morluto/rea): its UI text
 and its Python engine's function names / strings (`export_pipeline`, `subtitles`, `headline`,

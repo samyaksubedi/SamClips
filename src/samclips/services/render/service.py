@@ -149,6 +149,23 @@ def render_clip(
         clip_duration,
         caption_y=layouts.caption_y_for(segments),
     )
+    # Studio look (Settings → Captions: auto-clip caption style / Studio preset): Studio draws the
+    # captions (and maybe the hook), so the clipper's own file keeps only what Studio doesn't draw
+    from samclips.services.studio import bridge
+
+    studio_look = (
+        bridge.clip_layers(clip_words, hook_text, template.hook.seconds, clip_duration, out_dir)
+        if bridge.active()
+        else None
+    )
+    if studio_look is not None and studio_look.captions_ass:
+        ass_text = captions.build_ass(
+            clip_words,
+            template.captions.model_copy(update={"mode": "off"}),
+            template.hook.model_copy(update={"show": False}) if studio_look.hook_png else template.hook,
+            hook_text,
+            clip_duration,
+        )
     (out_dir / "captions.ass").write_text(ass_text, encoding="utf-8")
 
     # --- 4. Filter graph ---
@@ -192,7 +209,7 @@ def render_clip(
         video_chain += f",zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={OUT_W}x{OUT_H}:fps={OUT_FPS}"
     # Burn subtitles; fonts come from our assets folder (relative path, because ffmpeg runs inside out_dir)
     fonts_rel = os.path.relpath(assets.ensure_fonts(), out_dir).replace("\\", "/")
-    lines.append(f"{video_chain},subtitles=captions.ass:fontsdir='{fonts_rel}'[vout]")
+    # (the video's last step — subtitles + Studio overlays — is added below, after the sound inputs)
 
     # --- Audio: normalise speech loudness, then mix in sound effects at their times ---
     sfx_events = _sfx_events(punch_times, teaser_pieces, template)
@@ -215,6 +232,31 @@ def render_clip(
             )
         else:
             lines.append("[anorm]anull[aout]")
+
+    # --- Picture finish: subtitles, then the Studio look's captions and pictures (if switched on) ---
+    subs = f"subtitles=captions.ass:fontsdir='{fonts_rel}'"
+    if studio_look is None:
+        lines.append(f"{video_chain},{subs}[vout]")
+    else:
+        if studio_look.captions_ass:
+            subs += f",subtitles={studio_look.captions_ass}:fontsdir='{fonts_rel}'"
+        lines.append(f"{video_chain},{subs}[vs0]")
+        # Picture inputs come after the video input(s) and the sound effects
+        next_input = (2 if teaser_pieces else 1) + len(extra_inputs) // 2
+        last = "vs0"
+        pics = []
+        if studio_look.hook_png:
+            pics.append((studio_look.hook_png, 0, 0, 0.0, studio_look.hook_until))
+        if studio_look.watermark_png:
+            pics.append((studio_look.watermark_png, 0, 0, 0.0, clip_duration))
+        pics += [(name, x, y, a, b) for a, b, name, x, y in studio_look.emoji]
+        for k, (name, x, y, a, b) in enumerate(pics):
+            extra_inputs += ["-loop", "1", "-framerate", str(OUT_FPS), "-t", f"{clip_duration:.3f}", "-i", name]
+            lines.append(
+                f"[{last}][{next_input + k}:v]overlay={x}:{y}:shortest=1:enable='between(t,{a:.3f},{b:.3f})'[vs{k + 1}]"
+            )
+            last = f"vs{k + 1}"
+        lines.append(f"[{last}]null[vout]")
 
     # The graph can be long → write it to a file and pass it with -/filter_complex
     (out_dir / "filter.txt").write_text(";\n".join(lines), encoding="utf-8")

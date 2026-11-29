@@ -156,6 +156,12 @@ class Settings(BaseSettings):
     # --- Video encoding ---
     video_encoder: str = "auto"  # auto | h264_nvenc | libx264
 
+    # --- Studio looks for automatic clips (services/studio/bridge.py) ---
+    # One of the 66 Studio caption styles (e.g. "hormozi_yellow"); "classic" = the clipper's own captions
+    auto_caption_style: str = "classic"
+    # A saved Studio preset name: its caption look, hook (headline) look, watermark and emoji are used
+    auto_studio_preset: str = ""
+
     # --- Local web UI / API ---
     api_host: str = "127.0.0.1"
     api_port: int = 8000

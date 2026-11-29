@@ -2,20 +2,24 @@
 //   Framing   aspect ratio, layout, crop boxes, centered scale/position, backdrop, corners, speed
 //   Headline  hook text with inline styles, font, box, position, timing
 //   Captions  source (Whisper / .srt / none), look, animation, stroke / shadow / glow / banner
-//   Template  whole-video cards (post, comment, podcast, news, …) and their texts
-//   Brand     watermark (handle badge / own logo) + second watermark
-//   Audio     background music + outro
-import { AlertTriangle, Loader2, Sparkles } from 'lucide-react'
-import type { ReactNode } from 'react'
+//   Texts     the text track: many text blocks, each with its own start / end
+//   Template  whole-video cards (post, poll, chat, news, …) as the frame or as a sticker
+//   Brand     brand kits + watermark (handle badge / own logo) + second watermark
+//   Audio     background music (auto level, ducking) + sound-effects track + outro
+import { AlertTriangle, ArrowLeftRight, Loader2, Play, Plus, Sparkles, Trash2 } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { toast } from 'sonner'
 import { cn } from 'cn'
 import { ColorField, FileField, Section, Seg, Slider, Switch, TextField, Choice, Row } from '@/components/studio/controls'
-import { boxesFor, studio, type Casing, type FontInfo, type Project } from '@/lib/studio'
+import { CaptionStylesDialog, EmojiPicker, WordPicker } from '@/components/studio/Extras'
+import { boxesFor, newId, studio, tc, type Casing, type FontInfo, type Kit, type Project, type TextBlock, type Word } from '@/lib/studio'
 
-export type InspectorTab = 'framing' | 'headline' | 'captions' | 'template' | 'brand' | 'audio'
+export type InspectorTab = 'framing' | 'headline' | 'captions' | 'texts' | 'template' | 'brand' | 'audio'
 export const TABS: { key: InspectorTab; label: string }[] = [
   { key: 'framing', label: 'Framing' },
   { key: 'headline', label: 'Headline' },
   { key: 'captions', label: 'Captions' },
+  { key: 'texts', label: 'Texts' },
   { key: 'template', label: 'Template' },
   { key: 'brand', label: 'Brand' },
   { key: 'audio', label: 'Audio' },
@@ -29,7 +33,13 @@ type Props = {
   fonts: FontInfo[]
   overlap: boolean
   words: { count: number; loading: boolean; error: string | null; needsRun: boolean; run: () => void }
+  wordList: Word[]
   onTemplates: () => void
+  /** The playhead on the clip timeline (seconds) — new texts / sounds start there */
+  playhead: () => number
+  /** Move the playhead to a clip time */
+  onSeek: (outT: number) => void
+  replace: (p: Project) => void
 }
 
 const CASINGS: { value: Casing; label: string }[] = [
@@ -38,7 +48,7 @@ const CASINGS: { value: Casing; label: string }[] = [
 ]
 const PLATFORMS = ['none', 'youtube', 'tiktok', 'instagram', 'x', 'twitch', 'kick', 'facebook', 'discord', 'snapchat', 'threads', 'telegram', 'whatsapp', 'reddit', 'linkedin', 'spotify', 'github']
 
-export function Inspector({ tab, setTab, project: p, update, fonts, overlap, words, onTemplates }: Props) {
+export function Inspector({ tab, setTab, project: p, update, fonts, overlap, words, wordList, onTemplates, playhead, onSeek, replace }: Props) {
   const fontOptions = fonts.map((f) => ({ value: f.family, label: f.family }))
   /** Upload a file into the project and store its name with `set`. */
   const uploader = (set: (d: Project, name: string) => void) => async (f: File, progress: (x: number) => void) => {
@@ -61,10 +71,11 @@ export function Inspector({ tab, setTab, project: p, update, fonts, overlap, wor
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
         {tab === 'framing' && <Framing p={p} update={update} uploader={uploader} />}
         {tab === 'headline' && <HeadlinePanel p={p} update={update} fonts={fontOptions} overlap={overlap} />}
-        {tab === 'captions' && <CaptionsPanel p={p} update={update} fonts={fontOptions} uploader={uploader} words={words} overlap={overlap} />}
+        {tab === 'captions' && <CaptionsPanel p={p} update={update} fonts={fontOptions} uploader={uploader} words={words} overlap={overlap} wordList={wordList} onSeek={onSeek} replace={replace} />}
+        {tab === 'texts' && <TextsPanel p={p} update={update} fonts={fontOptions} playhead={playhead} />}
         {tab === 'template' && <TemplatePanel p={p} update={update} uploader={uploader} onTemplates={onTemplates} />}
-        {tab === 'brand' && <BrandPanel p={p} update={update} uploader={uploader} />}
-        {tab === 'audio' && <AudioPanel p={p} update={update} uploader={uploader} />}
+        {tab === 'brand' && <BrandPanel p={p} update={update} uploader={uploader} replace={replace} />}
+        {tab === 'audio' && <AudioPanel p={p} update={update} uploader={uploader} playhead={playhead} />}
       </div>
     </div>
   )
@@ -78,7 +89,7 @@ type PanelProps = {
 
 // ----------------------------------------------------------------- Framing
 
-function Framing({ p, update }: PanelProps) {
+function Framing({ p, update, uploader }: PanelProps) {
   const f = p.framing
   const b = p.backdrop
   return (
@@ -88,9 +99,30 @@ function Framing({ p, update }: PanelProps) {
           options={[{ value: '9:16', label: '9:16' }, { value: '1:1', label: '1:1' }, { value: '4:5', label: '4:5' }, { value: '16:9', label: '16:9' }, { value: '4:3', label: '4:3' }]} />
       </Section>
       <Section title="Layout" hint={boxesFor(f.layout) ? 'Drag the numbered boxes on the source video to frame each speaker.' : 'The whole picture on a backdrop — drag it in the preview.'}>
-        <Seg value={f.layout} onChange={(v) => update((d) => (d.framing.layout = v))}
-          options={[{ value: 'solo', label: 'Solo' }, { value: 'split', label: 'Split (2)' }, { value: 'trio', label: 'Trio (3)' }, { value: 'centered', label: 'Centered' }]} />
-        {f.layout === 'split' && <Slider label="Top / bottom split" value={f.split_ratio * 100} min={20} max={80} unit="%" onChange={(v) => update((d) => (d.framing.split_ratio = v / 100), 'split')} />}
+        <Seg value={f.layout} small onChange={(v) => update((d) => (d.framing.layout = v))}
+          options={[{ value: 'solo', label: 'Solo' }, { value: 'split', label: 'Split' }, { value: 'trio', label: 'Trio' }, { value: 'quad', label: 'Quad' }, { value: 'pip', label: 'PiP' }, { value: 'centered', label: 'Centered' }]} />
+        {(f.layout === 'split' || f.layout === 'trio') && (
+          <Row label="Arrangement" stack>
+            <Seg value={f.arrangement} small onChange={(v) => update((d) => (d.framing.arrangement = v))}
+              options={(f.layout === 'split'
+                ? [['stack', 'Stacked'], ['wide_top', '16:9 top'], ['wide_bottom', '16:9 bottom'], ['columns', 'Side by side'], ['cards', 'Cards']]
+                : [['stack', 'Stacked'], ['wide_top', '16:9 top + 2'], ['wide_bottom', '2 + 16:9 bottom']]
+              ).map(([value, label]) => ({ value: value as Project['framing']['arrangement'], label }))} />
+          </Row>
+        )}
+        {f.layout === 'split' && f.arrangement === 'stack' && <Slider label="Top / bottom split" value={f.split_ratio * 100} min={20} max={80} unit="%" onChange={(v) => update((d) => (d.framing.split_ratio = v / 100), 'split')} />}
+        {['split', 'trio', 'quad'].includes(f.layout) && <Slider label="Gap between" value={f.gap} min={0} max={80} unit="px" onChange={(v) => update((d) => (d.framing.gap = v), 'gap')} />}
+        {boxesFor(f.layout) >= 2 && (
+          <button className="bg-muted hover:bg-muted/70 flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium"
+            title="Swap the first two cameras / slots" onClick={() => update((d) => {
+              const fr = d.framing
+              ;[fr.crops[0], fr.crops[1]] = [fr.crops[1], fr.crops[0]]
+              ;[fr.slots[0], fr.slots[1]] = [fr.slots[1], fr.slots[0]]
+            })}>
+            <ArrowLeftRight className="size-3.5" /> Swap cameras
+          </button>
+        )}
+        {f.layout === 'pip' && <PipSettings p={p} update={update} />}
         {f.layout === 'centered' && (
           <>
             <Slider label="Scale" value={f.scale * 100} min={30} max={160} unit="%" onChange={(v) => update((d) => (d.framing.scale = v / 100), 'scale')} />
@@ -100,6 +132,7 @@ function Framing({ p, update }: PanelProps) {
           </>
         )}
       </Section>
+      {boxesFor(f.layout) > 0 || f.layout === 'centered' ? <SlotsSection p={p} update={update} uploader={uploader} /> : null}
       <Section title="Backdrop" hint="Fills the empty space behind a centered or padded video.">
         <Seg value={b.kind} small onChange={(v) => update((d) => (d.backdrop.kind = v))}
           options={[{ value: 'blur', label: 'Blur' }, { value: 'color', label: 'Color' }, { value: 'gradient', label: 'Gradient' }, { value: 'image', label: 'Image' }, { value: 'black', label: 'Black' }]} />
@@ -282,11 +315,19 @@ function HeadlinePanel({ p, update, fonts, overlap }: Pick<PanelProps, 'p' | 'up
 
 // ----------------------------------------------------------------- Captions
 
-function CaptionsPanel({ p, update, fonts, uploader, words, overlap }: PanelProps & { fonts: { value: string; label: string }[]; words: Props['words']; overlap: boolean }) {
+function CaptionsPanel({ p, update, fonts, uploader, words, overlap, wordList, onSeek, replace }: PanelProps & {
+  fonts: { value: string; label: string }[]; words: Props['words']; overlap: boolean; wordList: Word[]; onSeek: (t: number) => void; replace: (p: Project) => void
+}) {
   const c = p.captions
+  const [gallery, setGallery] = useState(false)
   return (
     <>
       <OverlapWarning show={overlap} />
+      <Section title="Caption style" hint={c.style_name ? `Now: ${c.style_name}` : '66 ready-made looks — Hormozi, Beast, Karaoke, Box Pop, Neon…'}>
+        <button onClick={() => setGallery(true)} className="bg-primary text-primary-foreground rounded-full px-3 py-2 text-xs font-medium">Browse 66 caption styles…</button>
+        <CaptionStylesDialog open={gallery} onOpenChange={setGallery} current={c.style_name}
+          onPick={async (key) => { replace(await studio.applyCaptionStyle(key, p)); toast.success('Caption style applied') }} />
+      </Section>
       <Section title="Captions from">
         <Seg value={c.source} onChange={(v) => update((d) => (d.captions.source = v))}
           options={[{ value: 'auto', label: 'Auto (Whisper)' }, { value: 'srt', label: 'Import .srt' }, { value: 'none', label: 'None' }]} />
@@ -307,6 +348,9 @@ function CaptionsPanel({ p, update, fonts, uploader, words, overlap }: PanelProp
             { value: 'pop_in', label: 'Pop-in word (80% → 100%)' }, { value: 'pop_in_full', label: 'Pop-in full line' },
             { value: 'one_by_one', label: 'One word at a time' }, { value: 'build_up', label: 'Word-by-word build-up' },
             { value: 'highlight', label: 'Active word highlight' }, { value: 'static', label: 'Full line (static)' },
+            { value: 'bounce', label: 'Bounce' }, { value: 'karaoke', label: 'Karaoke colour sweep' },
+            { value: 'letters', label: 'Letters (typewriter)' }, { value: 'box_pop', label: 'Box pop' },
+            { value: 'slide_up', label: 'Slide up (motion)' }, { value: 'fade_in', label: 'Fade words in' },
           ]} />
         <Slider label="Words on screen" value={c.max_words} min={1} max={10} onChange={(v) => update((d) => (d.captions.max_words = v), 'mw')} />
       </Section>
@@ -317,7 +361,15 @@ function CaptionsPanel({ p, update, fonts, uploader, words, overlap }: PanelProp
         <ColorField label="Highlight color" value={c.highlight} onChange={(v) => update((d) => (d.captions.highlight = v), 'ch')} />
         <Choice label="Casing" value={c.casing} options={CASINGS} onChange={(v) => update((d) => (d.captions.casing = v))} />
         <Slider label="Letter spacing" value={c.spacing} min={-5} max={20} step={0.5} onChange={(v) => update((d) => (d.captions.spacing = v), 'csp')} />
+        <Switch label="Italic" checked={c.italic} onChange={(v) => update((d) => (d.captions.italic = v))} />
         <Switch label="Mask swear words (f**k)" checked={c.censor} onChange={(v) => update((d) => (d.captions.censor = v))} />
+      </Section>
+      <Section title="3D emoji" hint="An emoji pops up above a line when a word matches (fire → 🔥, money → 💰, crazy → 🤯 …).">
+        <Switch label="Auto emoji" checked={c.auto_emoji} onChange={(v) => update((d) => (d.captions.auto_emoji = v))} />
+        <Slider label="Emoji size" value={c.emoji_size} min={30} max={300} unit="px" onChange={(v) => update((d) => (d.captions.emoji_size = v), 'esz')} />
+      </Section>
+      <Section title="Style one word" hint="Click a word: its own colour, bold, italic, box, size or an emoji.">
+        <WordPicker words={wordList} project={p} update={update} onSeek={onSeek} />
       </Section>
       <Section title="Position" hint="Or drag them in the preview while this tab is open.">
         <PositionPresets value={c.y_pct} onChange={(v) => update((d) => (d.captions.y_pct = v), 'cy')} presets={[['Upper ⅓', 30], ['Center', 50], ['Lower ⅓', 72], ['Bottom', 85]]} />
@@ -352,6 +404,8 @@ function TemplatePanel({ p, update, uploader, onTemplates }: PanelProps & { onTe
     { value: 'none', label: 'None' }, { value: 'post', label: 'Social post' }, { value: 'comment', label: 'Comment reply' },
     { value: 'podcast', label: 'Podcast bar' }, { value: 'news', label: 'Breaking news' }, { value: 'quote', label: 'Quote' },
     { value: 'terminal', label: 'Terminal' }, { value: 'insight', label: 'Creator insight' }, { value: 'notification', label: 'Phone notification' },
+    { value: 'poll', label: 'Poll' }, { value: 'story_reply', label: 'Story reply' }, { value: 'yt_reaction', label: 'Video reaction' },
+    { value: 'tiktok_hook', label: 'Hook text' }, { value: 'chat', label: 'Chat messages' }, { value: 'reddit', label: 'Forum post' },
   ]
   // What each card calls its text fields
   const labels: Record<string, [string, string, string]> = {
@@ -363,6 +417,12 @@ function TemplatePanel({ p, update, uploader, onTemplates }: PanelProps & { onTe
     terminal: ['—', 'Command', 'Output line'],
     insight: ['Label', 'Title', 'Note under the video'],
     notification: ['App name', 'Message', '—'],
+    poll: ['—', 'Question', '—'],
+    story_reply: ['—', 'Reply message', '—'],
+    yt_reaction: ['Channel name', 'Video title', 'Views line'],
+    tiktok_hook: ['—', 'Hook text', 'Pill under it'],
+    chat: ['—', '—', '—'],
+    reddit: ['User name', 'Post title', 'Upvotes'],
   }
   const [nameL, textL, secL] = labels[c.kind] ?? ['', '', '']
   return (
@@ -373,14 +433,34 @@ function TemplatePanel({ p, update, uploader, onTemplates }: PanelProps & { onTe
       </Section>
       {c.kind !== 'none' && (
         <Section title="Card settings">
-          {['post', 'comment', 'insight', 'notification'].includes(c.kind) && (
+          <Row label="Use as" stack>
+            <Seg value={c.mode} small onChange={(v) => update((d) => (d.card.mode = v))}
+              options={[{ value: 'frame', label: 'Whole frame' }, { value: 'sticker', label: 'Sticker on the video' }]} />
+          </Row>
+          {c.mode === 'sticker' && (
+            <>
+              <Slider label="Sticker height position" value={c.sticker_y * 100} min={0} max={90} unit="%" onChange={(v) => update((d) => (d.card.sticker_y = v / 100), 'sty')} />
+              <Slider label="Sticker size" value={c.sticker_scale * 100} min={50} max={150} unit="%" onChange={(v) => update((d) => (d.card.sticker_scale = v / 100), 'sts')} />
+              <Row label="Hide after (s, empty = never)">
+                <input type="number" min={0} step={0.5} value={c.sticker_end ?? ''} placeholder="never"
+                  onChange={(e) => update((d) => (d.card.sticker_end = e.target.value === '' ? null : Number(e.target.value)), 'ste')}
+                  className="bg-muted w-20 rounded-md px-2 py-1 text-xs" />
+              </Row>
+            </>
+          )}
+          {['post', 'comment', 'insight', 'notification', 'poll', 'story_reply', 'yt_reaction', 'chat', 'reddit'].includes(c.kind) && (
             <Row label="Theme"><Seg value={c.theme} small onChange={(v) => update((d) => (d.card.theme = v))} options={[{ value: 'dark', label: 'Dark' }, { value: 'light', label: 'Light' }]} /></Row>
           )}
           {nameL !== '—' && <TextField label={nameL} value={c.name} onChange={(v) => update((d) => (d.card.name = v), 'cn')} />}
           {['post', 'comment', 'terminal'].includes(c.kind) && <TextField label={c.kind === 'terminal' ? 'Window title' : 'Handle'} value={c.handle} onChange={(v) => update((d) => (d.card.handle = v), 'ch')} />}
-          <TextField label={textL} multiline value={c.text} onChange={(v) => update((d) => (d.card.text = v), 'ct')} />
+          {textL !== '—' && <TextField label={textL} multiline value={c.text} onChange={(v) => update((d) => (d.card.text = v), 'ct')} />}
+          {textL !== '—' && <EmojiPicker label="Add emoji" onPick={(e) => update((d) => (d.card.text = `${d.card.text} ${e}`))} />}
+          {['poll', 'chat', 'yt_reaction'].includes(c.kind) && (
+            <TextField multiline label={c.kind === 'poll' ? 'Answers (one per line: text|percent)' : c.kind === 'chat' ? 'Messages (one per line: me: … / them: …)' : 'Top comment'}
+              value={c.options.join('\n')} onChange={(v) => update((d) => (d.card.options = v.split('\n')), 'copt')} />
+          )}
           {secL !== '—' && <TextField label={secL} value={c.secondary} onChange={(v) => update((d) => (d.card.secondary = v), 'cse')} />}
-          {['post', 'comment'].includes(c.kind) && (
+          {['post', 'comment', 'story_reply', 'yt_reaction', 'reddit'].includes(c.kind) && (
             <>
               <Switch label="Verified tick" checked={c.verified} onChange={(v) => update((d) => (d.card.verified = v))} />
               <FileField label="Profile picture" value={c.avatar} accept="image/*" onUpload={uploader((d, n) => (d.card.avatar = n))} onClear={() => update((d) => (d.card.avatar = ''))} />
@@ -395,11 +475,12 @@ function TemplatePanel({ p, update, uploader, onTemplates }: PanelProps & { onTe
 
 // ----------------------------------------------------------------- Brand (watermark)
 
-function BrandPanel({ p, update, uploader }: PanelProps) {
+function BrandPanel({ p, update, uploader, replace }: PanelProps & { replace: (p: Project) => void }) {
   const w = p.watermark
   const snap: [string, number, number][] = [['Top left', 6, 5], ['Top right', 62, 5], ['Bottom left', 6, 90], ['Bottom right', 62, 90]]
   return (
     <>
+      <KitsSection p={p} replace={replace} />
       <Section title="Watermark" hint="Your handle with a platform badge, or your own logo. Drag it in the preview while this tab is open."
         toggle={<Switch checked={w.on} onChange={(v) => update((d) => (d.watermark.on = v))} />}>
         {w.on && (
@@ -434,7 +515,7 @@ function BrandPanel({ p, update, uploader }: PanelProps) {
 
 // ----------------------------------------------------------------- Audio (music + outro)
 
-function AudioPanel({ p, update, uploader }: PanelProps) {
+function AudioPanel({ p, update, uploader, playhead }: PanelProps & { playhead: () => number }) {
   const m = p.music
   const o = p.outro
   return (
@@ -444,7 +525,8 @@ function AudioPanel({ p, update, uploader }: PanelProps) {
         {m.file && (
           <>
             <audio controls src={studio.mediaUrl(p.id, m.file)} className="h-8 w-full" />
-            <Slider label="Volume" value={m.volume * 100} min={0} max={150} unit="%" onChange={(v) => update((d) => (d.music.volume = v / 100), 'mv')} />
+            <Switch label="Auto level (sets its own volume)" checked={m.auto_level} onChange={(v) => update((d) => { d.music.auto_level = v; d.music.volume = v ? 1 : 0.18 })} />
+            <Slider label={m.auto_level ? 'Fine-tune' : 'Volume'} value={m.volume * 100} min={0} max={150} unit="%" onChange={(v) => update((d) => (d.music.volume = v / 100), 'mv')} />
             <Slider label="Start the song at" value={m.offset} min={0} max={300} step={0.5} unit="s" onChange={(v) => update((d) => (d.music.offset = v), 'mo')} />
             <Switch label="Lower the music while people talk" checked={m.duck} onChange={(v) => update((d) => (d.music.duck = v))} />
             <Switch label="Rise into the outro" checked={m.rise_into_outro} onChange={(v) => update((d) => (d.music.rise_into_outro = v))} />
@@ -457,6 +539,7 @@ function AudioPanel({ p, update, uploader }: PanelProps) {
           </>
         )}
       </Section>
+      <SfxSection p={p} update={update} uploader={uploader} playhead={playhead} />
       <Section title="Outro" hint="An end card after the clip." toggle={<Switch checked={o.on} onChange={(v) => update((d) => (d.outro.on = v))} />}>
         {o.on && (
           <>
@@ -494,3 +577,178 @@ function OutroPreview({ p }: { p: Project }): ReactNode {
     </div>
   )
 }
+
+// ----------------------------------------------------------------- slots (camera crop or B-roll) + PiP
+
+/** Per tile: a crop of this video, or B-roll (another video / a picture) filling it. */
+function SlotsSection({ p, update, uploader }: PanelProps) {
+  const f = p.framing
+  const n = f.layout === 'centered' ? 1 : boxesFor(f.layout)
+  const names = f.layout === 'pip' ? ['Main', 'Window'] : f.layout === 'centered' ? ['Picture'] : ['Slot 1', 'Slot 2', 'Slot 3', 'Slot 4']
+  return (
+    <Section title="Slots & B-roll" hint="Each slot shows a crop of this video, or B-roll: another video or a picture.">
+      {Array.from({ length: n }, (_, i) => {
+        const slot = f.slots[i] ?? { kind: 'camera', media: '' }
+        return (
+          <div key={i} className="grid gap-1.5 rounded-lg border p-2">
+            <Row label={names[i]}>
+              <Seg value={slot.kind} small onChange={(v) => update((d) => { d.framing.slots[i] = { ...(d.framing.slots[i] ?? { media: '' }), kind: v } })}
+                options={[{ value: 'camera', label: 'This video' }, { value: 'media', label: 'B-roll' }]} />
+            </Row>
+            {slot.kind === 'media' && (
+              <FileField label="B-roll file" value={slot.media} accept="video/*,image/*"
+                onUpload={uploader((d, name) => { d.framing.slots[i] = { kind: 'media', media: name } })}
+                onClear={() => update((d) => { d.framing.slots[i] = { kind: 'camera', media: '' } })} />
+            )}
+          </div>
+        )
+      })}
+    </Section>
+  )
+}
+
+function PipSettings({ p, update }: Pick<PanelProps, 'p' | 'update'>) {
+  const pp = p.framing.pip
+  return (
+    <div className="grid gap-3 rounded-lg border p-2.5">
+      <Row label="Window shape">
+        <Seg value={pp.shape} small onChange={(v) => update((d) => (d.framing.pip.shape = v))}
+          options={[{ value: 'circle', label: 'Circle' }, { value: 'rounded', label: 'Rounded' }, { value: 'square', label: 'Square' }]} />
+      </Row>
+      <Slider label="Window size" value={pp.size * 100} min={10} max={80} unit="%" onChange={(v) => update((d) => (d.framing.pip.size = v / 100), 'pips')} />
+      {pp.shape !== 'circle' && <Slider label="Window shape (wide ↔ tall)" value={pp.aspect} min={0.4} max={2.5} step={0.05} onChange={(v) => update((d) => (d.framing.pip.aspect = v), 'pipa')} />}
+      <Slider label="Ring width" value={pp.border} min={0} max={30} unit="px" onChange={(v) => update((d) => (d.framing.pip.border = v), 'pipb')} />
+      <ColorField label="Ring colour" value={pp.border_color} onChange={(v) => update((d) => (d.framing.pip.border_color = v), 'pipc')} />
+      <p className="text-muted-foreground text-xs">Drag the window in the preview to move it.</p>
+    </div>
+  )
+}
+
+// ----------------------------------------------------------------- texts (the text track)
+
+function TextsPanel({ p, update, fonts, playhead }: Pick<PanelProps, 'p' | 'update'> & { fonts: { value: string; label: string }[]; playhead: () => number }) {
+  const [open, setOpen] = useState<string | null>(p.texts[0]?.id ?? null)
+  const add = () => {
+    const id = newId()
+    const t = Math.max(0, Math.round(playhead() * 10) / 10)
+    update((d) => {
+      const block: TextBlock = {
+        ...structuredClone(d.headline), id, text: 'New text', y_pct: 50, start: t, end: t + 3,
+        banner: { ...d.headline.banner, style: 'none' }, stroke: { on: true, color: '#000000', width: 5 },
+      }
+      d.texts.push(block)
+    })
+    setOpen(id)
+  }
+  return (
+    <>
+      <Section title="Text track" hint="Many texts on one video, each with its own start and end. New texts start at the playhead.">
+        <button onClick={add} className="bg-primary text-primary-foreground flex items-center justify-center gap-1.5 rounded-full px-3 py-2 text-xs font-medium"><Plus className="size-3.5" /> Add text at {tc(playhead())}</button>
+        {p.texts.length === 0 && <p className="text-muted-foreground text-xs">No texts yet.</p>}
+        {p.texts.map((b, i) => (
+          <div key={b.id} className={cn('rounded-lg border', open === b.id && 'border-primary')}>
+            <div className="flex items-center gap-2 px-2.5 py-2">
+              <button className="min-w-0 flex-1 truncate text-left text-xs font-medium" onClick={() => setOpen(open === b.id ? null : b.id)}>
+                {b.text.replace(/\[[^\]]*\]/g, '') || '(empty)'} <span className="text-muted-foreground font-normal">· {tc(b.start)}–{b.end === null ? 'end' : tc(b.end)}</span>
+              </button>
+              <button title="Delete" className="text-muted-foreground hover:text-destructive" onClick={() => update((d) => { d.texts.splice(i, 1) })}><Trash2 className="size-3.5" /></button>
+            </div>
+            {open === b.id && <TextBlockEditor b={b} i={i} update={update} fonts={fonts} />}
+          </div>
+        ))}
+      </Section>
+    </>
+  )
+}
+
+function TextBlockEditor({ b, i, update, fonts }: { b: TextBlock; i: number; update: PanelProps['update']; fonts: { value: string; label: string }[] }) {
+  const set = (fn: (t: TextBlock) => void, key: string) => update((d) => fn(d.texts[i]), `tx${b.id}${key}`)
+  return (
+    <div className="grid gap-3 border-t px-2.5 py-3">
+      <TextField multiline value={b.text} onChange={(v) => set((t) => (t.text = v), 'text')} />
+      <EmojiPicker label="Add emoji" onPick={(e) => set((t) => (t.text = `${t.text} ${e}`), 'emo')} />
+      <div className="grid grid-cols-2 gap-2">
+        <Row label="From (s)" stack><input type="number" min={0} step={0.1} value={b.start} onChange={(e) => set((t) => (t.start = Math.max(0, Number(e.target.value))), 'st')} className="bg-muted rounded-md px-2 py-1 text-sm" /></Row>
+        <Row label="Until (s)" stack><input type="number" min={0} step={0.1} value={b.end ?? ''} placeholder="end" onChange={(e) => set((t) => (t.end = e.target.value === '' ? null : Number(e.target.value)), 'en')} className="bg-muted rounded-md px-2 py-1 text-sm" /></Row>
+      </div>
+      <Choice label="Font" value={b.font} options={fonts} onChange={(v) => set((t) => (t.font = v), 'f')} />
+      <Slider label="Size" value={b.size} min={12} max={200} unit="px" onChange={(v) => set((t) => (t.size = v), 'sz')} />
+      <ColorField label="Color" value={b.color} onChange={(v) => set((t) => (t.color = v), 'c')} />
+      <Slider label="Vertical position" value={b.y_pct} min={0} max={100} unit="%" onChange={(v) => set((t) => (t.y_pct = v), 'y')} />
+      <Row label="Box"><Seg value={b.banner.style} small onChange={(v) => set((t) => (t.banner.style = v), 'bs')}
+        options={[{ value: 'none', label: 'None' }, { value: 'fitted', label: 'Fitted' }, { value: 'per_line', label: 'Per line' }, { value: 'full', label: 'Full' }]} /></Row>
+      {b.banner.style !== 'none' && <ColorField label="Box colour" value={b.banner.color} onChange={(v) => set((t) => (t.banner.color = v), 'bc')} />}
+      <Switch label="Outline" checked={b.stroke.on} onChange={(v) => set((t) => (t.stroke.on = v), 'so')} />
+      <Choice label="Casing" value={b.casing} options={CASINGS} onChange={(v) => set((t) => (t.casing = v), 'ca')} />
+    </div>
+  )
+}
+
+// ----------------------------------------------------------------- brand kits
+
+function KitsSection({ p, replace }: { p: Project; replace: (p: Project) => void }) {
+  const [kits, setKits] = useState<Kit[]>([])
+  const [name, setName] = useState('')
+  const refresh = () => void studio.kits().then(setKits)
+  useEffect(refresh, [])
+  return (
+    <Section title="Brand kits" hint="Each client's name, picture, colours, watermark and outro — applied in one click.">
+      {kits.length === 0 && <p className="text-muted-foreground text-xs">No brand kits yet — set the watermark / outro / card name below, then save them as a kit.</p>}
+      {kits.map((k) => (
+        <div key={k.key} className="flex items-center gap-2 rounded-lg border px-2.5 py-2">
+          <span className="size-4 rounded-full" style={{ background: k.accent }} />
+          <span className="min-w-0 flex-1 truncate text-xs font-medium">{k.name} <span className="text-muted-foreground font-normal">{k.handle}</span></span>
+          <button className="text-primary text-xs font-medium" onClick={async () => { replace(await studio.applyKit(k.key, p)); toast.success(`Applied "${k.name}"`) }}>Apply</button>
+          <button className="text-muted-foreground hover:text-destructive" title="Delete kit" onClick={async () => { await studio.deleteKit(k.key); refresh() }}><Trash2 className="size-3.5" /></button>
+        </div>
+      ))}
+      <div className="flex gap-2">
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Kit name (e.g. Client X)" className="bg-muted min-w-0 flex-1 rounded-md px-2.5 py-1.5 text-xs outline-none focus:ring-1" />
+        <button disabled={!name.trim()} className="bg-foreground text-background rounded-md px-3 text-xs font-medium disabled:opacity-40"
+          onClick={async () => { await studio.saveKit(name, p); setName(''); refresh(); toast.success('Brand kit saved') }}>Save</button>
+      </div>
+    </Section>
+  )
+}
+
+// ----------------------------------------------------------------- sound-effects track
+
+function SfxSection({ p, update, uploader, playhead }: PanelProps & { playhead: () => number }) {
+  const [names, setNames] = useState<string[]>([])
+  const [pick, setPick] = useState('pop')
+  useEffect(() => { void studio.sfxNames().then(setNames) }, [])
+  const listen = (sound: string) => {
+    const url = names.includes(sound) ? studio.sfxUrl(sound) : studio.mediaUrl(p.id, sound)
+    void new Audio(url).play()
+  }
+  return (
+    <Section title="Sound effects" hint="Whooshes, pops, bells, hits — or your own sounds — at the moment you choose. New sounds go at the playhead.">
+      <div className="flex gap-2">
+        <select value={pick} onChange={(e) => setPick(e.target.value)} className="bg-muted min-w-0 flex-1 rounded-md px-2 py-1.5 text-xs">
+          {names.map((n) => <option key={n} value={n}>{n[0].toUpperCase() + n.slice(1)}</option>)}
+        </select>
+        <button title="Listen" className="bg-muted rounded-md px-2" onClick={() => listen(pick)}><Play className="size-3.5" /></button>
+        <button className="bg-primary text-primary-foreground flex items-center gap-1 rounded-md px-2.5 text-xs font-medium"
+          onClick={() => update((d) => { d.sfx.push({ id: newId(), t: Math.round(playhead() * 100) / 100, sound: pick, volume: 0.7 }) })}>
+          <Plus className="size-3.5" /> at {tc(playhead())}
+        </button>
+      </div>
+      <FileField label="Or add your own sound at the playhead" value="" accept="audio/*"
+        onUpload={uploader((d, name) => { d.sfx.push({ id: newId(), t: Math.round(playhead() * 100) / 100, sound: name, volume: 0.7 }) })} onClear={() => {}} />
+      {p.sfx.map((ev, i) => (
+        <div key={ev.id} className="grid gap-1.5 rounded-lg border px-2.5 py-2">
+          <div className="flex items-center gap-2 text-xs">
+            <button title="Listen" onClick={() => listen(ev.sound)}><Play className="size-3.5" /></button>
+            <span className="min-w-0 flex-1 truncate font-medium">{ev.sound}</span>
+            <input type="number" step={0.05} min={0} value={ev.t} onChange={(e) => update((d) => (d.sfx[i].t = Math.max(0, Number(e.target.value))), `sfxt${ev.id}`)}
+              className="bg-muted w-16 rounded-md px-1.5 py-0.5 text-right tabular-nums" title="Seconds into the clip" />
+            <span className="text-muted-foreground">s</span>
+            <button className="text-muted-foreground hover:text-destructive" title="Remove" onClick={() => update((d) => { d.sfx.splice(i, 1) })}><Trash2 className="size-3.5" /></button>
+          </div>
+          <Slider label="Volume" value={ev.volume * 100} min={0} max={200} unit="%" onChange={(v) => update((d) => (d.sfx[i].volume = v / 100), `sfxv${ev.id}`)} />
+        </div>
+      ))}
+    </Section>
+  )
+}
+

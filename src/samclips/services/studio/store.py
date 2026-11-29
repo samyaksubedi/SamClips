@@ -18,11 +18,12 @@ from pathlib import Path
 
 from samclips import paths
 from samclips.core import ffmpeg
-from samclips.services.studio.schemas import CropBox, Project, SourceVideo, Style, Trim
+from samclips.services.studio.schemas import CropBox, Project, SourceVideo, Style, Trim, output_length
 
 # Style groups that "Import settings from last project" can copy
 IMPORT_GROUPS = {
     "everything": [
+        "texts",
         "framing",
         "backdrop",
         "frame",
@@ -101,7 +102,7 @@ def list_projects() -> list[dict]:
                 "updated_at": p.updated_at,
                 "source_name": p.source.name,
                 "source_missing": bool(p.source.path) and not Path(p.source.path).is_file(),
-                "duration": round(((p.trim.end or p.source.duration) - p.trim.start) / (p.speed or 1), 2),
+                "duration": round(output_length(p), 2),
                 "aspect": p.framing.aspect,
                 "layout": p.framing.layout,
                 "exports": len(exports),
@@ -133,6 +134,7 @@ def default_crops(src: SourceVideo) -> list[CropBox]:
         CropBox(x=max(0.0, 0.5 - portrait_w / 2), y=0.0, w=portrait_w),
         CropBox(x=0.0, y=0.0, w=0.5),
         CropBox(x=0.5, y=0.0, w=0.5),
+        CropBox(x=0.25, y=0.25, w=0.5),  # 4th box: quad layout
     ]
 
 

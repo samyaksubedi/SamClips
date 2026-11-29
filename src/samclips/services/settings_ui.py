@@ -56,6 +56,11 @@ class Group:
 
 
 _HOURS = tuple(range(-1, 24))
+# The 66 Studio caption styles, for the auto-clip caption style choice
+from samclips.services.studio.caption_styles import all_styles as _all_styles  # noqa: E402
+
+_CAPTION_STYLES = tuple(_all_styles())
+_CAPTION_LABELS = tuple(v["name"] for v in _all_styles().values())
 GROUPS: tuple[Group, ...] = (
     Group("posting", "Posting", "📤", "How approved clips go out", (
         Item("posting_dry_run", "Dry run", "Fill everything in, stop before Share/Publish and send a screenshot. "
@@ -144,6 +149,11 @@ GROUPS: tuple[Group, ...] = (
         Item("caption_speakers", "Who gets captions", "Streamer only leaves out game characters / other people "
              "(needs the Hugging Face token below + `uv sync --extra speakers`).", "choice",
              options=("all", "streamer_only"), labels=("Everyone", "Streamer only")),
+        Item("auto_caption_style", "Auto-clip caption style", "Use one of Studio's 66 caption styles on every "
+             "automatic clip (Classic = the clipper's own captions).", "choice",
+             options=("classic", *_CAPTION_STYLES), labels=("Classic", *_CAPTION_LABELS)),
+        Item("auto_studio_preset", "Auto-clip Studio preset", "Name of a saved Studio preset: its hook look, "
+             "watermark and emoji go on every automatic clip (empty = off).", "text"),
     )),
     Group("downloads", "Downloads", "⬇️", "Video quality and disk use", (
         Item("download_max_height", "Max quality", "Higher keeps small facecams sharp.", "choice",

@@ -4,11 +4,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { boxesFor, type Plan, type Project } from '@/lib/studio'
 
-const COLORS = ['#FF7A1A', '#2F80ED', '#27AE60']
+const COLORS = ['#FF7A1A', '#2F80ED', '#27AE60', '#C026D3']
 const LABELS: Record<string, string[]> = {
   solo: ['Crop'],
-  split: ['Top', 'Bottom'],
-  trio: ['Top', 'Middle', 'Bottom'],
+  split: ['Cam 1', 'Cam 2'],
+  trio: ['Cam 1', 'Cam 2', 'Cam 3'],
+  quad: ['Top left', 'Top right', 'Bottom left', 'Bottom right'],
+  pip: ['Main', 'Window'],
 }
 
 type Props = {
@@ -65,7 +67,8 @@ export function SourceMonitor({ src, project, plan, onVideo, onCrop }: Props) {
         {count > 0 && <div className="pointer-events-none absolute inset-0 bg-black/35" />}
         {Array.from({ length: count }, (_, i) => {
           const t = plan.tiles[i]
-          if (!t) return null
+          // No crop box for a slot filled with B-roll (it isn't cut from this video)
+          if (!t || t.media) return null
           const [sx, sy, sw, sh] = t.crop
           const color = COLORS[i]
           return (
