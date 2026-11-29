@@ -474,6 +474,36 @@ def install_desktop(
         console.print(f"[green]{'Removed' if remove else 'Made'}[/] {link}")
 
 
+@app.command("autostart")
+def autostart(
+    action: str = typer.Argument("status", help="on | off | status"),
+) -> None:
+    """Start SamClips (the desktop app + worker lanes) when you log in to Windows (PLAN A1)."""
+    import os
+    import sys
+    from pathlib import Path
+
+    startup = Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+    link = startup / "SamClips.cmd"
+    if action == "status":
+        console.print(f"Autostart is {'[green]ON[/]' if link.exists() else 'off'} ({link})")
+        return
+    if action == "off":
+        link.unlink(missing_ok=True)
+        console.print("Autostart [yellow]off[/] — SamClips no longer starts with Windows.")
+        return
+    if action != "on":
+        raise typer.BadParameter("use on, off or status")
+    # pythonw = no console window; the app starts the worker lanes itself (crashed lanes are restarted)
+    exe = Path(sys.executable)
+    windowless = exe.with_name("pythonw.exe") if exe.with_name("pythonw.exe").exists() else exe
+    startup.mkdir(parents=True, exist_ok=True)
+    link.write_text(
+        f'@echo off\r\ncd /d "{Path.cwd()}"\r\nstart "" "{windowless}" -m samclips desktop\r\n', encoding="utf-8"
+    )
+    console.print(f"Autostart [green]on[/] — SamClips opens in the tray when you log in ({link}).")
+
+
 @app.command("reset")
 def reset_all(
     yes: bool = typer.Option(False, "--yes", help="Really delete (without it: only show what would go)"),

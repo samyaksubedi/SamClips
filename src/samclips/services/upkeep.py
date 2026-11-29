@@ -25,6 +25,8 @@ from samclips.config import get_settings
 from samclips.core.db import session_scope
 from samclips.core.models import Clip, Moment, Post, Source
 
+# (also A7, below: nightly database backup, weekly yt-dlp update, weekly Telegram report)
+
 log = logging.getLogger(__name__)
 
 VIDEO_EXT = {".mp4", ".mkv", ".webm", ".mov", ".m4v", ".m4a", ".mp3", ".wav", ".opus", ".aac", ".part"}
@@ -121,9 +123,122 @@ def clean_studio_proxies(keep_days: float | None = None) -> int:
     return freed
 
 
+# ---------------------------------------------------------------- A7: backups, yt-dlp, weekly report
+
+BACKUPS_KEPT = 7
+STATE = "upkeep_state.json"  # when each weekly / nightly step last ran
+
+
+def _state() -> dict:
+    """When the nightly / weekly steps last ran."""
+    import json
+
+    try:
+        return json.loads((paths.data_dir() / STATE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _mark(key: str, now: float) -> None:
+    """Remember that a step ran now."""
+    import json
+
+    data = _state()
+    data[key] = now
+    (paths.data_dir() / STATE).write_text(json.dumps(data), encoding="utf-8")
+
+
+def _due(key: str, every_sec: float, now: float) -> bool:
+    """Has `every_sec` passed since the step last ran?"""
+    return now - float(_state().get(key, 0)) >= every_sec
+
+
+def backup_db(now: float | None = None) -> Path | None:
+    """Nightly copy of the database (SQLite's own online backup — safe while the app runs), 7 kept."""
+    import sqlite3
+
+    now = now or time.time()
+    if not _due("backup", 20 * 3600, now):
+        return None
+    folder = paths.db_path().parent / "backups"
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f"samclips-nightly-{datetime.fromtimestamp(now):%Y%m%d}.db"
+    src = sqlite3.connect(paths.db_path())
+    dst = sqlite3.connect(target)
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+    nightly = sorted(folder.glob("samclips-nightly-*.db"))
+    for old in nightly[:-BACKUPS_KEPT]:
+        old.unlink(missing_ok=True)
+    _mark("backup", now)
+    log.info("Upkeep: database backed up → %s", target.name)
+    return target
+
+
+def update_ytdlp(now: float | None = None) -> bool:
+    """Once a week: newest yt-dlp (it breaks whenever YouTube changes). True when an update ran."""
+    import subprocess
+    import sys
+
+    now = now or time.time()
+    if not get_settings().auto_update_ytdlp or not _due("ytdlp", 7 * 86400, now):
+        return False
+    _mark("ytdlp", now)  # once a week even when it fails (no retry storm)
+    # The project uses uv; fall back to pip inside the same environment
+    for cmd in (["uv", "pip", "install", "--python", sys.executable, "-U", "yt-dlp"],
+                [sys.executable, "-m", "pip", "install", "-U", "yt-dlp"]):  # fmt: skip
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if out.returncode == 0:
+            log.info("Upkeep: yt-dlp updated (%s)", (out.stdout or out.stderr).strip().splitlines()[-1:])
+            return True
+    log.warning("Upkeep: yt-dlp update failed (uv / pip not available)")
+    return False
+
+
+def weekly_report(now: float | None = None) -> str | None:
+    """Monday-ish Telegram report: views + posts of the week, best clip, best campaign, earnings."""
+    from samclips.services.notify import messages
+    from samclips.services.notify.telegram import notify
+    from samclips.services.tracker import earnings
+    from samclips.services.tracker.service import views_gained
+
+    now = now or time.time()
+    if not get_settings().weekly_report or not _due("weekly", 7 * 86400 - 3600, now):
+        return None
+    since = datetime.fromtimestamp(now, UTC) - timedelta(days=7)
+    with session_scope() as s:
+        since_naive = since.replace(tzinfo=None)  # stored naive (UTC)
+        week = s.scalars(select(Post).where(Post.status == "posted", Post.posted_at >= since_naive)).all()
+        best = max(week, key=lambda p: p.views or 0, default=None)
+        best_hook = ""
+        if best is not None:
+            m = s.get(Moment, s.get(Clip, best.clip_id).moment_id)
+            best_hook = (m.hook or m.title or "")[:60]
+    money = earnings.summary()
+    top = max(money.campaigns, key=lambda c: c.estimated_usd, default=None)
+    top_line = f"Best campaign: {top.title} · ~${top.estimated_usd:,.2f}" if top and top.estimated_usd else None
+    text = messages.build(
+        "🗓", "Your week",
+        facts=[("👀", f"{views_gained(since):,} views gained"),
+               ("📤", f"{len(week)} posts went live"),
+               ("🏆", f"Best clip: “{best_hook}” · {(best.views or 0):,} views" if best else None),
+               ("🎯", top_line),
+               ("💰", f"Estimated so far: ${money.estimated_usd:,.2f} · paid ${money.paid_usd:,.2f}")],
+    )  # fmt: skip
+    notify(text)
+    _mark("weekly", now)
+    return text
+
+
 def run_hourly() -> None:
-    """The worker's hourly disk upkeep (each part on its own: one failing never stops the other)."""
-    for step in (free_finished_sources, clean_studio_proxies):
+    """The worker's hourly upkeep (each part on its own: one failing never stops the others)."""
+    for step in (free_finished_sources, clean_studio_proxies, backup_db, update_ytdlp, weekly_report):
         try:
             step()
         except Exception:

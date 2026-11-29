@@ -364,6 +364,15 @@ def handle_press(cq: dict) -> None:
         toast = "🔔 Alerts on" if on else "🔕 Alerts off (/alerts to turn back on)"
         _call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": toast})
         return
+    # New upload alert (A2): [🎬 Clip it] / [Skip] ("ul:<key>" / "ux:<key>")
+    if parts[0] in ("ul", "ux") and len(parts) >= 2:
+        from samclips.services import automation
+
+        toast = automation.press(parts[0], parts[1])
+        _call("editMessageReplyMarkup", {"chat_id": msg["chat"]["id"], "message_id": msg["message_id"],
+                                         "reply_markup": {"inline_keyboard": []}})  # fmt: skip
+        _call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": toast})
+        return
     # Joined-campaign live alert: [🔴 Record] / [Skip] ("lw:twitch:kaicenat" / "lx:…")
     if parts[0] in ("lw", "lx"):
         from samclips.services.live import campaign_watch

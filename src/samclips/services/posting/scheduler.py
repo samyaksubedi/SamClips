@@ -208,6 +208,13 @@ def _guard(s, clip: Clip, moment: Moment, platform: str, campaign_id: int | None
     """Raise Blocked if this post would duplicate something (see PLAN 4.4)."""
     if clip.status != "approved":
         raise Blocked("clip isn't approved")
+    # Budget guard (A4): a campaign that's spent / ended / locked can't pay for more posts
+    if campaign_id:
+        from samclips.services.automation import exhausted
+
+        why = exhausted(s.get(Campaign, int(campaign_id)))
+        if why:
+            raise Blocked(f"campaign can't take more clips: {why}")
     # 1. This clip already on this platform (any of our accounts)
     if s.scalar(select(Post.id).where(Post.clip_id == clip.id, Post.platform == platform,
                                       Post.status.in_(ACTIVE_STATUSES))):  # fmt: skip

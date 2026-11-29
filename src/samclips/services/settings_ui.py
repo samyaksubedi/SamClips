@@ -72,6 +72,12 @@ GROUPS: tuple[Group, ...] = (
         Item("youtube_upload_via", "YouTube uploads via", "Browser = YouTube Studio like a person (dry run shows a "
              "screenshot). API = official upload (needs `samclips youtube connect`).", "choice",
              options=("browser", "api"), labels=("Browser (YouTube Studio)", "Official API")),
+        Item("upload_alerts_min", "New upload alerts", "Check watched creators' channels for new long videos "
+             "(Telegram 📺 with Clip it).", "choice", options=(0.0, 30.0, 45.0, 60.0, 120.0),
+             labels=("Off", "30 min", "45 min", "1 hour", "2 hours")),
+        Item("weekly_report", "Weekly report", "Views, posts, best clip, best campaign and earnings once a week "
+             "on Telegram.", "bool"),
+        Item("auto_update_ytdlp", "Update yt-dlp weekly", "Keeps downloads working when YouTube changes.", "bool"),
         Item("heal_per_day", "Self-repairs per day", "How many times a day Claude may repair a script after a "
              "site changed its buttons.", "int", presets=(0, 3, 6, 10), min=0, max=30),
     )),

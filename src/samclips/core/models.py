@@ -107,6 +107,8 @@ class Clip(Base):
     # The Studio look it got from the look rotation ("preset:Bold" / "style:mrbeast"; None = the
     # clipper's own) — the Creator Playbook learns which looks do well per creator (PLAN E/F)
     look: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # A6 repost winners: when this clip was spread to its other platforms (tried once)
+    reposted_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
     # --- Review status: rendering → pending_review → approved | rejected  (or failed)
     status: Mapped[str] = mapped_column(String(30), default="rendering")
@@ -270,6 +272,8 @@ class Campaign(Base):
     image_url: Mapped[str | None] = mapped_column(Text, nullable=True)  # the card's picture on the site
     # Channels this campaign's clips go to (Channel.slug list; empty = by niche, the one with most room)
     channel_slugs: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # Budget guard (services/automation.py, A4): when it was stopped (budget used / ended / locked)
+    budget_stop_at: Mapped[datetime | None] = mapped_column(nullable=True)
     first_seen: Mapped[datetime] = mapped_column(default=utcnow)
     last_seen: Mapped[datetime] = mapped_column(default=utcnow)
 

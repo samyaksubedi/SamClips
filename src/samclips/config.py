@@ -178,6 +178,11 @@ class Settings(BaseSettings):
     # --- Worker: "lanes" = clipping / posting / background as 3 processes (a long render never delays
     # a post or its campaign submit), restarted when one crashes; "single" = the old one-process worker
     worker_mode: Literal["lanes", "single"] = "lanes"
+    # A2: check watched creators' channels for new long uploads every N minutes (Telegram 📺); 0 = off
+    upload_alerts_min: float = 45
+    # A7: update yt-dlp once a week (it breaks when YouTube changes); the weekly Telegram report
+    auto_update_ytdlp: bool = True
+    weekly_report: bool = True
 
     # --- Local web UI / API ---
     api_host: str = "127.0.0.1"

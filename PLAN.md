@@ -1204,7 +1204,11 @@ Rules: never touches login / captcha / 2FA / payment pages; max 1 self-fix per s
 every change logged + Telegram "🔧 Fixed the Instagram Share button (new selector)"; selectors move
 to versioned JSON files (`assets/selectors/*.json`) so fixes are data, not code edits.
 
-### More automation (approved by the user 2026-11-21 · ⬜ to build)
+### More automation (approved by the user 2026-11-21 · ✅ A1 A2 A4 A5 A6 A7 built 2026-11-29; A3 waits for submissions, A8 for an X account, A9 to discuss)
+
+Built: A1 `samclips autostart on|off` (Startup folder; lanes restart themselves), A2 `automation.check_uploads`,
+A4 `automation.guard_budgets` (+ scheduler refuses spent campaigns), A6 `automation.repost_winners`,
+A7 `upkeep.backup_db` / `update_ytdlp` / `weekly_report`.
 Order: **A1 → A3 (with Content Rewards auto-submit, once a campaign is joined) → A2 → A4 → A5–A7**.
 
 | # | What | How (short) | Notes |

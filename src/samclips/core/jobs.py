@@ -341,11 +341,18 @@ def _every_minute(paused: bool) -> None:
         tracker.schedule_if_due()
     except Exception:
         log.exception("Could not schedule post tracking")
+    # A2: watched creators' new long uploads → Telegram (throttled to upload_alerts_min inside)
+    try:
+        from samclips.services import automation
+
+        automation.check_uploads()
+    except Exception:
+        log.exception("Upload alerts failed")
 
 
 def _every_hour() -> None:
     """The hourly upkeep (one process only). Each step on its own: one failing never stops the rest."""
-    from samclips.services import pipeline, playbook, upkeep
+    from samclips.services import automation, pipeline, playbook, upkeep
     from samclips.services.posting import budget, limits
 
     steps = (
@@ -354,6 +361,8 @@ def _every_hour() -> None:
         ("Clip expiry", budget.expire_stale),  # Review clips nobody approved in 48 h / campaign ended
         ("Disk upkeep", upkeep.run_hourly),  # finished videos' files, old Studio preview copies
         ("Playbook rebuild", playbook.rebuild_due),  # Creator Playbooks older than a week
+        ("Budget guard", automation.guard_budgets),  # A4: spent / ended campaigns get no more posts
+        ("Repost winners", automation.repost_winners),  # A6: big hits go to their other platforms
     )
     for name, step in steps:
         try:
