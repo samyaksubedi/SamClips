@@ -639,7 +639,12 @@ Sites: Clipster 151 (mostly music: 103), Content Rewards 146 (mostly clipping: 8
 (hidden by our rules); the non-gambling ones (e.g. "GTA Clipper Logo", "Clipup Logo", "LuxDrop
 Logo") pay less per view but accept ANY streamer's clips of the topic.
 
-**Plan L — logo campaigns (user likes them):**
+**Plan L — logo campaigns (user likes them):** ✅ built 2026-11-29 — brief reads `logo` {url, corner,
+size_pct} + `max_views_per_video` + `countries`; `scout/logo.py` fetches the file (Drive links too);
+`render/logo.py` burns it in and checks a frame (template match) — no logo = the clip fails, never
+posts bare; applied to renders, re-renders, compilations and Studio posts; "For campaign" picker in
+Make clips (any footage); earnings stop at the per-video cap. Not yet: geo share of views (the
+platforms' country split isn't read).
 - Campaign Scout reads the logo file + required corner / size from the brief (Drive links) and
   stores it as the campaign's "logo overlay".
 - Clips made for a logo campaign get that logo burned in (Studio watermark-image code), in the

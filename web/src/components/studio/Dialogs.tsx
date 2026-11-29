@@ -207,7 +207,8 @@ function PostPanel({ project, files }: { project: Project; files: string[] }) {
         options={[{ value: '', label: '— none / new —' }, ...(opts?.creators ?? []).map((c) => ({ value: c.slug, label: c.name }))]} />
       {!creator && <input className={input} placeholder="New creator name (optional)" value={newCreator} onChange={(e) => setNewCreator(e.target.value)} />}
       <Choice label="Campaign" value={campaign} onChange={setCampaign}
-        options={[{ value: '', label: '— no campaign —' }, ...(opts?.campaigns ?? []).map((c) => ({ value: String(c.id), label: c.title }))]} />
+        options={[{ value: '', label: '— no campaign —' }, ...(opts?.campaigns ?? []).map((c) => ({ value: String(c.id), label: c.logo ? ` · logo` : c.title }))]} />
+      {opts?.campaigns.find((c) => String(c.id) === campaign)?.logo && <p className="text-muted-foreground text-xs">Logo campaign: its logo is added in the required corner and checked before posting.</p>}
       <Choice label="Channel" value={channel} onChange={(v) => { setChannel(v); setPlatforms(opts?.channels.find((c) => String(c.id) === v)?.platforms ?? []) }}
         options={(opts?.channels ?? []).map((c) => ({ value: String(c.id), label: c.name }))} />
       {ch && (

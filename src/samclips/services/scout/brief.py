@@ -65,6 +65,20 @@ BRIEF_SCHEMA = {
         "must_do": {"type": "array", "items": {"type": "string"}, "description": "short rules to follow"},
         "must_not": {"type": "array", "items": {"type": "string"}, "description": "short forbidden things"},
         "posts_per_day_limit": {"type": ["number", "null"]},
+        # Logo campaigns (PLAN L): the brand's logo burned into a fixed corner of every clip
+        "logo": {
+            "type": ["object", "null"],
+            "description": "ONLY when the rules REQUIRE the brand's logo / watermark on the video, else null",
+            "properties": {
+                "url": {"type": ["string", "null"], "description": "link to the logo file, null if not given"},
+                "corner": {"type": ["string", "null"],
+                           "enum": ["top_left", "top_right", "bottom_left", "bottom_right", "center", None]},
+                "size_pct": {"type": ["number", "null"], "description": "logo width as % of the video width"},
+            },
+        },
+        "max_views_per_video": {"type": ["number", "null"], "description": "views counted per clip at most"},
+        "countries": {"type": "array", "items": {"type": "string"},
+                      "description": "only views from these countries count (e.g. US, UK, CA, AU), else empty"},
         "submit_within_min": {"type": ["number", "null"], "description": "submit link within N minutes"},
         "language": {"type": ["string", "null"]},
         "deadline": {"type": ["string", "null"]},
@@ -108,10 +122,11 @@ CAPABILITIES = """SamClips CAN by itself:
 - post caption text with any #hashtags, @mentions, links in caption, and a disclosure like #ad
 - post to YouTube Shorts, Instagram Reels and TikTok; submit the post link to the campaign site
 - spread posts over the day, limit posts per day, keep clips within a length range
+- put the campaign's OWN logo image (a shared logo file) in a fixed corner of every clip, at a given size
 - post on the accounts the user already has: ONE channel "Clipped in Vice" (@clippedinvix on YouTube,
   Instagram, TikTok) — a GTA 6 / streamer clips channel
 SamClips CAN NOT (yet):
-- put a logo, watermark, image, sticker, QR code or channel-name overlay ON the video
+- put a sticker, QR code, moving / animated overlay or channel-name text ON the video (a still logo works)
 - add or use a specific song / sound / audio track, voice-over, or the platform's own sound library
 - post to X/Twitter, Facebook or Snapchat; use a TikTok sound from TikTok's library
 - Instagram "paid partnership" toggle, collab posts, pinned comments, editing the profile bio/link
@@ -133,6 +148,9 @@ Caption fields are applied to every post EXACTLY, so be precise:
 - title_tags: only tags/words the rules require in the TITLE.
 - disclosure_type "label" for a platform toggle (paid partnership, branded / promotional content),
   "text" for something typed in the caption (#ad, #sponsored, "sponsored by X").
+- logo: only when the brand's logo MUST be on the video — its file link (often in the shared files),
+  the corner ("bottom right" → bottom_right) and the size if stated (e.g. "15% of the width").
+- max_views_per_video: a cap on counted views per clip; countries: only views from these count.
 
 resources: EVERY file, link or reference material the campaign shares or mentions — footage links,
 example / reference clips, sounds, logos and overlays, shared folders, Discord / chat invites, forms,

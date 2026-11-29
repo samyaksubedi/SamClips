@@ -699,6 +699,7 @@ def rerender_clip(clip_id: int) -> None:
             facecam=_facecam_for(source_id, video, info, template),
             teaser=teaser,
         )
+        apply_logo(source_id, result.path)  # logo campaigns: the logo again on the fresh render
         # Back to the review queue with the fresh file
         with session_scope() as s:
             c = s.get(Clip, clip_id)
@@ -773,6 +774,26 @@ def _shift(words: list, start: float, end: float, teaser, offset: float):  # noq
     return moved, start - offset, end - offset, ((teaser[0] - offset, teaser[1] - offset) if teaser else None)
 
 
+def apply_logo(source_id: int, video: Path) -> bool:
+    """
+    A video made for a LOGO campaign (PLAN L): burn the campaign's logo into the finished clip, in the
+    corner / size its rules say, then check a frame to prove it's there. Returns True when a logo was
+    added; raises LogoMissing when the campaign needs one but it can't be added (the clip then fails
+    instead of going out without it). Other videos: nothing happens (False).
+    """
+    from samclips.services.render import logo as logo_render
+    from samclips.services.scout import logo as logo_scout
+
+    spec = logo_scout.for_source(load_options(source_id))
+    if spec is None:
+        return False
+    png, corner, size = spec
+    logo_render.burn(video, png, corner, size)
+    if not logo_render.check(video, png, corner, size):
+        raise logo_scout.LogoMissing("the logo isn't visible in the clip after adding it — check the logo file")
+    return True
+
+
 def _look_weights(source_id: int) -> dict[str, float] | None:
     """The creator's look scores from their Creator Playbook (None = no playbook / no look data yet)."""
     try:
@@ -819,6 +840,8 @@ def _render_moment(  # noqa: ANN001 - template/facecam types are imported lazily
             teaser=teaser,
             look_weights=_look_weights(source_id),
         )
+        # Logo campaign → its logo in the required corner, proven by a frame check (else: failed)
+        apply_logo(source_id, result.path)
         # Rendered OK → ready for review (+ which look it got, for the Creator Playbook)
         with session_scope() as s:
             c = s.get(Clip, clip_id)

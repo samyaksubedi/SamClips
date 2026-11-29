@@ -135,7 +135,7 @@ function upload<T>(url: string, file: File, onProgress?: (p: number) => void): P
 /** What the Post panel offers (PLAN scaling I) */
 export type PostOptions = {
   creators: { slug: string; name: string }[]
-  campaigns: { id: number; title: string; creator_slug: string | null; platforms: string[] }[]
+  campaigns: { id: number; title: string; creator_slug: string | null; platforms: string[]; logo: boolean }[]
   channels: { id: number; name: string; niche: string | null; platforms: string[] }[]
 }
 export type PostBody = {

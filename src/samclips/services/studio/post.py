@@ -40,11 +40,13 @@ SUGGEST_SCHEMA = {
 def options() -> dict:
     """Creators, joined campaigns (still running) and enabled channels with their platforms."""
     from samclips.core.models import Account
+    from samclips.services.scout import logo as logo_scout
 
     with session_scope() as s:
         people = [{"slug": c.slug, "name": c.name} for c in s.scalars(select(Creator).order_by(Creator.name)).all()]
         camps = [
-            {"id": c.id, "title": c.title, "creator_slug": c.creator_slug, "platforms": c.platforms or []}
+            {"id": c.id, "title": c.title, "creator_slug": c.creator_slug, "platforms": c.platforms or [],
+             "logo": bool(logo_scout.spec(c.brief))}  # a logo campaign: its logo is added for you
             for c in s.scalars(
                 select(Campaign)
                 .where(Campaign.joined_at.is_not(None), Campaign.left_at.is_(None),
@@ -162,6 +164,17 @@ def add_to_queue(
         clip.file_path = str(target)
     save_options(source_id, {"origin": "studio", "campaign_id": campaign_id, "creator": slug,
                              "studio_project": project.id})  # fmt: skip
+    # A logo campaign → its logo burned into the copy, checked on a frame (PLAN L: "Logo campaign" in
+    # the Post panel adds the logo for you); can't be added → the clip fails, nothing is scheduled
+    from samclips.services.pipeline import apply_logo
+
+    try:
+        apply_logo(source_id, target)
+    except Exception as exc:
+        with session_scope() as s:
+            c = s.get(Clip, clip_id)
+            c.status, c.error = "failed", str(exc)[:500]
+        raise ValueError(f"Logo campaign: {exc}") from exc
     if review_first:
         from samclips.services.notify import review_bot
 

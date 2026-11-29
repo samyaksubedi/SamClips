@@ -229,6 +229,8 @@ class NewSource(BaseModel):
     creator: str | None = None
     # Also ask YouTube's Ask (Gemini) for moments (YouTube links only); None = the app setting
     gemini: bool | None = None
+    # Make the clips for this (joined) campaign: its rules, caption tags — and its logo (PLAN L)
+    campaign_id: int | None = None
 
 
 @router.get("/sources")
@@ -274,7 +276,8 @@ def add_source(body: NewSource) -> dict:
     source_id, job_id = queue_source(
         body.url.strip(),
         body.count,
-        {"language": body.language, "niche": body.niche, "creator": body.creator, "gemini": body.gemini},
+        {"language": body.language, "niche": body.niche, "creator": body.creator, "gemini": body.gemini,
+         "campaign_id": body.campaign_id},  # fmt: skip
     )
     return {"source_id": source_id, "job_id": job_id}
 

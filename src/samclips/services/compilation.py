@@ -168,6 +168,14 @@ def make(source_id: int) -> int | None:
     # Same options as the original (campaign rules, creator, niche) → same posting + submit flow
     opts = {k: v for k, v in pipeline.load_options(source_id).items() if k not in ("exclude", "audio_first")}
     pipeline.save_options(comp_id, {**opts, "compilation_of": source_id})
+    # Logo campaign → the logo on the joined clip too (the pieces were rendered without it)
+    try:
+        pipeline.apply_logo(comp_id, out_dir / "clip.mp4")
+    except Exception as exc:
+        with session_scope() as s:
+            c = s.get(Clip, clip_id)
+            c.status, c.error = "failed", str(exc)[:500]
+        raise
     log.info("Compilation clip #%d: %d moments of video #%d (%.0f s)", clip_id, len(parts), source_id, total)
     pipeline.auto_approve(clip_id)
     pipeline.review_bot.send_preview_async(clip_id)

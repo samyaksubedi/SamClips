@@ -49,6 +49,10 @@ def estimate_post(views: int, rate_per_1k: float | None, fee: float, brief: dict
     min_views = brief.get("min_views_per_clip")
     if min_views and views < float(min_views):
         return 0.0
+    # Views past the campaign's per-video cap don't count (logo campaigns often have one, PLAN L)
+    max_views = brief.get("max_views_per_video")
+    if max_views:
+        views = min(views, int(max_views))
     usd = views / 1000 * rate_per_1k * (1 - fee)
     cap = brief.get("max_pay_per_clip")
     if cap:

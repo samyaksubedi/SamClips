@@ -440,7 +440,7 @@ export type ControlState ={ paused: { by: string; at: string | null } | null; wo
 export type Templates = Record<'niche' | 'creator', TemplateLayer[]>
 
 /** count undefined = automatic (by video length, only good-scoring clips) */
-export type NewSource = { url: string; count?: number; language?: string; niche?: string; creator?: string; gemini?: boolean }
+export type NewSource = { url: string; count?: number; language?: string; niche?: string; creator?: string; gemini?: boolean; campaign_id?: number }
 
 // ----------------------------------------------------------------- fetch helpers
 
