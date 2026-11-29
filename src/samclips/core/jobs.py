@@ -250,6 +250,13 @@ def run_worker(poll_seconds: float = 2.0, once: bool = False) -> None:
                     limits.raise_caps()
                 except Exception:
                     log.exception("Posting-limit raise failed")
+                # Clip budget: Review clips nobody approved in 48 h (or whose campaign ended) expire
+                try:
+                    from samclips.services.posting import budget
+
+                    budget.expire_stale()
+                except Exception:
+                    log.exception("Clip expiry failed")
         # Paused from Telegram (/pause): take no new jobs until /resume
         # Paused: no NEW work — only follow-ups of something already live (a post's submission)
         job = _claim_next_job(FOLLOW_UP_JOBS) if paused else _claim_next_job()

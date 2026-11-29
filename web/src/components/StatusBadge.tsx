@@ -17,6 +17,7 @@ const TONE: Record<string, Tone> = {
   failed: 'critical',
   running: 'busy',
   stopped: 'neutral',
+  expired: 'neutral', // not reviewed in time (clip budget) — the moment is kept, render again later
   idle: 'neutral',
   rendering: 'busy',
   downloading: 'busy',

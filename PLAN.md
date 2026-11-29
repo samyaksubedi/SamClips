@@ -707,7 +707,9 @@ login, YouTube several channels per Google account, TikTok several accounts); no
 spoofing / proxy farms; a banned account is appealed, never replaced to dodge the ban; the same
 clip is not spread over several accounts.
 
-**D. Clip budget (stop polluting the queue).** Today: 1 clip per 6 min of video (2–25 per video)
+**D. Clip budget (stop polluting the queue).** ✅ built 2026-11-29 — `posting/budget.py`
+(capacity × 1.5 minus waiting stock, fair share per creator, typed counts kept, live cuts may
+render 0, hourly expiry of 48 h-old Review clips / ended campaigns). Was: 1 clip per 6 min of video (2–25 per video)
 + up to 8/hour per live stream → 100–200 clips/day, but 3 accounts can safely post ~9–15/day.
 - Daily budget = what all accounts can post today × 1.5; render only that many.
 - Claude still finds every moment; only the best-scoring are rendered (min score, e.g. 80), the

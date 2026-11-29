@@ -520,9 +520,19 @@ def process_source(source_id: int) -> list[int]:
             log.info("Source #%d skipped: %s", source_id, reason)
             return []
 
+        # Clip budget (posting/budget.py): render only what the accounts can post — a number you typed
+        # is kept; the automatic count (and live cuts) are trimmed to the free room, the rest stay saved
+        from samclips.services.posting import budget
+
+        with session_scope() as s:
+            creator_slug = s.get(Source, source_id).creator_slug
+        n = budget.render_count(target, typed=bool(clips_wanted) and not is_live, live=is_live,
+                                creator_slug=creator_slug)  # fmt: skip
+        if n < target:
+            log.info("Source #%d: clip budget → rendering %d of %d (the rest are saved)", source_id, n, target)
         # Render the best ones above the quality cutoff. Normal videos: if none pass, still render the
         # single best so you get something. Live spike cuts: only strong moments (they're many, cheap).
-        render_picks = strong[:target] or picks[:1]
+        render_picks = strong[:n] if is_live else (strong[:n] or picks[:1])
         render_set = {id(p) for p in render_picks}
         log.info(
             "Source #%d: %d candidates, %d pass score ≥%d → rendering %d, saving %d for later",
@@ -571,7 +581,8 @@ def process_source(source_id: int) -> list[int]:
         # --- Done: clips are now waiting in the Review page ---
         _set_status(source_id, "done")
         log.info("Source #%d done: %d clips ready for review", source_id, len(clip_ids))
-        _alert_clips_ready(source_id, title or video.stem, render_picks, options)
+        if render_picks:  # a live cut the budget had no room for saves its moments quietly
+            _alert_clips_ready(source_id, title or video.stem, render_picks, options)
         return clip_ids
 
     except (ClaudeLimitError, RateLimitedError):
