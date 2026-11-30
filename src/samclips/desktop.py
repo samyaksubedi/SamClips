@@ -10,8 +10,12 @@ What `samclips desktop` does:
     2. starts the background worker (clips, posting, scans) as a hidden process — unless its
        heartbeat shows it is already running
     3. opens the dashboard in a native window (Microsoft Edge WebView2, built into Windows 10/11)
-    4. puts an icon in the tray: Open SamClips / Pause–Resume / Quit. Closing the window only hides
-       it (the worker keeps going); "Quit" stops what this app started.
+    4. puts an icon in the tray: Open SamClips / Pause–Resume / Start with Windows / Quit. Closing
+       the window hides it (the worker keeps going) unless "Keep running when closed" is off;
+       "Quit" stops what this app started.
+
+Only one copy runs: opening SamClips again just brings the open window to the front.
+The window size follows Windows display scaling (setting app_zoom, Settings → Desktop app).
 """
 
 import logging
@@ -30,6 +34,12 @@ from samclips.config import get_settings
 log = logging.getLogger(__name__)
 
 APP_NAME = "SamClips"
+# Name of the Windows mutex that marks "a SamClips window is already open" (one per user session)
+_MUTEX_NAME = "Local\\SamClipsDesktop"
+# Zoom limits (WebView2 zoom factor) — auto never goes below / above these
+_ZOOM_MIN, _ZOOM_MAX = 0.6, 1.5
+# Kept for the life of the process: while this handle exists, other launches see "already open"
+_mutex_handle = None
 
 
 # --------------------------------------------------------------------------- icon
@@ -101,8 +111,10 @@ def _no_window() -> int:
 def _start_worker() -> subprocess.Popen | None:
     """Start the background worker as a hidden process (None = one is already running)."""
     from samclips.core import control
+    from samclips.services.reset import _worker_process
 
-    if control.alive("worker"):
+    # A heartbeat stays "fresh" for minutes after a worker died → also look for a real worker process
+    if control.alive("worker") and _worker_process():
         return None
     log_file = (paths.logs_dir() / "desktop-worker.log").open("a", encoding="utf-8")
     return subprocess.Popen(
@@ -111,31 +123,174 @@ def _start_worker() -> subprocess.Popen | None:
     )  # fmt: skip
 
 
+# --------------------------------------------------------------------------- one copy only
+
+
+def _show_request() -> Path:
+    """File a second launch touches to ask the open copy to show its window."""
+    return paths.data_dir() / "desktop" / "show.request"
+
+
+def _already_open() -> bool:
+    """True when another SamClips window is open (else this process becomes "the" open one)."""
+    global _mutex_handle
+    if sys.platform != "win32":
+        return False
+    import ctypes
+
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.CreateMutexW(None, False, _MUTEX_NAME)
+    if kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+        kernel32.CloseHandle(handle)
+        return True
+    _mutex_handle = handle
+    return False
+
+
+def _ask_open_copy_to_show() -> None:
+    """Second launch: leave a note the open copy picks up within a second (it then shows its window)."""
+    note = _show_request()
+    note.parent.mkdir(parents=True, exist_ok=True)
+    note.write_text(str(time.time()), encoding="utf-8")
+
+
+# --------------------------------------------------------------------------- size (zoom)
+
+
+def zoom_for(setting: float, device_ratio: float) -> float:
+    """The zoom to use: the setting, or (0 = auto) 1 / Windows scaling, so 125 % scaling → 0.8."""
+    if setting and setting > 0:
+        return max(_ZOOM_MIN, min(_ZOOM_MAX, float(setting)))
+    ratio = device_ratio if device_ratio and device_ratio > 0 else 1.0
+    return round(max(_ZOOM_MIN, min(1.0, 1.0 / ratio)), 2)
+
+
+def _set_zoom(window, factor: float) -> bool:  # noqa: ANN001
+    """Set the WebView2 zoom factor on the window's UI thread (False when the window isn't ready)."""
+    form = getattr(window, "native", None)
+    view = getattr(form, "webview", None)
+    if form is None or view is None:
+        return False
+    from System import Func, Type  # pythonnet — present whenever the WinForms window is
+
+    def apply() -> None:
+        view.ZoomFactor = factor
+
+    form.Invoke(Func[Type](apply))
+    return True
+
+
+def _device_ratio(window) -> float:  # noqa: ANN001
+    """Windows display scaling as the page sees it (1.25 at 125 %), read before any zoom is applied."""
+    try:
+        return float(window.evaluate_js("window.devicePixelRatio") or 1.0)
+    except Exception:  # noqa: BLE001 — page not ready / closed: assume no scaling
+        return 1.0
+
+
+def _watch(window, quitting: threading.Event) -> None:  # noqa: ANN001
+    """Background loop: keep the zoom in step with the setting and answer "show" requests."""
+    ratio = _device_ratio(window)
+    applied = None
+    note = _show_request()
+    while not quitting.is_set():
+        want = zoom_for(get_settings().app_zoom, ratio)
+        if want != applied:
+            try:
+                if _set_zoom(window, want):
+                    applied = want
+            except Exception:  # noqa: BLE001 — never let the size crash the app
+                log.exception("could not set the window zoom")
+                applied = want
+        if note.exists():
+            note.unlink(missing_ok=True)
+            window.show()
+            window.restore()
+        quitting.wait(1.0)
+
+
+# --------------------------------------------------------------------------- start with Windows
+
+
+def _startup_dir() -> Path:
+    """The user's Startup folder (things in it run when they log in to Windows)."""
+    return Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+
+
+def _startup_entries() -> list[Path]:
+    """Every Startup entry SamClips makes (.cmd now; .lnk from older installs)."""
+    return [_startup_dir() / f"{APP_NAME}.cmd", _startup_dir() / f"{APP_NAME}.lnk"]
+
+
+def autostart_enabled() -> bool:
+    """Does SamClips start when Windows starts?"""
+    return any(p.exists() for p in _startup_entries())
+
+
+def set_autostart(on: bool) -> Path:
+    """Turn "start with Windows" on (opens in the tray, no window) or off; returns the entry path."""
+    entry = _startup_entries()[0]
+    for old in _startup_entries():
+        old.unlink(missing_ok=True)
+    if on:
+        from samclips.config import PROJECT_ROOT
+
+        exe = Path(sys.executable)
+        # pythonw = no console window; the app starts the worker lanes itself
+        windowless = exe.with_name("pythonw.exe") if exe.with_name("pythonw.exe").exists() else exe
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        entry.write_text(
+            f'@echo off\r\ncd /d "{PROJECT_ROOT}"\r\nstart "" "{windowless}" -m samclips desktop --tray\r\n',
+            encoding="utf-8",
+        )
+    return entry
+
+
 # --------------------------------------------------------------------------- the window + tray
 
 
-def run(start_worker: bool = True) -> None:
-    """Open SamClips as a desktop app (blocks until "Quit"). start_worker=False = window + API only."""
+def run(start_worker: bool = True, tray_only: bool = False) -> None:
+    """Open SamClips as a desktop app (blocks until "Quit").
+
+    start_worker=False = window + API only; tray_only=True = start hidden in the tray (used when
+    Windows starts it). A second launch only brings the open window to the front.
+    """
     import webview
 
     paths.ensure_dirs()
+    if _already_open():
+        if not tray_only:
+            _ask_open_copy_to_show()
+        return
+    _show_request().unlink(missing_ok=True)  # an old note must not pop the window up
     if not _api_running():
         _start_api()
     worker = _start_worker() if start_worker else None
 
+    # Maximized: fits any screen (the old fixed 1500×920 was taller than a 125 %-scaled laptop screen)
     window = webview.create_window(
-        APP_NAME, _url() + "/", width=1500, height=920, min_size=(1100, 700), background_color="#0B0B10"
-    )
+        APP_NAME, _url() + "/", width=1280, height=780, min_size=(900, 600), background_color="#0B0B10",
+        maximized=True, hidden=tray_only,
+    )  # fmt: skip
     quitting = threading.Event()
 
     def on_closing() -> bool:
-        """Closing the window hides it to the tray (the worker keeps working) unless we're quitting."""
-        if quitting.is_set():
+        """Closing hides the window to the tray (work goes on) unless quitting or close_to_tray is off."""
+        if quitting.is_set() or not get_settings().close_to_tray:
+            quitting.set()
             return True
         window.hide()
         return False
 
+    def on_loaded() -> None:
+        """Page ready: start the size + "show" watcher (once)."""
+        if not watcher_started.is_set():
+            watcher_started.set()
+            threading.Thread(target=_watch, args=(window, quitting), daemon=True, name="samclips-watch").start()
+
+    watcher_started = threading.Event()
     window.events.closing += on_closing
+    window.events.loaded += on_loaded
     tray = _tray(window, quitting, worker)
     if tray is not None:
         tray.run_detached()
@@ -172,9 +327,13 @@ def _tray(window, quitting: threading.Event, worker: subprocess.Popen | None):  
         icon.stop()
         window.destroy()
 
+    def toggle_autostart(_icon=None, _item=None) -> None:  # noqa: ANN001
+        set_autostart(not autostart_enabled())
+
     menu = pystray.Menu(
         pystray.MenuItem("Open SamClips", open_window, default=True),
         pystray.MenuItem(lambda _i: "Resume work" if control.is_paused() else "Pause work", toggle_pause),
+        pystray.MenuItem("Start with Windows", toggle_autostart, checked=lambda _i: autostart_enabled()),
         pystray.MenuItem("Quit", quit_app),
     )
     return pystray.Icon(APP_NAME, Image.open(icon_path()), APP_NAME, menu)
@@ -224,13 +383,13 @@ def install(startup: bool = False) -> list[Path]:
     icon = icon_path()
     appdata = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows"
     places = [appdata / "Start Menu" / "Programs" / f"{APP_NAME}.lnk", _desktop_dir() / f"{APP_NAME}.lnk"]
-    if startup:
-        places.append(appdata / "Start Menu" / "Programs" / "Startup" / f"{APP_NAME}.lnk")
     made = []
     for link in places:
         link.parent.mkdir(parents=True, exist_ok=True)
         _shortcut(pythonw, link, "-m samclips desktop", PROJECT_ROOT, icon)
         made.append(link)
+    if startup:
+        made.append(set_autostart(True))
     return made
 
 
@@ -238,11 +397,7 @@ def uninstall() -> list[Path]:
     """Remove the shortcuts `install` made."""
     appdata = Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
     removed = []
-    for link in (
-        appdata / f"{APP_NAME}.lnk",
-        _desktop_dir() / f"{APP_NAME}.lnk",
-        appdata / "Startup" / f"{APP_NAME}.lnk",
-    ):
+    for link in (appdata / f"{APP_NAME}.lnk", _desktop_dir() / f"{APP_NAME}.lnk", *_startup_entries()):
         if link.is_file():
             link.unlink()
             removed.append(link)

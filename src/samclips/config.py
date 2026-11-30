@@ -184,6 +184,16 @@ class Settings(BaseSettings):
     auto_update_ytdlp: bool = True
     weekly_report: bool = True
 
+    # --- Desktop app (samclips desktop) ---
+    # Open in the tray when you log in to Windows (the real switch is the Startup-folder entry;
+    # services/settings_ui keeps the two in step)
+    start_with_windows: bool = False
+    # Closing the window hides SamClips to the tray (work goes on); False = closing quits it
+    close_to_tray: bool = True
+    # Size of everything in the window (WebView2 zoom). 0 = auto: undo Windows display scaling
+    # (125 % scaling → 80 %), so the app looks the way it was designed
+    app_zoom: float = 0.0
+
     # --- Local web UI / API ---
     api_host: str = "127.0.0.1"
     api_port: int = 8000

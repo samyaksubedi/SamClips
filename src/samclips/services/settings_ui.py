@@ -187,6 +187,16 @@ GROUPS: tuple[Group, ...] = (
              "minutes (gives ~3 GB of graphics memory back).", "choice", options=(0.0, 2.0, 5.0, 15.0),
              labels=("Never", "2 min", "5 min", "15 min")),
     )),
+    Group("desktop", "Desktop app", "🖥️", "The SamClips window, tray icon and Windows start-up", (
+        Item("start_with_windows", "Start with Windows", "Open SamClips in the tray when you log in, so clips "
+             "and posts carry on without you opening it.", "bool"),
+        Item("close_to_tray", "Keep running when closed", "Closing the window hides SamClips to the tray (the "
+             "icon by the clock) and work goes on. OFF = closing the window quits SamClips.", "bool"),
+        Item("app_zoom", "App size", "Size of text and everything in the window. Auto undoes Windows display "
+             "scaling (125 % → 80 %). Ctrl + mouse wheel zooms for a moment too.", "choice",
+             options=(0.0, 0.7, 0.8, 0.9, 1.0, 1.1, 1.25), labels=("Auto", "70%", "80%", "90%", "100%", "110%",
+                                                                   "125%")),
+    )),
     Group("keys", "Keys", "🔑", "Optional accounts (saved privately in .env — never shown again)", (
         Item("hf_token", "Hugging Face token", "For 'Streamer only' captions. huggingface.co/settings/tokens "
              "(Read token).", "secret"),
@@ -215,8 +225,20 @@ def default_of(key: str) -> Any:
 
 
 def current(key: str) -> Any:
-    """The value in use right now."""
+    """The value in use right now ("Start with Windows" = whether the Startup entry really exists)."""
+    if key == "start_with_windows":
+        from samclips import desktop
+
+        return desktop.autostart_enabled()
     return getattr(get_settings(), key)
+
+
+def _apply(key: str, value: Any) -> None:
+    """Settings that change something outside .env: do that too."""
+    if key == "start_with_windows":
+        from samclips import desktop
+
+        desktop.set_autostart(bool(value))
 
 
 def show(item: Item, value: Any) -> str:
@@ -331,6 +353,7 @@ def set_value(key: str, value: Any) -> Any:
         unset_env(name)
     else:
         write_env(name, _env_text(value))
+    _apply(key, value)
     return current(key)
 
 
@@ -339,4 +362,5 @@ def reset(key: str) -> Any:
     if key not in BY_KEY:
         raise SettingError(f"'{key}' can't be changed here")
     unset_env(f"SAMCLIPS_{key.upper()}")
+    _apply(key, default_of(key))
     return current(key)

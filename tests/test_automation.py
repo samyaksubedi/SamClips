@@ -31,10 +31,12 @@ def temp(tmp_path, monkeypatch):  # noqa: ANN001, ANN201
         s.add(ch)
         s.flush()
         old = NOW - timedelta(days=40)
-        s.add_all([
-            Account(channel_id=ch.id, platform="tiktok", handle="@t", status="active", created_at=old),
-            Account(channel_id=ch.id, platform="youtube", handle="@y", status="active", created_at=old),
-        ])
+        s.add_all(
+            [
+                Account(channel_id=ch.id, platform="tiktok", handle="@t", status="active", created_at=old),
+                Account(channel_id=ch.id, platform="youtube", handle="@y", status="active", created_at=old),
+            ]
+        )
     yield sent
     db.get_engine().dispose()
     config.get_settings.cache_clear()
@@ -146,3 +148,49 @@ def test_autostart_on_off(tmp_path, monkeypatch) -> None:  # noqa: ANN001
     runner = CliRunner()
     assert runner.invoke(app, ["autostart", "on"]).exit_code == 0 and "samclips desktop" in link.read_text()
     assert runner.invoke(app, ["autostart", "off"]).exit_code == 0 and not link.exists()
+
+
+def test_start_with_windows_setting_is_the_startup_entry(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    """Settings → Desktop app → Start with Windows creates / removes the Startup entry (tray start)."""
+    from samclips import desktop
+    from samclips.services import settings_ui
+
+    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    monkeypatch.setattr(settings_ui, "write_env", lambda *a: None)
+    monkeypatch.setattr(settings_ui, "unset_env", lambda *a: None)
+    entry = tmp_path / "appdata" / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "SamClips.cmd"
+    assert settings_ui.current("start_with_windows") is False
+    assert settings_ui.set_value("start_with_windows", True) is True
+    assert entry.is_file() and "samclips desktop --tray" in entry.read_text()
+    old_lnk = entry.with_suffix(".lnk")
+    old_lnk.write_text("old install")  # an older shortcut counts as ON and is removed by OFF too
+    assert settings_ui.set_value("start_with_windows", False) is False
+    assert not entry.exists() and not old_lnk.exists() and not desktop.autostart_enabled()
+
+
+def test_app_size_auto_undoes_windows_scaling() -> None:
+    """Auto zoom = 1 / display scaling (125 % → 0.8, never bigger than 100 %); a chosen size wins."""
+    from samclips.desktop import zoom_for
+
+    assert zoom_for(0, 1.25) == 0.8
+    assert zoom_for(0, 1.5) == 0.67
+    assert zoom_for(0, 1.0) == 1.0 and zoom_for(0, 0.9) == 1.0 and zoom_for(0, 0) == 1.0
+    assert zoom_for(0.9, 1.25) == 0.9 and zoom_for(5, 1.0) == 1.5
+
+
+def test_desktop_settings_are_listed() -> None:
+    """The Desktop app group shows on the Settings page with sensible defaults."""
+    from samclips.services import settings_ui
+
+    group = next(g for g in settings_ui.groups_view() if g["key"] == "desktop")
+    keys = {it["key"]: it for it in group["items"]}
+    assert set(keys) == {"start_with_windows", "close_to_tray", "app_zoom"}
+    assert keys["close_to_tray"]["default"] is True and keys["app_zoom"]["display"] in (
+        "Auto",
+        "70%",
+        "80%",
+        "90%",
+        "100%",
+        "110%",
+        "125%",
+    )

@@ -454,11 +454,12 @@ def api(
 @app.command()
 def desktop(
     no_worker: bool = typer.Option(False, "--no-worker", help="Open only the window + API (no background worker)"),
+    tray: bool = typer.Option(False, "--tray", help="Start hidden in the tray (how Windows starts it)"),
 ) -> None:
     """Open SamClips as a desktop app: its own window, tray icon, worker in the background."""
     from samclips import desktop as app_window
 
-    app_window.run(start_worker=not no_worker)
+    app_window.run(start_worker=not no_worker, tray_only=tray)
 
 
 @app.command("install-desktop")
@@ -478,30 +479,22 @@ def install_desktop(
 def autostart(
     action: str = typer.Argument("status", help="on | off | status"),
 ) -> None:
-    """Start SamClips (the desktop app + worker lanes) when you log in to Windows (PLAN A1)."""
-    import os
-    import sys
-    from pathlib import Path
+    """Start SamClips (the desktop app + worker lanes) when you log in to Windows (PLAN A1).
 
-    startup = Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
-    link = startup / "SamClips.cmd"
+    Same switch as Settings → Desktop app → "Start with Windows" and the tray menu.
+    """
+    from samclips import desktop as app_window
+
     if action == "status":
-        console.print(f"Autostart is {'[green]ON[/]' if link.exists() else 'off'} ({link})")
+        console.print(f"Autostart is {'[green]ON[/]' if app_window.autostart_enabled() else 'off'}")
         return
-    if action == "off":
-        link.unlink(missing_ok=True)
-        console.print("Autostart [yellow]off[/] — SamClips no longer starts with Windows.")
-        return
-    if action != "on":
+    if action not in ("on", "off"):
         raise typer.BadParameter("use on, off or status")
-    # pythonw = no console window; the app starts the worker lanes itself (crashed lanes are restarted)
-    exe = Path(sys.executable)
-    windowless = exe.with_name("pythonw.exe") if exe.with_name("pythonw.exe").exists() else exe
-    startup.mkdir(parents=True, exist_ok=True)
-    link.write_text(
-        f'@echo off\r\ncd /d "{Path.cwd()}"\r\nstart "" "{windowless}" -m samclips desktop\r\n', encoding="utf-8"
-    )
-    console.print(f"Autostart [green]on[/] — SamClips opens in the tray when you log in ({link}).")
+    entry = app_window.set_autostart(action == "on")
+    if action == "off":
+        console.print("Autostart [yellow]off[/] — SamClips no longer starts with Windows.")
+    else:
+        console.print(f"Autostart [green]on[/] — SamClips opens in the tray when you log in ({entry}).")
 
 
 @app.command("reset")
